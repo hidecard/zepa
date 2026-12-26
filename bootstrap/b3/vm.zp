@@ -352,10 +352,39 @@ export fn vm_map_keys(mapping):
     return sort(result)
 
 export fn vm_map_values(mapping):
+    # Sorted-key order, matching vm_map_keys: insertion order made
+    # values(m)[i] disagree with keys(m)[i] for out-of-order maps.
     let result = []
-    for entry in mapping["entries"]:
-        result = append(result, entry["value"])
+    for key in vm_map_keys(mapping):
+        result = append(result, vm_map_get(mapping, key))
     return result
+
+export fn vm_is_list(value):
+    return starts_with(json(value), "[")
+
+export fn vm_sort_error(values, index, kind):
+    if index >= len(values):
+        return none
+    let item_kind = type(values[index])
+    if item_kind != "number" and item_kind != "text":
+        return "sort expects a list of numbers or text"
+    if kind != none and item_kind != kind:
+        return "sort expects a list of numbers or text"
+    return vm_sort_error(values, index + 1, item_kind)
+
+export fn vm_to_host_value(value):
+    # Seed map -> host map (db params); lists recurse, scalars pass.
+    if vm_is_map(value):
+        let out = {}
+        for entry in value["entries"]:
+            out[entry["key"]] = vm_to_host_value(entry["value"])
+        return out
+    if vm_is_list(value):
+        let out = []
+        for item in value:
+            out = append(out, vm_to_host_value(item))
+        return out
+    return value
 
 export fn vm_text_contains(container, needle, index):
     if index + len(needle) > len(container):
@@ -794,6 +823,8 @@ export fn vm_raise_value(state, value):
         let frame = state["frames"][len(state["frames"]) - 1]
         let restored = vm_state_with(none, false, frame["handlers"], frame["return_ip"], frame["locals"], state["output"], frame["stack"], vm_array_without_last(state["frames"]), state["functions"], state["registries"])
         return vm_raise_value(restored, value)
+    if type(value) == "text":
+        return vm_fail_halt(state, value)
     return vm_fail_halt(state, "raised")
 
 export fn vm_return_value(state, value):
@@ -1318,6 +1349,8 @@ export fn vm_step(state, instruction):
             return vm_push(arguments["state"], arguments["values"][0])
         if name == "abs" and instruction["argc"] == 1:
             let value = arguments["values"][0]
+            if type(value) != "number":
+                return vm_fail(arguments["state"], "abs expects a number")
             if value < 0:
                 value = 0 - value
             return vm_push(arguments["state"], value)
@@ -1335,7 +1368,12 @@ export fn vm_step(state, instruction):
             let value = arguments["values"][0]
             if vm_is_map(value):
                 return vm_push(arguments["state"], len(value["entries"]))
-            return vm_push(arguments["state"], len(value))
+            let len_value = none
+            try:
+                len_value = len(value)
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], len_value)
         if name == "str":
             if instruction["argc"] != 1:
                 return vm_fail(arguments["state"], "arity_error:str")
@@ -1350,20 +1388,28 @@ export fn vm_step(state, instruction):
         if name == "keys" or name == "values":
             if instruction["argc"] != 1:
                 return vm_fail(arguments["state"], "arity_error:" + name)
+            if not vm_is_map(arguments["values"][0]):
+                return vm_fail(arguments["state"], name + " expects a map")
             if name == "keys":
                 return vm_push(arguments["state"], vm_map_keys(arguments["values"][0]))
             return vm_push(arguments["state"], vm_map_values(arguments["values"][0]))
         if name == "has_key":
             if instruction["argc"] != 2:
                 return vm_fail(arguments["state"], "arity_error:has_key")
+            if not vm_is_map(arguments["values"][0]):
+                return vm_fail(arguments["state"], "has_key expects a map")
             return vm_push(arguments["state"], vm_map_has_key(arguments["values"][0], arguments["values"][1]))
         if name == "map_get":
             if instruction["argc"] != 2:
                 return vm_fail(arguments["state"], "arity_error:map_get")
+            if not vm_is_map(arguments["values"][0]):
+                return vm_fail(arguments["state"], "map_get expects a map")
             return vm_push(arguments["state"], vm_map_get(arguments["values"][0], arguments["values"][1]))
         if name == "map_set":
             if instruction["argc"] != 3:
                 return vm_fail(arguments["state"], "arity_error:map_set")
+            if not vm_is_map(arguments["values"][0]):
+                return vm_fail(arguments["state"], "map_set expects a map")
             return vm_push(arguments["state"], vm_map_set(arguments["values"][0], arguments["values"][1], arguments["values"][2]))
         if name == "json":
             if instruction["argc"] != 1:
@@ -1378,7 +1424,12 @@ export fn vm_step(state, instruction):
         if name == "is_none" and instruction["argc"] == 1:
             return vm_push(arguments["state"], arguments["values"][0] == none)
         if name == "unwrap" and instruction["argc"] == 1:
-            return vm_push(arguments["state"], unwrap(arguments["values"][0]))
+            let unwrapped = none
+            try:
+                unwrapped = unwrap(arguments["values"][0])
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], unwrapped)
         if name == "option_is_some":
             if instruction["argc"] != 1:
                 return vm_fail(arguments["state"], "arity_error:option_is_some")
@@ -1444,7 +1495,12 @@ export fn vm_step(state, instruction):
                 return vm_fail(arguments["state"], "arity_error:join")
             if not starts_with(json(arguments["values"][0]), "["):
                 return vm_fail(arguments["state"], "join_non_list")
-            return vm_push(arguments["state"], join(arguments["values"][0], vm_to_text(arguments["values"][1])))
+            let joined = none
+            try:
+                joined = join(arguments["values"][0], vm_to_text(arguments["values"][1]))
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], joined)
         if name == "async":
             if instruction["argc"] != 1:
                 return vm_fail(arguments["state"], "arity_error:async")
@@ -1462,7 +1518,12 @@ export fn vm_step(state, instruction):
         if name == "exists":
             if instruction["argc"] != 1:
                 return vm_fail(arguments["state"], "arity_error:exists")
-            if exists(vm_to_text(arguments["values"][0])):
+            let exists_value = false
+            try:
+                exists_value = exists(vm_to_text(arguments["values"][0]))
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            if exists_value:
                 return vm_push(arguments["state"], "true")
             return vm_push(arguments["state"], "false")
         if name == "read_file":
@@ -1488,41 +1549,90 @@ export fn vm_step(state, instruction):
         if name == "starts_with" or name == "ends_with":
             if instruction["argc"] != 2:
                 return vm_fail(arguments["state"], "arity_error:" + name)
-            if name == "starts_with":
-                return vm_push(arguments["state"], starts_with(vm_to_text(arguments["values"][0]), vm_to_text(arguments["values"][1])))
-            return vm_push(arguments["state"], ends_with(vm_to_text(arguments["values"][0]), vm_to_text(arguments["values"][1])))
+            let affix_value = false
+            try:
+                if name == "starts_with":
+                    affix_value = starts_with(vm_to_text(arguments["values"][0]), vm_to_text(arguments["values"][1]))
+                else:
+                    affix_value = ends_with(vm_to_text(arguments["values"][0]), vm_to_text(arguments["values"][1]))
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], affix_value)
         if name == "substring":
             if instruction["argc"] != 3:
                 return vm_fail(arguments["state"], "arity_error:substring")
-            return vm_push(arguments["state"], substring(vm_to_text(arguments["values"][0]), arguments["values"][1], arguments["values"][2]))
+            let host_value = none
+            try:
+                host_value = substring(vm_to_text(arguments["values"][0]), arguments["values"][1], arguments["values"][2])
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], host_value)
         if name == "char_at":
             if instruction["argc"] != 2:
                 return vm_fail(arguments["state"], "arity_error:char_at")
-            return vm_push(arguments["state"], char_at(vm_to_text(arguments["values"][0]), arguments["values"][1]))
+            let host_value = none
+            try:
+                host_value = char_at(vm_to_text(arguments["values"][0]), arguments["values"][1])
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], host_value)
         if name == "trim":
             if instruction["argc"] != 1:
                 return vm_fail(arguments["state"], "arity_error:trim")
-            return vm_push(arguments["state"], trim(vm_to_text(arguments["values"][0])))
+            let host_value = none
+            try:
+                host_value = trim(vm_to_text(arguments["values"][0]))
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], host_value)
         if name == "split":
             if instruction["argc"] != 2:
                 return vm_fail(arguments["state"], "arity_error:split")
-            return vm_push(arguments["state"], split(vm_to_text(arguments["values"][0]), vm_to_text(arguments["values"][1])))
+            let host_value = none
+            try:
+                host_value = split(vm_to_text(arguments["values"][0]), vm_to_text(arguments["values"][1]))
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], host_value)
         if name == "replace":
             if instruction["argc"] != 3:
                 return vm_fail(arguments["state"], "arity_error:replace")
-            return vm_push(arguments["state"], replace(vm_to_text(arguments["values"][0]), vm_to_text(arguments["values"][1]), vm_to_text(arguments["values"][2])))
+            let host_value = none
+            try:
+                host_value = replace(vm_to_text(arguments["values"][0]), vm_to_text(arguments["values"][1]), vm_to_text(arguments["values"][2]))
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], host_value)
         if name == "sort":
             if instruction["argc"] != 1:
                 return vm_fail(arguments["state"], "arity_error:sort")
-            if not starts_with(json(arguments["values"][0]), "["):
-                return vm_fail(arguments["state"], "sort_non_list")
-            return vm_push(arguments["state"], sort(arguments["values"][0]))
+            if not vm_is_list(arguments["values"][0]):
+                return vm_fail(arguments["state"], "sort expects a list")
+            let sort_error = vm_sort_error(arguments["values"][0], 0, none)
+            if sort_error != none:
+                return vm_fail(arguments["state"], sort_error)
+            let sorted_value = none
+            try:
+                sorted_value = sort(arguments["values"][0])
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], sorted_value)
         if name == "range":
-            if instruction["argc"] == 1:
-                return vm_push(arguments["state"], range(0, arguments["values"][0]))
+            if instruction["argc"] != 1 and instruction["argc"] != 2:
+                return vm_fail(arguments["state"], "arity_error:range")
+            let range_start = 0
+            let range_end = arguments["values"][0]
             if instruction["argc"] == 2:
-                return vm_push(arguments["state"], range(arguments["values"][0], arguments["values"][1]))
-            return vm_fail(arguments["state"], "arity_error:range")
+                range_start = arguments["values"][0]
+                range_end = arguments["values"][1]
+            if type(range_start) != "number" or type(range_end) != "number":
+                return vm_fail(arguments["state"], "range expects numeric arguments")
+            let range_value = none
+            try:
+                range_value = range(range_start, range_end)
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], range_value)
         if name == "from_json":
             if instruction["argc"] != 1:
                 return vm_fail(arguments["state"], "arity_error:from_json")
@@ -1555,6 +1665,62 @@ export fn vm_step(state, instruction):
             catch host_error:
                 return vm_fail(arguments["state"], host_error)
             return vm_push(arguments["state"], none)
+        if name == "sha256" or name == "base64url_encode" or name == "base64url_decode":
+            if instruction["argc"] != 1:
+                return vm_fail(arguments["state"], "arity_error:" + name)
+            if type(arguments["values"][0]) != "text":
+                return vm_fail(arguments["state"], name + " expects text")
+            let crypto_value = none
+            try:
+                if name == "sha256":
+                    crypto_value = sha256(arguments["values"][0])
+                if name == "base64url_encode":
+                    crypto_value = base64url_encode(arguments["values"][0])
+                if name == "base64url_decode":
+                    crypto_value = base64url_decode(arguments["values"][0])
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], crypto_value)
+        if name == "hmac_sha256" or name == "hmac_sha256_base64url" or name == "constant_time_equals":
+            if instruction["argc"] != 2:
+                return vm_fail(arguments["state"], "arity_error:" + name)
+            if type(arguments["values"][0]) != "text" or type(arguments["values"][1]) != "text":
+                return vm_fail(arguments["state"], name + " expects text")
+            let crypto_pair = none
+            try:
+                if name == "hmac_sha256":
+                    crypto_pair = hmac_sha256(arguments["values"][0], arguments["values"][1])
+                if name == "hmac_sha256_base64url":
+                    crypto_pair = hmac_sha256_base64url(arguments["values"][0], arguments["values"][1])
+                if name == "constant_time_equals":
+                    crypto_pair = constant_time_equals(arguments["values"][0], arguments["values"][1])
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], crypto_pair)
+        if name == "db_open" or name == "db_close":
+            if instruction["argc"] != 1:
+                return vm_fail(arguments["state"], "arity_error:" + name)
+            let db_value = none
+            try:
+                if name == "db_open":
+                    db_value = db_open(vm_to_host_value(arguments["values"][0]))
+                else:
+                    db_value = db_close(vm_to_host_value(arguments["values"][0]))
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], vm_from_json_value(db_value))
+        if name == "db_exec" or name == "db_query":
+            if instruction["argc"] != 3:
+                return vm_fail(arguments["state"], "arity_error:" + name)
+            let db_result = none
+            try:
+                if name == "db_exec":
+                    db_result = db_exec(vm_to_host_value(arguments["values"][0]), vm_to_host_value(arguments["values"][1]), vm_to_host_value(arguments["values"][2]))
+                else:
+                    db_result = db_query(vm_to_host_value(arguments["values"][0]), vm_to_host_value(arguments["values"][1]), vm_to_host_value(arguments["values"][2]))
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], vm_from_json_value(db_result))
         if name == "diagnostic":
             if instruction["argc"] != 2:
                 return vm_fail(arguments["state"], "arity_error:diagnostic")

@@ -1,0 +1,30 @@
+# Offline tests for the renderer. Run from project root: zepa test .
+use "src/app"
+
+assert(escape_html("<a href=\"x\">&</a>") == "&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;", "html escaped")
+assert(inline_html("a **bold** and `code`") == "a <strong>bold</strong> and <code>code</code>", "inline bold and code")
+assert(inline_html("<script>alert(1)</script>") == "&lt;script&gt;alert(1)&lt;/script&gt;", "no markup injection")
+assert(inline_html("unmatched ** marker") == "unmatched ** marker", "unmatched markers stay literal")
+
+let html = markdown_to_html(["# Title", "", "Hello **world**.", "", "- one", "- two", "", "> quote", "", "---", "", "```", "1 < 2", "```"])
+assert(contains(html, "<h1>Title</h1>"), "heading rendered")
+assert(contains(html, "<p>Hello <strong>world</strong>.</p>"), "paragraph rendered")
+assert(contains(html, "<ul>") and contains(html, "<li>one</li>") and contains(html, "</ul>"), "list opened and closed")
+assert(contains(html, "<blockquote>quote</blockquote>"), "blockquote rendered")
+assert(contains(html, "<hr>"), "rule rendered")
+assert(contains(html, "1 &lt; 2"), "code fence escaped")
+assert(contains(markdown_to_html(["- only"]), "</ul>"), "unterminated list closed at end")
+
+let post = parse_post(["title: My Post", "date: 2026-12-24", "", "# Hi"], "my-post")
+assert(post["title"] == "My Post" and post["date"] == "2026-12-24" and contains(post["html"], "<h1>Hi</h1>"), "front matter parsed")
+assert(slugify("Hello Zepa!.md") == "hello-zepa", "slugified filename")
+
+let ordered = sort_posts_newest_first([
+    {"slug": "old", "title": "Old", "date": "2026-12-20", "html": ""},
+    {"slug": "new", "title": "New", "date": "2026-12-24", "html": ""},
+])
+assert(ordered[0]["slug"] == "new" and ordered[1]["slug"] == "old", "newest first")
+assert(contains(render_index(ordered, "Blog"), "<a href=\"new.html\">New</a>"), "index links posts")
+assert(contains(render_page(ordered[0], "Blog"), "<title>New - Blog</title>"), "page title rendered")
+
+say "markdown-blog tests passed"

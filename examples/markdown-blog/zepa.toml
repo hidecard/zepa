@@ -1,0 +1,13 @@
+[package]
+name = "zepa-example-markdown-blog"
+version = "0.1.0"
+main = "main.zp"
+description = "Markdown blog/static page generator: escaped subset renderer, index + post pages."
+
+[permissions]
+network = false
+filesystem = "write"
+process = false
+env = ["ZEPA_BLOG_TITLE"]
+
+[dependencies]

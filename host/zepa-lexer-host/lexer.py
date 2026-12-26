@@ -75,7 +75,7 @@ def lex(source: str, source_name: str) -> str:
             break
 
         ch = source[i]
-        if ch == " " or ch == "\t" or ch == "\n":
+        if ch == " " or ch == "\t" or ch == "\n" or ch == "\r":
             if ch == "\n":
                 line += 1
                 column = 1

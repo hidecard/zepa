@@ -1,0 +1,113 @@
+# Log analyzer logic. Pure functions only: parse lines, count, rank.
+# Line format: 2026-12-26T22:00:01 ERROR auth login failed for user
+# Fields: timestamp, level (DEBUG|INFO|WARN|ERROR), source, message.
+# Anything else is counted as malformed and reported, never guessed at.
+
+fn is_level(text):
+    return text == "DEBUG" or text == "INFO" or text == "WARN" or text == "ERROR"
+
+fn parse_line(line):
+    let fields = split(trim(line), " ")
+    let clean = []
+    for field in fields:
+        if len(field) > 0:
+            clean = append(clean, field)
+    if len(clean) < 4:
+        return {"ok": false, "error": "too_few_fields", "line": line}
+    if is_level(clean[1]) == false:
+        return {"ok": false, "error": "unknown_level", "line": line}
+    let words = []
+    for i in range(3, len(clean)):
+        words = append(words, clean[i])
+    return {"ok": true, "time": clean[0], "level": clean[1], "source": clean[2], "message": join(words, " ")}
+
+fn bump(counts, name):
+    let updated = []
+    let found = false
+    for entry in counts:
+        if entry["name"] == name:
+            found = true
+            updated = append(updated, {"name": name, "count": entry["count"] + 1})
+        else:
+            updated = append(updated, entry)
+    if found == false:
+        updated = append(updated, {"name": name, "count": 1})
+    return updated
+
+# String "<" is not an operation in Zepa, so compare by codepoints.
+fn name_before(a, b):
+    let limit = len(a)
+    if len(b) < limit:
+        limit = len(b)
+    for i in range(limit):
+        let ca = codepoints(char_at(a, i))[0]
+        let cb = codepoints(char_at(b, i))[0]
+        if ca != cb:
+            return ca < cb
+    return len(a) < len(b)
+
+# Rank by count descending, then name ascending, so output is stable.
+fn rank(counts):
+    let sorted = counts
+    for i in range(len(sorted)):
+        for j in range(len(sorted) - 1):
+            let a = sorted[j]
+            let b = sorted[j + 1]
+            let swap = false
+            if b["count"] > a["count"]:
+                swap = true
+            if b["count"] == a["count"] and name_before(b["name"], a["name"]):
+                swap = true
+            if swap:
+                let next = []
+                for k in range(len(sorted)):
+                    if k == j:
+                        next = append(next, b)
+                    else:
+                        if k == j + 1:
+                            next = append(next, a)
+                        else:
+                            next = append(next, sorted[k])
+                sorted = next
+    return sorted
+
+fn analyze(lines):
+    let levels = []
+    let sources = []
+    let errors = []
+    let malformed = []
+    let total = 0
+    for line in lines:
+        if len(trim(line)) > 0:
+            total = total + 1
+            let parsed = parse_line(line)
+            if parsed["ok"] == false:
+                malformed = append(malformed, {"error": parsed["error"], "line": parsed["line"]})
+            else:
+                levels = bump(levels, parsed["level"])
+                sources = bump(sources, parsed["source"])
+                if parsed["level"] == "ERROR":
+                    errors = bump(errors, parsed["source"] + ": " + parsed["message"])
+    return {"total": total, "parsed": total - len(malformed), "malformed": malformed, "levels": rank(levels), "sources": rank(sources), "top_errors": rank(errors)}
+
+fn filter_level(lines, level):
+    let kept = []
+    for line in lines:
+        let parsed = parse_line(line)
+        if parsed["ok"] and parsed["level"] == level:
+            kept = append(kept, line)
+    return kept
+
+fn render(report):
+    let lines = []
+    lines = append(lines, "lines: " + str(report["total"]) + " parsed: " + str(report["parsed"]) + " malformed: " + str(len(report["malformed"])))
+    for entry in report["levels"]:
+        lines = append(lines, entry["name"] + " " + str(entry["count"]))
+    lines = append(lines, "top errors:")
+    if len(report["top_errors"]) == 0:
+        lines = append(lines, "  (none)")
+    for entry in report["top_errors"]:
+        lines = append(lines, "  " + str(entry["count"]) + "x " + entry["name"])
+    for bad in report["malformed"]:
+        lines = append(lines, "malformed (" + bad["error"] + "): " + bad["line"])
+    return join(lines, "\n")

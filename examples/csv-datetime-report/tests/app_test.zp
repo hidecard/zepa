@@ -1,0 +1,27 @@
+# Offline tests for the pure report logic. Run from project root: zepa test .
+use "src/app"
+
+assert(parse_date("2024-02-29")["ok"], "2024 is a leap year")
+assert(parse_date("2026-02-29")["ok"] == false, "2026 is not a leap year")
+assert(parse_date("2000-02-29")["ok"], "2000 is a leap year (divisible by 400)")
+assert(parse_date("1900-02-29")["ok"] == false, "1900 is not a leap year (divisible by 100)")
+assert(parse_date("2026-13-01")["ok"] == false, "month 13 rejected")
+assert(parse_date("2026-1-1")["ok"] == false, "zero padding required")
+assert(days_between("1970-01-01", "1970-01-02") == 1, "one day after epoch")
+assert(days_between("2026-11-03", "2026-12-21") == 48, "known span")
+assert(days_between("2024-02-28", "2024-03-01") == 2, "leap day counted")
+
+let parsed = parse_rows(["date,region,amount", "2026-12-01,Yangon,100", "2026-12-02,Yangon,50", "bad,row", "2026-12-03,Mandalay,x"])
+assert(parsed["ok"] and len(parsed["rows"]) == 2 and len(parsed["errors"]) == 2, "bad rows skipped and reported")
+assert(parse_rows(["nope"])["error"] == "bad_header", "header enforced")
+assert(parse_rows([])["error"] == "empty_input", "empty input rejected")
+
+let summary = summarize(parsed["rows"])
+assert(summary["total"] == 150 and summary["by_month"]["2026-12"] == 150, "totals grouped by month")
+assert(summary["earliest"] == "2026-12-01" and summary["latest"] == "2026-12-02", "period tracked")
+let report = render_report(summary, parsed["errors"])
+assert(contains(report, "total: 150"), "report shows total")
+assert(contains(report, "skipped rows:"), "report lists skipped rows")
+assert(contains(render_report(summarize([]), []), "rows: 0"), "empty report renders")
+
+say "csv-datetime-report tests passed"

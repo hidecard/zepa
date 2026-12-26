@@ -1,0 +1,26 @@
+# Entry point: emit a small event stream as JSON log lines.
+#   zepa run main.zp
+#   ZEPA_LOG_LEVEL=warn zepa run main.zp      (info/debug filtered out)
+#   ZEPA_LOG_FILE=app.log zepa run main.zp    (also append lines to a file)
+use "src/app"
+
+let logger = make_logger(env_get("ZEPA_LOG_LEVEL", "info"))
+
+if logger["ok"] == false:
+    say json({"ok": false, "error": logger["error"], "level": logger["level"], "valid": ["trace", "debug", "info", "warn", "error"]})
+else:
+    let events = [
+        {"level": "debug", "message": "cache warm", "fields": {"entries": 128}},
+        {"level": "info", "message": "server started", "fields": {"port": 8080, "mode": "dev"}},
+        {"level": "info", "message": "user login", "fields": {"user": "aye", "password": "hunter2", "api_key": "secret1234"}},
+        {"level": "warn", "message": "slow request", "fields": {"path": "/report", "duration_ms": 2500}},
+        {"level": "error", "message": "upstream failed", "fields": {"status": 503, "retry_in": format_duration(90061007)}},
+    ]
+    let result = collect(logger, events)
+    for line in result["lines"]:
+        say line
+    say "emitted " + str(result["emitted"]) + " line(s), dropped " + str(result["dropped"]) + " below level " + logger["min_level"]
+    let log_file = env_get("ZEPA_LOG_FILE", "")
+    if len(log_file) > 0:
+        write_text(log_file, join(result["lines"], "\n") + "\n")
+        say "wrote " + log_file

@@ -1,0 +1,40 @@
+# Entry point: config from the environment, requests against the mock
+# transport. No network is touched (network = false in zepa.toml).
+#   zepa run main.zp
+#   ZEPA_API_BASE_URL=https://api.example.com ZEPA_API_KEY=secret1234 zepa run main.zp
+use "src/app"
+
+let config = load_config({
+    "base_url": env_get("ZEPA_API_BASE_URL", "https://api.example.com"),
+    "api_key": env_get("ZEPA_API_KEY", ""),
+    "timeout_ms": env_get("ZEPA_API_TIMEOUT_MS", ""),
+    "max_retries": env_get("ZEPA_API_MAX_RETRIES", ""),
+})
+
+if config["ok"] == false:
+    say json({"ok": false, "error": config["error"]})
+else:
+    say "config: " + config["scheme"] + "://" + config["host"] + " timeout_ms=" + str(config["timeout_ms"]) + " max_retries=" + str(config["max_retries"]) + " api_key=" + config["api_key_masked"]
+
+    # 1. Healthy endpoint.
+    let health = build_request(config, "GET", "/health", {})
+    say json(redacted_request(health))
+    let health_result = fetch_with_retries(config, health, [{"status": 200, "body": "{\"status\":\"ok\"}"}])
+    say "GET /health -> " + str(health_result["status"]) + " " + health_result["body"] + " (attempts: " + str(health_result["attempts"]) + ")"
+
+    # 2. Flaky endpoint: 503, 503, then 200. Retries recover it.
+    let items = build_request(config, "GET", "/items", {"q": "zepa lang", "page": "2"})
+    say json(redacted_request(items))
+    let items_result = fetch_with_retries(config, items, [
+        {"status": 503, "body": "{\"error\":\"busy\"}"},
+        {"status": 503, "body": "{\"error\":\"busy\"}"},
+        {"status": 200, "body": "{\"items\":[\"a\",\"b\"]}"},
+    ])
+    for entry in items_result["log"]:
+        say "  " + json(entry)
+    say "GET /items -> " + str(items_result["status"]) + " " + items_result["body"] + " (attempts: " + str(items_result["attempts"]) + ")"
+
+    # 3. Client error: 404 is not retried.
+    let missing = build_request(config, "GET", "/missing", {})
+    let missing_result = fetch_with_retries(config, missing, [{"status": 404, "body": "{\"error\":\"not_found\"}"}])
+    say "GET /missing -> " + str(missing_result["status"]) + " " + missing_result["body"] + " (attempts: " + str(missing_result["attempts"]) + ")"

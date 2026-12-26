@@ -81,7 +81,7 @@ say len(c_backend_validation_opcode_manifest())
 say c_backend_validation_contract()["status"]
 EOF
 # Expected opcode count must match len(c_backend_validation_opcode_manifest()):
-# 66 after list_concat was added (491a7379). Update this line if the manifest
+# 69 after try_begin/try_end/raise were added. Update this line if the manifest
 # grows or shrinks; do not hard-code a stale count.
 cat > "$expected" <<'EOF'
 validated
@@ -90,7 +90,7 @@ rejected
 rejected
 validated
 rejected
-66
+69
 zepa_owned_validation_slice
 EOF
 if ! run_zepa "$(basename "$runner")" > "$out"; then
@@ -136,7 +136,7 @@ for op in c_backend_validation_opcode_manifest():
     let instruction = {"op": op}
     if op == "const":
         instruction = {"op": "const", "value": 1}
-    if op == "jump" or op == "jump_if_false" or op == "jump_if_true":
+    if op == "jump" or op == "jump_if_false" or op == "jump_if_true" or op == "try_begin":
         instruction = {"op": op, "target": 0}
     if op == "make_list":
         instruction = {"op": "make_list", "count": 0}

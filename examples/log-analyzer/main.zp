@@ -1,0 +1,20 @@
+# Entry point: read a log file, print a JSON report plus a text summary.
+#   zepa run main.zp
+#   ZEPA_LOG_FILE=sample.log ZEPA_LOG_LEVEL=ERROR zepa run main.zp
+# File I/O is confined to this directory tree.
+use "src/app"
+
+let path = env_get("ZEPA_LOG_FILE", "sample.log")
+let level = env_get("ZEPA_LOG_LEVEL", "")
+if exists(path) == false:
+    say json({"ok": false, "error": "file_not_found", "file": path})
+else:
+    if level != "" and is_level(level) == false:
+        say json({"ok": false, "error": "unknown_level", "level": level})
+    else:
+        let lines = read_lines(path)
+        if level != "":
+            lines = filter_level(lines, level)
+        let report = analyze(lines)
+        say json({"ok": true, "file": path, "level": level, "report": report})
+        say render(report)

@@ -46,7 +46,7 @@ CANONICAL_BYTECODE_KIND = "zepa.bytecode"
 LEGACY_BYTECODE_KIND = "zap.bytecode"  # dual-read pre-rename artifacts
 CANONICAL_BYTECODE_SCHEMA_VERSION = 1
 _DRIVER_BYTECODE_ARTIFACT_KIND = "bytecode"
-_BYTECODE_TARGET_OPS = frozenset(("jump", "jump_if_false", "jump_if_true"))
+_BYTECODE_TARGET_OPS = frozenset(("jump", "jump_if_false", "jump_if_true", "try_begin"))
 _BYTECODE_SUPPORTED_OPS = frozenset((
     "add", "and", "async_new", "await", "call", "const", "divide", "dup",
     "equal", "error_is_error", "error_message", "error_new", "error_unwrap",
@@ -58,9 +58,10 @@ _BYTECODE_SUPPORTED_OPS = frozenset((
     "make_list", "make_map", "map_get", "map_has_key", "map_keys", "map_set",
     "map_set_pair", "map_values", "multiply", "not", "not_equal", "option_is_none",
     "option_is_some", "option_none", "option_some", "option_unwrap",
-    "option_unwrap_or", "or", "pop", "print", "remainder", "return_none",
+    "option_unwrap_or", "or", "pop", "print", "raise", "remainder", "return_none",
     "return_value", "str_concat", "struct_field_names", "struct_get",
     "struct_has_field", "struct_new", "struct_set", "store", "subtract", "load",
+    "try_begin", "try_end",
 ))
 
 
@@ -129,6 +130,12 @@ _BUILTIN_SPECS = {
     "type": (1, "type_value(bi_args[0])"),
     "read_text": (1, "read_file_text(bi_args[0]->str ? bi_args[0]->str : \"\")"),
     "write_text": (2, "write_text_value(bi_args[0], bi_args[1])"),
+    "sha256": (1, "sha256_builtin(bi_args[0])"),
+    "hmac_sha256": (2, "hmac_builtin(bi_args[0], bi_args[1], 0)"),
+    "hmac_sha256_base64url": (2, "hmac_builtin(bi_args[0], bi_args[1], 1)"),
+    "base64url_encode": (1, "b64url_encode_builtin(bi_args[0])"),
+    "base64url_decode": (1, "b64url_decode_builtin(bi_args[0])"),
+    "constant_time_equals": (2, "constant_time_equals_builtin(bi_args[0], bi_args[1])"),
 }
 
 
@@ -178,6 +185,11 @@ def _validate_instruction(instruction, index, instruction_count):
         _require_int(
             instruction.get("target"), "instruction %d target" % index,
             minimum=0, maximum=instruction_count)
+
+    if op == "try_begin" and instruction.get("binding") is not None \
+            and not isinstance(instruction.get("binding"), str):
+        raise BytecodeValidationError(
+            "instruction %d binding must be a string or null" % index)
 
     if op == "const" and not isinstance(
             instruction.get("value"), (type(None), bool, int, float, str)):
@@ -306,11 +318,13 @@ def emit_c(program, out_path):
     lines.append("#include <string.h>")
     lines.append("#include <stdint.h>")
     lines.append("#include <stdbool.h>")
+    lines.append("#include <setjmp.h>")
     lines.append("")
     lines.append("typedef struct value value;")
     lines.append("typedef struct frame frame;")
     lines.append("")
     lines.append("static char *fmt(value *v);")
+    lines.append("static void zepa_fail(const char *message);")
     lines.append("")
     lines.append("enum { VK_STR = 0, VK_LIST = 1, VK_MAP = 2, VK_ERROR = 3, VK_SOME = 4, VK_NONE = 5, VK_TASK = 6, VK_NUM = 7, VK_BOOL = 8 };")
     lines.append("")
@@ -487,6 +501,43 @@ def emit_c(program, out_path):
     lines.append("  return g_globals[index];")
     lines.append("}")
     lines.append("")
+    lines.append("static jmp_buf zepa_handler_jmp[64];")
+    lines.append("static int zepa_handler_count = 0;")
+    lines.append("static int zepa_handler_stack[64];")
+    lines.append("static int zepa_handler_frames[64];")
+    lines.append("static value **zepa_handler_locals[64];")
+    lines.append("static int zepa_handler_local_count[64];")
+    lines.append("static int zepa_handler_binding_kind[64]; /* 0 none, 1 local, 2 global */")
+    lines.append("static int zepa_handler_binding_index[64];")
+    lines.append("static int zepa_handler_push(state *st, int kind, int index) {")
+    lines.append("  if (zepa_handler_count >= 64) { fprintf(stderr, \"handler limit exceeded\\n\"); exit(1); }")
+    lines.append("  int h = zepa_handler_count++;")
+    lines.append("  zepa_handler_stack[h] = st->stack_count;")
+    lines.append("  zepa_handler_frames[h] = st->frame_count;")
+    lines.append("  zepa_handler_locals[h] = st->locals;")
+    lines.append("  zepa_handler_local_count[h] = st->local_count;")
+    lines.append("  zepa_handler_binding_kind[h] = kind;")
+    lines.append("  zepa_handler_binding_index[h] = index;")
+    lines.append("  return h;")
+    lines.append("}")
+    lines.append("static void zepa_handler_pop(void) { if (zepa_handler_count > 0) zepa_handler_count--; }")
+    lines.append("static void zepa_raise_value(value *v) {")
+    lines.append("  if (zepa_handler_count == 0 || g_state == NULL) {")
+    lines.append("    if (v != NULL && v->str != NULL && v->str[0] != 0) fprintf(stderr, \"%s\\n\", v->str);")
+    lines.append("    else fprintf(stderr, \"raised\\n\");")
+    lines.append("    exit(1);")
+    lines.append("  }")
+    lines.append("  int h = --zepa_handler_count;")
+    lines.append("  g_state->stack_count = zepa_handler_stack[h];")
+    lines.append("  g_state->frame_count = zepa_handler_frames[h];")
+    lines.append("  g_state->locals = zepa_handler_locals[h];")
+    lines.append("  g_state->local_count = zepa_handler_local_count[h];")
+    lines.append("  if (zepa_handler_binding_kind[h] == 1) store_local(g_state, zepa_handler_binding_index[h], v);")
+    lines.append("  if (zepa_handler_binding_kind[h] == 2) store_global(g_state, zepa_handler_binding_index[h], v);")
+    lines.append("  longjmp(zepa_handler_jmp[h], 1);")
+    lines.append("}")
+    lines.append("static void zepa_fail(const char *message) { zepa_raise_value(vstr(message)); }")
+    lines.append("")
     lines.append("static int32_t to_int(const char *s) {")
     lines.append("  if (s == NULL) return 0;")
     lines.append("  size_t len = strlen(s);")
@@ -588,14 +639,18 @@ def emit_c(program, out_path):
     lines.append("}")
     lines.append("")
     lines.append("static value *map_keys(value *map) {")
+    lines.append("  if (map->kind != VK_MAP) zepa_fail(\"keys expects a map\");")
     lines.append("  value *out = vlist();")
     lines.append("  for (int i = 0; i < map->count; ++i) list_push(out, vstr(map->items[i]->str));")
+    lines.append("  for (int i = 1; i < out->count; ++i) { value *item = out->items[i]; int j = i - 1; while (j >= 0 && strcmp(out->items[j]->str, item->str) > 0) { out->items[j + 1] = out->items[j]; j--; } out->items[j + 1] = item; }")
     lines.append("  return out;")
     lines.append("}")
     lines.append("")
     lines.append("static value *map_values(value *map) {")
+    lines.append("  if (map->kind != VK_MAP) zepa_fail(\"values expects a map\");")
+    lines.append("  value *keys = map_keys(map);")
     lines.append("  value *out = vlist();")
-    lines.append("  for (int i = 0; i < map->count; ++i) list_push(out, map->vals[i]);")
+    lines.append("  for (int i = 0; i < keys->count; ++i) list_push(out, map_get(map, keys->items[i]->str));")
     lines.append("  return out;")
     lines.append("}")
     lines.append("")
@@ -793,8 +848,7 @@ def emit_c(program, out_path):
     lines.append("  long start = to_int(value_text(start_v));")
     lines.append("  long end = to_int(value_text(end_v));")
     lines.append("  if (start < 0 || end < 0 || start > end) {")
-    lines.append("    fprintf(stderr, \"substring expects non-negative start/end indices\\n\");")
-    lines.append("    exit(1);")
+    lines.append("    zepa_fail(\"substring expects non-negative start/end indices\");")
     lines.append("  }")
     lines.append("  size_t from = utf8_byte_offset(s, start);")
     lines.append("  size_t to = utf8_byte_offset(s, end);")
@@ -811,13 +865,11 @@ def emit_c(program, out_path):
     lines.append("  const char *s = value_text(v);")
     lines.append("  long index = to_int(value_text(index_v));")
     lines.append("  if (index < 0) {")
-    lines.append("    fprintf(stderr, \"char_at expects a non-negative index\\n\");")
-    lines.append("    exit(1);")
+    lines.append("    zepa_fail(\"char_at expects a non-negative index\");")
     lines.append("  }")
     lines.append("  size_t offset = utf8_byte_offset(s, index);")
     lines.append("  if (s[offset] == 0) {")
-    lines.append("    fprintf(stderr, \"char_at index out of range\\n\");")
-    lines.append("    exit(1);")
+    lines.append("    zepa_fail(\"char_at index out of range\");")
     lines.append("  }")
     lines.append("  size_t n = utf8_char_len(s + offset);")
     lines.append("  char buf[8];")
@@ -948,8 +1000,79 @@ def emit_c(program, out_path):
     lines.append("  }")
     lines.append("  return strcmp(l, r);")
     lines.append("}")
+    lines.append("static const unsigned int zepa_sha_k[64] = {0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,0xd807aa98u,0x12835b01u,0x243185beu,0x550c7dc3u,0x72be5d74u,0x80deb1feu,0x9bdc06a7u,0xc19bf174u,0xe49b69c1u,0xefbe4786u,0x0fc19dc6u,0x240ca1ccu,0x2de92c6fu,0x4a7484aau,0x5cb0a9dcu,0x76f988dau,0x983e5152u,0xa831c66du,0xb00327c8u,0xbf597fc7u,0xc6e00bf3u,0xd5a79147u,0x06ca6351u,0x14292967u,0x27b70a85u,0x2e1b2138u,0x4d2c6dfcu,0x53380d13u,0x650a7354u,0x766a0abbu,0x81c2c92eu,0x92722c85u,0xa2bfe8a1u,0xa81a664bu,0xc24b8b70u,0xc76c51a3u,0xd192e819u,0xd6990624u,0xf40e3585u,0x106aa070u,0x19a4c116u,0x1e376c08u,0x2748774cu,0x34b0bcb5u,0x391c0cb3u,0x4ed8aa4au,0x5b9cca4fu,0x682e6ff3u,0x748f82eeu,0x78a5636fu,0x84c87814u,0x8cc70208u,0x90befffau,0xa4506cebu,0xbef9a3f7u,0xc67178f2u};")
+    lines.append("#define ZEPA_ROR(x,n) (((x) >> (n)) | ((x) << (32 - (n))))")
+    lines.append("static void zepa_sha256(const unsigned char *data, size_t len, unsigned char out[32]) {")
+    lines.append("  unsigned int h[8] = {0x6a09e667u,0xbb67ae85u,0x3c6ef372u,0xa54ff53au,0x510e527fu,0x9b05688cu,0x1f83d9abu,0x5be0cd19u};")
+    lines.append("  size_t total = ((len + 9 + 63) / 64) * 64;")
+    lines.append("  unsigned char *msg = (unsigned char *)calloc(total, 1);")
+    lines.append("  if (msg == NULL) { fprintf(stderr, \"out of memory\\n\"); exit(1); }")
+    lines.append("  memcpy(msg, data, len); msg[len] = 0x80;")
+    lines.append("  unsigned long long bits = (unsigned long long)len * 8ULL;")
+    lines.append("  int i; for (i = 0; i < 8; ++i) msg[total - 1 - i] = (unsigned char)(bits >> (8 * i));")
+    lines.append("  size_t block;")
+    lines.append("  for (block = 0; block < total; block += 64) {")
+    lines.append("    unsigned int w[64];")
+    lines.append("    for (i = 0; i < 16; ++i) w[i] = ((unsigned int)msg[block+4*i] << 24) | ((unsigned int)msg[block+4*i+1] << 16) | ((unsigned int)msg[block+4*i+2] << 8) | (unsigned int)msg[block+4*i+3];")
+    lines.append("    for (i = 16; i < 64; ++i) { unsigned int s0 = ZEPA_ROR(w[i-15],7) ^ ZEPA_ROR(w[i-15],18) ^ (w[i-15] >> 3); unsigned int s1 = ZEPA_ROR(w[i-2],17) ^ ZEPA_ROR(w[i-2],19) ^ (w[i-2] >> 10); w[i] = w[i-16] + s0 + w[i-7] + s1; }")
+    lines.append("    unsigned int a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];")
+    lines.append("    for (i = 0; i < 64; ++i) { unsigned int s1 = ZEPA_ROR(e,6) ^ ZEPA_ROR(e,11) ^ ZEPA_ROR(e,25); unsigned int ch = (e & f) ^ ((~e) & g); unsigned int t1 = hh + s1 + ch + zepa_sha_k[i] + w[i]; unsigned int s0 = ZEPA_ROR(a,2) ^ ZEPA_ROR(a,13) ^ ZEPA_ROR(a,22); unsigned int maj = (a & b) ^ (a & c) ^ (b & c); unsigned int t2 = s0 + maj; hh=g; g=f; f=e; e=d+t1; d=c; c=b; b=a; a=t1+t2; }")
+    lines.append("    h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=hh;")
+    lines.append("  }")
+    lines.append("  free(msg);")
+    lines.append("  for (i = 0; i < 8; ++i) { out[4*i] = (unsigned char)(h[i] >> 24); out[4*i+1] = (unsigned char)(h[i] >> 16); out[4*i+2] = (unsigned char)(h[i] >> 8); out[4*i+3] = (unsigned char)h[i]; }")
+    lines.append("}")
+    lines.append("static void zepa_hmac_sha256(const unsigned char *key, size_t key_len, const unsigned char *data, size_t len, unsigned char out[32]) {")
+    lines.append("  unsigned char key_block[64]; memset(key_block, 0, 64);")
+    lines.append("  if (key_len > 64) zepa_sha256(key, key_len, key_block); else memcpy(key_block, key, key_len);")
+    lines.append("  unsigned char *inner = (unsigned char *)malloc(64 + len);")
+    lines.append("  unsigned char *outer = (unsigned char *)malloc(64 + 32);")
+    lines.append("  if (inner == NULL || outer == NULL) { fprintf(stderr, \"out of memory\\n\"); exit(1); }")
+    lines.append("  int i; for (i = 0; i < 64; ++i) { inner[i] = (unsigned char)(key_block[i] ^ 0x36); outer[i] = (unsigned char)(key_block[i] ^ 0x5c); }")
+    lines.append("  memcpy(inner + 64, data, len);")
+    lines.append("  unsigned char inner_hash[32]; zepa_sha256(inner, 64 + len, inner_hash);")
+    lines.append("  memcpy(outer + 64, inner_hash, 32);")
+    lines.append("  zepa_sha256(outer, 64 + 32, out);")
+    lines.append("  free(inner); free(outer);")
+    lines.append("}")
+    lines.append("static void zepa_hex_encode(const unsigned char *data, size_t len, char *out) {")
+    lines.append("  static const char *digits = \"0123456789abcdef\";")
+    lines.append("  size_t i; for (i = 0; i < len; ++i) { out[2*i] = digits[data[i] >> 4]; out[2*i+1] = digits[data[i] & 15]; } out[2*len] = 0;")
+    lines.append("}")
+    lines.append("static size_t zepa_b64url_encode(const unsigned char *data, size_t len, char *out) {")
+    lines.append("  static const char *alpha = \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_\";")
+    lines.append("  size_t i = 0, o = 0;")
+    lines.append("  while (i + 3 <= len) { unsigned int v = ((unsigned int)data[i] << 16) | ((unsigned int)data[i+1] << 8) | data[i+2]; out[o++] = alpha[(v >> 18) & 63]; out[o++] = alpha[(v >> 12) & 63]; out[o++] = alpha[(v >> 6) & 63]; out[o++] = alpha[v & 63]; i += 3; }")
+    lines.append("  if (len - i == 1) { unsigned int v = (unsigned int)data[i] << 16; out[o++] = alpha[(v >> 18) & 63]; out[o++] = alpha[(v >> 12) & 63]; }")
+    lines.append("  if (len - i == 2) { unsigned int v = ((unsigned int)data[i] << 16) | ((unsigned int)data[i+1] << 8); out[o++] = alpha[(v >> 18) & 63]; out[o++] = alpha[(v >> 12) & 63]; out[o++] = alpha[(v >> 6) & 63]; }")
+    lines.append("  out[o] = 0; return o;")
+    lines.append("}")
+    lines.append("static int zepa_b64url_value(char c) {")
+    lines.append("  if (c >= 'A' && c <= 'Z') return c - 'A';")
+    lines.append("  if (c >= 'a' && c <= 'z') return c - 'a' + 26;")
+    lines.append("  if (c >= '0' && c <= '9') return c - '0' + 52;")
+    lines.append("  if (c == '-') return 62;")
+    lines.append("  if (c == '_') return 63;")
+    lines.append("  return -1;")
+    lines.append("}")
+    lines.append("static long zepa_b64url_decode(const char *text, unsigned char *out, size_t cap) {")
+    lines.append("  size_t len = strlen(text);")
+    lines.append("  while (len > 0 && text[len-1] == '=') len--;")
+    lines.append("  if (len % 4 == 1) return -1;")
+    lines.append("  size_t i = 0, o = 0;")
+    lines.append("  while (i + 4 <= len) { int a=zepa_b64url_value(text[i]), b=zepa_b64url_value(text[i+1]), c=zepa_b64url_value(text[i+2]), d=zepa_b64url_value(text[i+3]); if (a<0||b<0||c<0||d<0||o+3>cap) return -1; out[o++]=(unsigned char)((a<<2)|(b>>4)); out[o++]=(unsigned char)(((b&15)<<4)|(c>>2)); out[o++]=(unsigned char)(((c&3)<<6)|d); i += 4; }")
+    lines.append("  if (len - i == 2) { int a=zepa_b64url_value(text[i]), b=zepa_b64url_value(text[i+1]); if (a<0||b<0||o+1>cap) return -1; out[o++]=(unsigned char)((a<<2)|(b>>4)); }")
+    lines.append("  if (len - i == 3) { int a=zepa_b64url_value(text[i]), b=zepa_b64url_value(text[i+1]), c=zepa_b64url_value(text[i+2]); if (a<0||b<0||c<0||o+2>cap) return -1; out[o++]=(unsigned char)((a<<2)|(b>>4)); out[o++]=(unsigned char)(((b&15)<<4)|(c>>2)); }")
+    lines.append("  return (long)o;")
+    lines.append("}")
+    lines.append("static value *sha256_builtin(value *v) { if (v->kind != VK_STR) zepa_fail(\"sha256 expects text\"); unsigned char digest[32]; char hex[65]; zepa_sha256((const unsigned char *)(v->str ? v->str : \"\"), strlen(v->str ? v->str : \"\"), digest); zepa_hex_encode(digest, 32, hex); return vstr(hex); }")
+    lines.append("static value *hmac_builtin(value *key, value *message, int url) { if (key->kind != VK_STR) zepa_fail(url ? \"hmac_sha256_base64url expects a text key\" : \"hmac_sha256 expects a text key\"); if (message->kind != VK_STR) zepa_fail(url ? \"hmac_sha256_base64url expects a text message\" : \"hmac_sha256 expects a text message\"); const char *k = key->str ? key->str : \"\"; const char *m = message->str ? message->str : \"\"; if (k[0] == 0) zepa_fail(\"hmac_sha256 expects a non-empty key\"); unsigned char digest[32]; zepa_hmac_sha256((const unsigned char *)k, strlen(k), (const unsigned char *)m, strlen(m), digest); if (url) { char encoded[64]; zepa_b64url_encode(digest, 32, encoded); return vstr(encoded); } char hex[65]; zepa_hex_encode(digest, 32, hex); return vstr(hex); }")
+    lines.append("static value *b64url_encode_builtin(value *v) { if (v->kind != VK_STR) zepa_fail(\"base64url_encode expects text\"); const char *text = v->str ? v->str : \"\"; char *encoded = (char *)malloc(strlen(text) * 2 + 8); if (encoded == NULL) { fprintf(stderr, \"out of memory\\n\"); exit(1); } zepa_b64url_encode((const unsigned char *)text, strlen(text), encoded); value *out = vstr(encoded); free(encoded); return out; }")
+    lines.append("static value *b64url_decode_builtin(value *v) { if (v->kind != VK_STR) zepa_fail(\"base64url_decode expects text\"); const char *text = v->str ? v->str : \"\"; unsigned char *decoded = (unsigned char *)malloc(strlen(text) + 8); if (decoded == NULL) { fprintf(stderr, \"out of memory\\n\"); exit(1); } long n = zepa_b64url_decode(text, decoded, strlen(text) + 7); if (n < 0) { free(decoded); zepa_fail(\"base64url_decode failed: invalid base64url\"); } decoded[n] = 0; value *out = vstr((const char *)decoded); free(decoded); return out; }")
+    lines.append("static value *constant_time_equals_builtin(value *left, value *right) { if (left->kind != VK_STR || right->kind != VK_STR) zepa_fail(\"constant_time_equals expects text\"); const char *a = left->str ? left->str : \"\"; const char *b = right->str ? right->str : \"\"; size_t la = strlen(a), lb = strlen(b); size_t n = la > lb ? la : lb; unsigned int diff = (unsigned int)(la ^ lb); for (size_t i = 0; i < n; ++i) { unsigned char ca = i < la ? (unsigned char)a[i] : 0; unsigned char cb = i < lb ? (unsigned char)b[i] : 0; diff |= (unsigned int)(ca ^ cb); } return vbool(diff == 0); }")
     lines.append("static value *list_sort_value(value *list) {")
-    lines.append("  if (list->kind != VK_LIST) { fprintf(stderr, \"sort expects a list\\n\"); exit(1); }")
+    lines.append("  if (list->kind != VK_LIST) zepa_fail(\"sort expects a list\");")
+    lines.append("  { int seen_num = 0; int seen_str = 0; for (int i = 0; i < list->count; ++i) { if (list->items[i]->kind == VK_NUM) seen_num = 1; else if (list->items[i]->kind == VK_STR) seen_str = 1; else zepa_fail(\"sort expects a list of numbers or text\"); } if (seen_num && seen_str) zepa_fail(\"sort expects a list of numbers or text\"); }")
     lines.append("  value *out = vlist();")
     lines.append("  for (int i = 0; i < list->count; ++i) list_push(out, list->items[i]);")
     lines.append("  for (int i = 1; i < out->count; ++i) {")
@@ -1492,6 +1615,11 @@ def emit_c(program, out_path):
 
     top_level_names = set()
     for instr_index, instr in enumerate(program):
+        if instr.get("op") == "try_begin" and not _in_function(instr_index):
+            bound = instr.get("binding")
+            if bound and bound not in param_names:
+                top_level_names.add(bound)
+            continue
         if instr.get("op") not in ("store", "set_index"):
             continue
         if _in_function(instr_index):
@@ -1520,7 +1648,7 @@ def emit_c(program, out_path):
     # Jump destinations and function entries become labels.
     label_targets = set()
     for idx, instr in enumerate(program):
-        if instr.get("op") in ("jump", "jump_if_false", "jump_if_true"):
+        if instr.get("op") in ("jump", "jump_if_false", "jump_if_true", "try_begin"):
             label_targets.add(instr.get("target", idx))
     for fn_info in functions.values():
         label_targets.add(fn_info["entry"])
@@ -1631,10 +1759,10 @@ def emit_c(program, out_path):
                 elif op == "multiply":
                     lines.append("  push(&st, vnum(from_int(ia * ib)));")
                 elif op == "divide":
-                    lines.append("  if (ib == 0) { fprintf(stderr, \"division by zero\\n\"); exit(1); }")
+                    lines.append("  if (ib == 0) zepa_fail(\"division by zero\");")
                     lines.append("  push(&st, vnum(from_int(ia / ib)));")
                 elif op == "remainder":
-                    lines.append("  if (ib == 0) { fprintf(stderr, \"division by zero\\n\"); exit(1); }")
+                    lines.append("  if (ib == 0) zepa_fail(\"division by zero\");")
                     lines.append("  push(&st, vnum(from_int(ia % ib)));")
                 elif op == "less":
                     lines.append("  push(&st, vbool(ia < ib));")
@@ -1665,6 +1793,20 @@ def emit_c(program, out_path):
             lines.append("  (void)pop(&st);")
         elif op == "print":
             lines.append("  print_value(&st, pop(&st));")
+        elif op == "try_begin":
+            binding = instr.get("binding")
+            if binding and binding in top_level_names:
+                kind, index = 2, _global_index(binding)
+            elif binding:
+                kind, index = 1, _name_index(binding)
+            else:
+                kind, index = 0, 0
+            lines.append("  { int zepa_h = zepa_handler_push(&st, %d, %d);" % (kind, index))
+            lines.append("    if (setjmp(zepa_handler_jmp[zepa_h])) goto label_%d; }" % instr["target"])
+        elif op == "try_end":
+            lines.append("  zepa_handler_pop();")
+        elif op == "raise":
+            lines.append("  zepa_raise_value(pop(&st));")
         elif op == "return_value":
             lines.append("  a = pop(&st);")
             lines.append("  push(&st, a);")

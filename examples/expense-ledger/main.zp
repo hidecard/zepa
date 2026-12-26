@@ -1,0 +1,30 @@
+# Entry point: env command + JSON file persistence.
+#   ZEPA_EXPENSE_CMD=add ZEPA_EXPENSE_CATEGORY=food ZEPA_EXPENSE_AMOUNT=5000 ZEPA_EXPENSE_DATE=2026-12-26 ZEPA_EXPENSE_NOTE=lunch zepa run main.zp
+#   ZEPA_EXPENSE_CMD=list zepa run main.zp
+#   ZEPA_EXPENSE_CMD=report ZEPA_EXPENSE_MONTH=2026-12 zepa run main.zp
+# Data file: ZEPA_EXPENSE_FILE (default expenses.json; file I/O is
+# confined to this directory tree).
+use "src/app"
+
+let cmd = env_get("ZEPA_EXPENSE_CMD", "help")
+let data_file = env_get("ZEPA_EXPENSE_FILE", "expenses.json")
+let action = parse_action(cmd, env_get("ZEPA_EXPENSE_CATEGORY", ""), env_get("ZEPA_EXPENSE_AMOUNT", ""), env_get("ZEPA_EXPENSE_NOTE", ""), env_get("ZEPA_EXPENSE_DATE", ""), env_get("ZEPA_EXPENSE_MONTH", ""))
+
+if action["ok"] == false:
+    say json({"ok": false, "error": action["error"]})
+    say help_text()
+else:
+    let entries = []
+    if exists(data_file):
+        let restored = from_json(read_text(data_file))
+        if type(restored) == "list":
+            entries = restored
+    let outcome = apply_action(entries, action)
+    if outcome["ok"] and outcome["mutated"]:
+        write_text(data_file, json(outcome["entries"]))
+    if action["action"] == "help":
+        say help_text()
+    else:
+        say json(outcome["result"])
+        if action["action"] == "report":
+            say render_report(outcome["result"])

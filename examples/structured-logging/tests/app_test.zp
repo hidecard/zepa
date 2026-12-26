@@ -1,0 +1,32 @@
+# Offline tests with the builtin assert that `zepa test` runs.
+# The registry `test` package offers more helpers; assert needs no install.
+use "src/app"
+
+assert(level_rank("trace") == 0 and level_rank("ERROR") == 4 and level_rank("nope") == -1, "level ranks, case-insensitive")
+assert(make_logger("shouty")["ok"] == false, "unknown min level rejected")
+
+let logger = make_logger("info")
+assert(log_line(logger, "debug", "x", {})["emitted"] == false, "debug filtered at info")
+assert(log_line(logger, "bogus", "x", {})["error"] == "unknown_level", "unknown event level reported")
+
+let line = log_line(logger, "info", "user login", {"user": "aye", "password": "hunter2", "api_key": "secret1234"})["line"]
+assert(contains(line, "\"password\":\"[redacted]\""), "password redacted")
+assert(contains(line, "hunter2") == false and contains(line, "secret1234") == false, "secrets never in output")
+assert(contains(line, "\"user\":\"aye\""), "safe fields kept")
+let parsed = from_json(line)
+assert(parsed["level"] == "info" and parsed["message"] == "user login", "line is valid JSON with level/message")
+
+assert(is_sensitive("Authorization") and is_sensitive("refresh_token") and is_sensitive("user") == false, "sensitive name detection")
+
+let result = collect(logger, [
+    {"level": "debug", "message": "a", "fields": {}},
+    {"level": "info", "message": "b", "fields": {}},
+    {"level": "error", "message": "c", "fields": {}},
+])
+assert(result["emitted"] == 2 and result["dropped"] == 1, "collect counts emitted and dropped")
+
+assert(format_duration(0) == "0ms", "zero duration")
+assert(format_duration(2500) == "2s 500ms", "seconds and millis")
+assert(format_duration(90061007) == "1d 1h 1m 1s 7ms", "full duration decomposition")
+
+say "structured-logging tests passed"

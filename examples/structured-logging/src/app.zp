@@ -1,0 +1,76 @@
+# Structured logging with level filtering and secret redaction (pure core).
+# Builds on the stdlib log_json builtin: canonical JSON lines with sorted
+# field names. This example adds the parts an app needs around it — a
+# minimum level, redaction of sensitive field names before anything is
+# written, and human duration formatting via duration_parts. The sink is
+# just a list of lines, so tests assert exact output with no file I/O.
+# Stdlib only; the registry `log` and `test` packages cover the same
+# ground — this example runs offline with no `zepa add` step, and its
+# tests use the builtin assert that `zepa test` runs.
+
+fn level_rank(level):
+    let ranks = {"trace": 0, "debug": 1, "info": 2, "warn": 3, "error": 4}
+    return get(ranks, lower(level), -1)
+
+fn is_sensitive(field_name):
+    let name = lower(field_name)
+    let markers = ["password", "secret", "token", "api_key", "apikey", "authorization", "cookie"]
+    for marker in markers:
+        if contains(name, marker):
+            return true
+    return false
+
+fn redact_fields(fields):
+    let out = {}
+    for entry in entries(fields):
+        if is_sensitive(entry["key"]):
+            out[entry["key"]] = "[redacted]"
+        else:
+            out[entry["key"]] = entry["value"]
+    return out
+
+fn make_logger(min_level):
+    # Returns a config map; log_line checks it. Unknown levels are an
+    # error the caller sees immediately, not a silent fallback.
+    if level_rank(min_level) < 0:
+        return {"ok": false, "error": "unknown_level", "level": min_level}
+    return {"ok": true, "min_level": lower(min_level), "min_rank": level_rank(min_level)}
+
+fn log_line(logger, level, message, fields):
+    # Returns {"emitted": true, "line": "..."} or {"emitted": false, ...}
+    # when the level is below the logger minimum or unknown.
+    let rank = level_rank(level)
+    if rank < 0:
+        return {"emitted": false, "error": "unknown_level", "level": level}
+    if rank < logger["min_rank"]:
+        return {"emitted": false, "reason": "below_min_level", "level": lower(level)}
+    return {"emitted": true, "line": log_json(lower(level), message, redact_fields(fields))}
+
+fn collect(logger, events):
+    # events: list of {"level", "message", "fields"}. Returns the emitted
+    # JSON lines plus how many were filtered out.
+    let lines = []
+    let dropped = 0
+    for event in events:
+        let result = log_line(logger, event["level"], event["message"], event["fields"])
+        if result["emitted"]:
+            lines = lines + [result["line"]]
+        else:
+            dropped = dropped + 1
+    return {"lines": lines, "emitted": len(lines), "dropped": dropped}
+
+fn format_duration(milliseconds):
+    # "1d 1h 1m 1s" style, zero parts omitted, always at least "0ms".
+    let parts = duration_parts(milliseconds)
+    let pieces = []
+    if parts["days"] != 0:
+        pieces = pieces + [str(parts["days"]) + "d"]
+    if parts["hours"] != 0:
+        pieces = pieces + [str(parts["hours"]) + "h"]
+    if parts["minutes"] != 0:
+        pieces = pieces + [str(parts["minutes"]) + "m"]
+    if parts["seconds"] != 0:
+        pieces = pieces + [str(parts["seconds"]) + "s"]
+    if parts["millis"] != 0 or len(pieces) == 0:
+        pieces = pieces + [str(parts["millis"]) + "ms"]
+    return join(pieces, " ")

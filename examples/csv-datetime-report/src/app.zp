@@ -1,0 +1,157 @@
+# CSV + date report generator (pure core).
+# Parses simple CSV (no quoted commas), validates YYYY-MM-DD dates with
+# real calendar rules (including leap years), groups amounts by month and
+# region, and renders a deterministic text report. main.zp owns file I/O.
+# Stdlib only: split/trim/keys/sort/duration_parts. The registry `csv` and
+# `datetime` packages cover the same ground for larger inputs; this example
+# runs offline with no `zepa add` step.
+
+fn is_digits(text):
+    if len(text) == 0:
+        return false
+    for i in range(len(text)):
+        if contains("0123456789", char_at(text, i)) == false:
+            return false
+    return true
+
+fn parse_int(text):
+    # Caller checks is_digits first (optional leading "-" allowed here).
+    let body = trim(text)
+    let negative = false
+    if starts_with(body, "-"):
+        negative = true
+        body = substring(body, 1, len(body))
+    let total = 0
+    for i in range(len(body)):
+        total = total * 10 + codepoints(char_at(body, i))[0] - 48
+    if negative:
+        return 0 - total
+    return total
+
+fn is_leap(year):
+    if year % 400 == 0:
+        return true
+    if year % 100 == 0:
+        return false
+    return year % 4 == 0
+
+fn days_in_month(year, month):
+    let lengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    if month == 2 and is_leap(year):
+        return 29
+    return lengths[month - 1]
+
+fn parse_date(text):
+    # Returns {"ok": true, "year": y, "month": m, "day": d, "iso": text}
+    # or {"ok": false, "error": "..."}.
+    let parts = split(trim(text), "-")
+    if len(parts) != 3:
+        return {"ok": false, "error": "date must be YYYY-MM-DD"}
+    if len(parts[0]) != 4 or len(parts[1]) != 2 or len(parts[2]) != 2:
+        return {"ok": false, "error": "date must be YYYY-MM-DD"}
+    if is_digits(parts[0]) == false or is_digits(parts[1]) == false or is_digits(parts[2]) == false:
+        return {"ok": false, "error": "date must contain digits only"}
+    let year = parse_int(parts[0])
+    let month = parse_int(parts[1])
+    let day = parse_int(parts[2])
+    if month < 1 or month > 12:
+        return {"ok": false, "error": "month out of range"}
+    if day < 1 or day > days_in_month(year, month):
+        return {"ok": false, "error": "day out of range for month"}
+    return {"ok": true, "year": year, "month": month, "day": day, "iso": trim(text)}
+
+fn days_from_civil(year, month, day):
+    # Howard Hinnant's days-from-civil algorithm: days since 1970-01-01.
+    # Pure integer arithmetic, exact for the proleptic Gregorian calendar.
+    let y = year
+    if month <= 2:
+        y = y - 1
+    let era = y / 400
+    if y < 0 and y % 400 != 0:
+        era = era - 1
+    let yoe = y - era * 400
+    let mp = month - 3
+    if month <= 2:
+        mp = month + 9
+    let doy = (153 * mp + 2) / 5 + day - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+
+fn days_between(first_iso, second_iso):
+    let a = parse_date(first_iso)
+    let b = parse_date(second_iso)
+    let start = days_from_civil(a["year"], a["month"], a["day"])
+    let finish = days_from_civil(b["year"], b["month"], b["day"])
+    return finish - start
+
+fn parse_rows(lines):
+    # lines[0] must be the header "date,region,amount". Bad rows are
+    # collected with 1-based line numbers instead of aborting the report.
+    let rows = []
+    let errors = []
+    if len(lines) == 0:
+        return {"ok": false, "error": "empty_input", "rows": rows, "errors": errors}
+    if trim(lines[0]) != "date,region,amount":
+        return {"ok": false, "error": "bad_header", "rows": rows, "errors": errors}
+    for i in range(1, len(lines)):
+        let line = trim(lines[i])
+        if len(line) > 0:
+            let fields = split(line, ",")
+            if len(fields) != 3:
+                errors = errors + ["line " + str(i + 1) + ": expected 3 fields, got " + str(len(fields))]
+            else:
+                let date = parse_date(fields[0])
+                let amount_text = trim(fields[2])
+                let amount_digits = amount_text
+                if starts_with(amount_digits, "-"):
+                    amount_digits = substring(amount_digits, 1, len(amount_digits))
+                if date["ok"] == false:
+                    errors = errors + ["line " + str(i + 1) + ": " + date["error"] + " (" + trim(fields[0]) + ")"]
+                else:
+                    if is_digits(amount_digits) == false:
+                        errors = errors + ["line " + str(i + 1) + ": amount is not an integer (" + amount_text + ")"]
+                    else:
+                        rows = rows + [{"date": date["iso"], "month": substring(date["iso"], 0, 7), "region": trim(fields[1]), "amount": parse_int(amount_text), "epoch_days": days_from_civil(date["year"], date["month"], date["day"])}]
+    return {"ok": true, "rows": rows, "errors": errors}
+
+fn summarize(rows):
+    let by_month = {}
+    let by_region = {}
+    let total = 0
+    let earliest = ""
+    let latest = ""
+    let earliest_days = 0
+    let latest_days = 0
+    for row in rows:
+        total = total + row["amount"]
+        by_month[row["month"]] = get(by_month, row["month"], 0) + row["amount"]
+        by_region[row["region"]] = get(by_region, row["region"], 0) + row["amount"]
+        # Compare epoch days, not date text: Zepa 2.13 has no text ordering.
+        if earliest == "" or row["epoch_days"] < earliest_days:
+            earliest = row["date"]
+            earliest_days = row["epoch_days"]
+        if latest == "" or row["epoch_days"] > latest_days:
+            latest = row["date"]
+            latest_days = row["epoch_days"]
+    return {"count": len(rows), "total": total, "by_month": by_month, "by_region": by_region, "earliest": earliest, "latest": latest}
+
+fn render_report(summary, errors):
+    let lines = []
+    lines = lines + ["Sales report"]
+    lines = lines + ["rows: " + str(summary["count"]) + "  total: " + str(summary["total"])]
+    if summary["count"] > 0:
+        let span_days = days_between(summary["earliest"], summary["latest"])
+        let span = duration_parts(span_days * 86400000)
+        lines = lines + ["period: " + summary["earliest"] + " .. " + summary["latest"] + " (" + str(span["days"]) + " days)"]
+        lines = lines + ["average per row: " + str(summary["total"] / summary["count"]) + " (" + str(summary["total"]) + "/" + str(summary["count"]) + ")"]
+    lines = lines + ["by month:"]
+    for month in sort(keys(summary["by_month"])):
+        lines = lines + ["  " + month + "  " + str(summary["by_month"][month])]
+    lines = lines + ["by region:"]
+    for region in sort(keys(summary["by_region"])):
+        lines = lines + ["  " + region + "  " + str(summary["by_region"][region])]
+    if len(errors) > 0:
+        lines = lines + ["skipped rows:"]
+        for message in errors:
+            lines = lines + ["  " + message]
+    return join(lines, "\n")

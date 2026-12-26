@@ -1,0 +1,146 @@
+# Flashcard spaced repetition (SM-2, integer form). Pure functions only.
+# A card: {"id", "front", "back", "interval", "ease_x100", "reps", "due_day"}
+# Days are plain integers (day numbers), so the core needs no clock:
+# main.zp passes ZEPA_CARDS_TODAY in. Ease is stored x100 (250 = 2.50)
+# because Zepa numbers are integers.
+#
+# Grade 0-5. Below 3 is a lapse: reps reset, review again tomorrow.
+# Otherwise intervals go 1, 6, then previous interval x ease.
+# Ease moves by the SM-2 rule, floored at 130 (1.30).
+
+fn is_digits(text):
+    if len(text) == 0:
+        return false
+    for i in range(len(text)):
+        if contains("0123456789", char_at(text, i)) == false:
+            return false
+    return true
+
+fn to_int(text):
+    let total = 0
+    for i in range(len(text)):
+        total = total * 10 + codepoints(char_at(text, i))[0] - 48
+    return total
+
+fn parse_day(text):
+    if is_digits(trim(text)) == false:
+        return {"ok": false, "error": "invalid_day"}
+    return {"ok": true, "day": to_int(trim(text))}
+
+fn new_card(id, front, back, today):
+    return {"id": id, "front": front, "back": back, "interval": 0, "ease_x100": 250, "reps": 0, "due_day": today}
+
+fn grade_card(card, grade, today):
+    let ease = card["ease_x100"] + 10 - (5 - grade) * (8 + (5 - grade) * 2)
+    if ease < 130:
+        ease = 130
+    if grade < 3:
+        return {"id": card["id"], "front": card["front"], "back": card["back"], "interval": 1, "ease_x100": ease, "reps": 0, "due_day": today + 1}
+    let reps = card["reps"] + 1
+    let interval = 1
+    if reps == 2:
+        interval = 6
+    if reps > 2:
+        interval = card["interval"] * ease / 100
+        if interval < 1:
+            interval = 1
+    return {"id": card["id"], "front": card["front"], "back": card["back"], "interval": interval, "ease_x100": ease, "reps": reps, "due_day": today + interval}
+
+fn next_id(cards):
+    let highest = 0
+    for card in cards:
+        if card["id"] > highest:
+            highest = card["id"]
+    return highest + 1
+
+# Due cards, earliest first; ties by id so the queue order is stable.
+fn due_cards(cards, today):
+    let due = []
+    for card in cards:
+        if card["due_day"] <= today:
+            due = append(due, card)
+    for i in range(len(due)):
+        for j in range(len(due) - 1):
+            let a = due[j]
+            let b = due[j + 1]
+            let swap = false
+            if b["due_day"] < a["due_day"]:
+                swap = true
+            if b["due_day"] == a["due_day"] and b["id"] < a["id"]:
+                swap = true
+            if swap:
+                let next = []
+                for k in range(len(due)):
+                    if k == j:
+                        next = append(next, b)
+                    else:
+                        if k == j + 1:
+                            next = append(next, a)
+                        else:
+                            next = append(next, due[k])
+                due = next
+    return due
+
+fn parse_action(cmd, today_text, id_text, grade_text, front, back):
+    if cmd == "due" or cmd == "list":
+        let today = parse_day(today_text)
+        if today["ok"] == false:
+            return today
+        return {"ok": true, "action": cmd, "today": today["day"]}
+    if cmd == "add":
+        let today = parse_day(today_text)
+        if today["ok"] == false:
+            return today
+        if len(trim(front)) == 0 or len(trim(back)) == 0:
+            return {"ok": false, "error": "front_and_back_required"}
+        return {"ok": true, "action": "add", "today": today["day"], "front": trim(front), "back": trim(back)}
+    if cmd == "grade":
+        let today = parse_day(today_text)
+        if today["ok"] == false:
+            return today
+        if is_digits(trim(id_text)) == false:
+            return {"ok": false, "error": "invalid_id"}
+        if is_digits(trim(grade_text)) == false:
+            return {"ok": false, "error": "invalid_grade"}
+        let grade = to_int(trim(grade_text))
+        if grade > 5:
+            return {"ok": false, "error": "invalid_grade"}
+        return {"ok": true, "action": "grade", "today": today["day"], "id": to_int(trim(id_text)), "grade": grade}
+    if cmd == "help" or cmd == "":
+        return {"ok": true, "action": "help"}
+    return {"ok": false, "error": "unknown_command", "command": cmd}
+
+fn apply_action(cards, action):
+    if action["action"] == "add":
+        let card = new_card(next_id(cards), action["front"], action["back"], action["today"])
+        return {"ok": true, "mutated": true, "cards": cards + [card], "result": card}
+    if action["action"] == "grade":
+        let updated = []
+        let graded = {}
+        let found = false
+        for card in cards:
+            if card["id"] == action["id"]:
+                found = true
+                graded = grade_card(card, action["grade"], action["today"])
+                updated = append(updated, graded)
+            else:
+                updated = append(updated, card)
+        if found == false:
+            return {"ok": false, "mutated": false, "cards": cards, "error": "card_not_found"}
+        return {"ok": true, "mutated": true, "cards": updated, "result": graded}
+    if action["action"] == "due":
+        let due = due_cards(cards, action["today"])
+        return {"ok": true, "mutated": false, "cards": cards, "result": {"today": action["today"], "due": due, "due_count": len(due), "total": len(cards)}}
+    return {"ok": true, "mutated": false, "cards": cards, "result": {"cards": cards, "total": len(cards)}}
+
+fn help_text():
+    return "usage: ZEPA_CARDS_CMD=due ZEPA_CARDS_TODAY=100 zepa run main.zp\ncommands: due | list | add (ZEPA_CARDS_FRONT/BACK) | grade (ZEPA_CARDS_ID, ZEPA_CARDS_GRADE=0..5) | help"
+
+fn render_due(result):
+    if result["due_count"] == 0:
+        return "nothing due on day " + str(result["today"]) + " (" + str(result["total"]) + " cards)"
+    let lines = []
+    lines = append(lines, str(result["due_count"]) + " due on day " + str(result["today"]) + ":")
+    for card in result["due"]:
+        lines = append(lines, "  #" + str(card["id"]) + " " + card["front"] + " -> " + card["back"] + " (due day " + str(card["due_day"]) + ", reps " + str(card["reps"]) + ")")
+    return join(lines, "\n")

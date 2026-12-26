@@ -756,8 +756,8 @@ map_get:[1,true]:ok
 map_set:[["a","b"],[1,2]]:ok
 map_set_pair_seed_make_map:[["x","y"],[5,6]]:ok
 map_has_key:[true,false]:ok
-map_keys_order:[["b","a"]]:ok
-map_values_order:[[2,1]]:ok
+map_keys_order:[["a","b"]]:ok
+map_values_order:[[1,2]]:ok
 list_len:[3,4,2]:ok
 list_get:[20,7]:ok
 list_append:[[1,2,3]]:ok
@@ -851,7 +851,7 @@ diff_try_raise:["boom"]:ok:0
 diff_try_ok:[1,3]:ok:0
 diff_try_fn:[8]:ok:0
 diff_try_nested:[2]:ok:0
-diff_raise_uncaught:[]:error:raised:1
+diff_raise_uncaught:[]:error:x:1
 f2_while_break:[1]:ok:0
 f2_while_continue:[12]:ok:0
 f2_for_break:[10]:ok:0

@@ -19,7 +19,7 @@ output=$(mktemp "${TMPDIR:-/tmp}/zepa-b1-delimiter-output.XXXXXX")
 trap 'rm -f "$runner" "$output"' EXIT
 cat > "$runner" <<'EOF'
 import "bootstrap/b1/parser.zp"
-let cases = ["let values = [1, 2", "let x = (1 + 2", "let m = {\"a\": 1", "say ]", "say }", "say )", "let x = ([1)]", "let x = [1}", "let x = {\"a\": [1}]", "say f([1, 2)", "let ok = [1, {\"a\": (2)}]"]
+let cases = ["let values = [1, 2", "let x = (1 + 2", "let m = {\"a\": 1", "say ]", "say }", "say )", "let x = ([1)]", "let x = [1}", "let x = {\"a\": [1}]", "say f([1, 2)", "let x = [1, 2]]", "let x = 1)", "let x = 1 + ]", "raise 1]", "let ok = [1, {\"a\": (2)}]"]
 for c in cases:
     say parse_general(c, "delimiter.zp")
 EOF
@@ -40,7 +40,10 @@ for expected in \
   "expected ']' at 1:3" \
   "expected ']' at 1:9" \
   "expected ']' at 1:8" \
+  "unexpected token after expression at 1:7" \
+  "unexpected token after expression at 1:2" \
+  "expected expression, got RBracket at 1:5" \
   '"kind":"zepa.ast"'; do
   grep -qF "$expected" "$output" || { printf 'missing delimiter diagnostic: %s\n' "$expected" >&2; cat "$output" >&2; exit 1; }
 done
-printf 'B1 delimiter diagnostics gate passed: stack matching, unclosed brace, expression-relative spans\n'
+printf 'B1 delimiter diagnostics gate passed: stack matching, unclosed brace, extra-closer wording, expression-relative spans\n'

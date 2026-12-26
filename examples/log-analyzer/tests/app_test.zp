@@ -1,0 +1,23 @@
+# Offline tests for the pure analyzer. Run from project root: zepa test .
+use "src/app"
+
+let one = parse_line("2026-12-26T22:00:01 ERROR auth login failed")
+assert(one["ok"] and one["level"] == "ERROR" and one["source"] == "auth", "parse fields")
+assert(one["message"] == "login failed", "message keeps remaining words")
+assert(parse_line("too short")["error"] == "too_few_fields", "short line malformed")
+assert(parse_line("2026-12-26T22:00:01 TRACE auth hi there")["error"] == "unknown_level", "unknown level malformed")
+assert(is_level("WARN") and is_level("warn") == false, "levels are exact uppercase")
+
+let report = analyze(["t INFO api ok now", "t ERROR api boom happened", "t ERROR api boom happened", "junk", ""])
+assert(report["total"] == 4 and report["parsed"] == 3, "blank lines ignored, junk counted")
+assert(len(report["malformed"]) == 1 and report["malformed"][0]["error"] == "too_few_fields", "malformed reported")
+assert(report["levels"][0]["name"] == "ERROR" and report["levels"][0]["count"] == 2, "levels ranked by count")
+assert(report["top_errors"][0]["name"] == "api: boom happened" and report["top_errors"][0]["count"] == 2, "top error grouped")
+assert(len(filter_level(["t INFO api ok now", "t ERROR api boom happened"], "ERROR")) == 1, "level filter")
+
+let tied = rank([{"name": "b", "count": 1}, {"name": "a", "count": 1}, {"name": "c", "count": 3}])
+assert(tied[0]["name"] == "c" and tied[1]["name"] == "a" and tied[2]["name"] == "b", "ties break by name")
+assert(contains(render(report), "2x api: boom happened"), "render shows top error")
+assert(contains(render(analyze([])), "(none)"), "empty report renders")
+
+say "log-analyzer tests passed"

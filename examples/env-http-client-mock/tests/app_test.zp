@@ -1,0 +1,29 @@
+# Offline tests: no network, the transport is canned data. zepa test .
+use "src/app"
+
+let config = load_config({"base_url": "https://api.example.com:8443", "api_key": "secret1234", "timeout_ms": "1500", "max_retries": "3"})
+assert(config["ok"] and config["host"] == "api.example.com" and config["timeout_ms"] == 1500 and config["max_retries"] == 3, "config parsed from env map")
+assert(config["api_key_masked"] == "****1234", "api key masked to last 4")
+assert(mask_secret("") == "(not set)" and mask_secret("abc") == "****", "short secrets fully masked")
+assert(load_config({"base_url": "ftp://example.com"})["ok"] == false, "non-http scheme rejected")
+let defaults = load_config({})
+assert(defaults["ok"] and defaults["timeout_ms"] == 5000 and defaults["max_retries"] == 2, "defaults applied")
+assert(parse_positive_int("abc", 7) == 7 and parse_positive_int("0", 7) == 7 and parse_positive_int("42", 7) == 42, "positive int parsing with fallback")
+
+let request = build_request(config, "GET", "/items", {"q": "zepa lang", "page": "2"})
+assert(request["url"] == "https://api.example.com:8443/items?page=2&q=zepa%20lang", "query sorted and url-encoded")
+assert(contains(json(redacted_request(request)), "Bearer ****"), "authorization masked in logs")
+assert(contains(json(redacted_request(request)), "secret1234") == false, "raw secret never logged")
+
+assert(should_retry(503) and should_retry(429), "transient statuses retried")
+assert(should_retry(404) == false and should_retry(200) == false, "4xx and 2xx not retried")
+assert(backoff_ms(0) == 200 and backoff_ms(1) == 400 and backoff_ms(2) == 800 and backoff_ms(10) == 5000, "exponential backoff capped")
+
+let flaky = fetch_with_retries(config, request, [{"status": 503, "body": "busy"}, {"status": 200, "body": "ok"}])
+assert(flaky["ok"] and flaky["attempts"] == 2 and flaky["body"] == "ok", "retry recovers flaky endpoint")
+let down = fetch_with_retries(config, request, [{"status": 503, "body": "busy"}])
+assert(down["ok"] == false and down["attempts"] == 4, "retries exhausted at max_retries + 1")
+let missing = fetch_with_retries(config, request, [{"status": 404, "body": "nope"}])
+assert(missing["attempts"] == 1, "404 not retried")
+
+say "env-http-client-mock tests passed"

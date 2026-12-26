@@ -197,7 +197,7 @@ class BytecodeCBridgeTest(unittest.TestCase):
             [{"op": "const", "value": 1}],
             {"kind": "zepa.bytecode", "schema_version": 2, "instructions": []},
             {"kind": "zepa.bytecode", "schema_version": 1,
-             "instructions": [{"op": "raise"}]},
+             "instructions": [{"op": "not_an_opcode"}]},
             {"artifact_kind": "bytecode", "instructions": "not-a-list"},
         )
         for artifact in cases:

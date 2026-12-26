@@ -1,0 +1,186 @@
+# Markdown blog / static page generator (pure core).
+# Converts a small, documented Markdown subset to HTML: #/##/### headings,
+# paragraphs, "- " lists, "> " blockquotes, "---" rules, ``` code fences,
+# and inline `code` + **bold**. All source text is HTML-escaped first, so a
+# post can never inject markup. main.zp owns file I/O. Stdlib only; the
+# registry `markdown` package covers fuller Markdown — this example runs
+# offline with no `zepa add` step.
+
+fn escape_html(text):
+    let out = replace(text, "&", "&amp;")
+    out = replace(out, "<", "&lt;")
+    out = replace(out, ">", "&gt;")
+    out = replace(out, "\"", "&quot;")
+    return out
+
+fn inline_html(text):
+    # Escape first, then expand `code` and **bold** on the escaped text.
+    # Unmatched markers are left as literal text.
+    let escaped = escape_html(text)
+    let out = ""
+    let i = 0
+    while i < len(escaped):
+        if char_at(escaped, i) == "`":
+            let close = find_from(escaped, "`", i + 1)
+            if close > i:
+                out = out + "<code>" + substring(escaped, i + 1, close) + "</code>"
+                i = close + 1
+            else:
+                out = out + "`"
+                i = i + 1
+        else:
+            if starts_with(substring(escaped, i, len(escaped)), "**"):
+                let close = find_from(escaped, "**", i + 2)
+                if close > i + 1:
+                    out = out + "<strong>" + substring(escaped, i + 2, close) + "</strong>"
+                    i = close + 2
+                else:
+                    out = out + "*"
+                    i = i + 1
+            else:
+                out = out + char_at(escaped, i)
+                i = i + 1
+    return out
+
+fn find_from(text, needle, start):
+    # Index of needle at or after start, or -1. Character indexes.
+    let i = start
+    while i + len(needle) <= len(text):
+        if substring(text, i, i + len(needle)) == needle:
+            return i
+        i = i + 1
+    return -1
+
+fn markdown_to_html(lines):
+    let html = []
+    let in_code = false
+    let in_list = false
+    for raw in lines:
+        let line = trim(raw)
+        if starts_with(line, "```"):
+            if in_list:
+                html = html + ["</ul>"]
+                in_list = false
+            if in_code:
+                html = html + ["</code></pre>"]
+                in_code = false
+            else:
+                html = html + ["<pre><code>"]
+                in_code = true
+        else:
+            if in_code:
+                html = html + [escape_html(raw)]
+            else:
+                if starts_with(line, "- "):
+                    if in_list == false:
+                        html = html + ["<ul>"]
+                        in_list = true
+                    html = html + ["<li>" + inline_html(substring(line, 2, len(line))) + "</li>"]
+                else:
+                    if in_list:
+                        html = html + ["</ul>"]
+                        in_list = false
+                    if len(line) == 0:
+                        html = html
+                    else:
+                        if starts_with(line, "### "):
+                            html = html + ["<h3>" + inline_html(substring(line, 4, len(line))) + "</h3>"]
+                        else:
+                            if starts_with(line, "## "):
+                                html = html + ["<h2>" + inline_html(substring(line, 3, len(line))) + "</h2>"]
+                            else:
+                                if starts_with(line, "# "):
+                                    html = html + ["<h1>" + inline_html(substring(line, 2, len(line))) + "</h1>"]
+                                else:
+                                    if line == "---":
+                                        html = html + ["<hr>"]
+                                    else:
+                                        if starts_with(line, "> "):
+                                            html = html + ["<blockquote>" + inline_html(substring(line, 2, len(line))) + "</blockquote>"]
+                                        else:
+                                            html = html + ["<p>" + inline_html(line) + "</p>"]
+    if in_list:
+        html = html + ["</ul>"]
+    if in_code:
+        html = html + ["</code></pre>"]
+    return join(html, "\n")
+
+fn parse_post(lines, slug):
+    # Front matter: optional leading "title: ..." and "date: YYYY-MM-DD"
+    # lines, ended by a blank line. Everything after is the body.
+    let title = slug
+    let date = "0000-00-00"
+    let body_start = 0
+    let scanning = true
+    while scanning and body_start < len(lines):
+        let line = trim(lines[body_start])
+        if starts_with(line, "title:"):
+            title = trim(substring(line, 6, len(line)))
+            body_start = body_start + 1
+        else:
+            if starts_with(line, "date:"):
+                date = trim(substring(line, 5, len(line)))
+                body_start = body_start + 1
+            else:
+                scanning = false
+    let body = []
+    for i in range(body_start, len(lines)):
+        body = body + [lines[i]]
+    return {"slug": slug, "title": title, "date": date, "html": markdown_to_html(body)}
+
+fn slugify(filename):
+    # "Hello Zepa!.md" -> "hello-zepa"
+    let name = filename
+    if ends_with(lower(name), ".md"):
+        name = substring(name, 0, len(name) - 3)
+    let out = ""
+    let last_dash = true
+    for i in range(len(name)):
+        let c = lower(char_at(name, i))
+        if contains("abcdefghijklmnopqrstuvwxyz0123456789", c):
+            out = out + c
+            last_dash = false
+        else:
+            if last_dash == false:
+                out = out + "-"
+                last_dash = true
+    if ends_with(out, "-"):
+        out = substring(out, 0, len(out) - 1)
+    return out
+
+fn sort_posts_newest_first(posts):
+    # ISO dates sort correctly as text; collect dates, sort, walk reversed.
+    let dates = []
+    for post in posts:
+        dates = dates + [post["date"] + "|" + post["slug"]]
+    let ordered = []
+    for key in reverse(sort(dates)):
+        let slug = split(key, "|")[1]
+        for post in posts:
+            if post["slug"] == slug:
+                ordered = ordered + [post]
+    return ordered
+
+fn render_page(post, site_title):
+    let lines = []
+    lines = lines + ["<!DOCTYPE html>"]
+    lines = lines + ["<html lang=\"en\"><head><meta charset=\"utf-8\">"]
+    lines = lines + ["<title>" + escape_html(post["title"]) + " - " + escape_html(site_title) + "</title></head><body>"]
+    lines = lines + ["<p><a href=\"index.html\">&larr; all posts</a></p>"]
+    lines = lines + [post["html"]]
+    lines = lines + ["<p><small>" + escape_html(post["date"]) + "</small></p>"]
+    lines = lines + ["</body></html>"]
+    return join(lines, "\n") + "\n"
+
+fn render_index(posts, site_title):
+    let lines = []
+    lines = lines + ["<!DOCTYPE html>"]
+    lines = lines + ["<html lang=\"en\"><head><meta charset=\"utf-8\">"]
+    lines = lines + ["<title>" + escape_html(site_title) + "</title></head><body>"]
+    lines = lines + ["<h1>" + escape_html(site_title) + "</h1>"]
+    lines = lines + ["<ul>"]
+    for post in posts:
+        lines = lines + ["<li>" + escape_html(post["date"]) + " - <a href=\"" + post["slug"] + ".html\">" + escape_html(post["title"]) + "</a></li>"]
+    lines = lines + ["</ul>"]
+    lines = lines + ["</body></html>"]
+    return join(lines, "\n") + "\n"

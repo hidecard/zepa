@@ -1666,7 +1666,167 @@ fn validate_flow(program: &Program, in_function: bool, in_loop: bool) -> Result<
     Ok(())
 }
 
+/// Delimiter diagnostic parity with the owned parser
+/// (`bootstrap/b1/parser.zp` `delimiter_diagnostics`) and the Python
+/// parser host: stack-based matching over physical token spans, so
+/// multiline programs report the physical line instead of the
+/// logical-line-flattened `1:C` the expression parser produces after
+/// `source_lines` joins continuation lines. Columns stay
+/// expression-relative on the boundary line (matching the reference
+/// spans the owned/Python gates pin) and physical on continuation
+/// lines. An extra closer after a complete expression uses
+/// `unexpected token after expression`; one where an expression is
+/// expected uses `expected expression, got R...`. Returns `None`
+/// when delimiters balance or the source does not tokenize (the
+/// normal parse path then reports the lexer error).
+fn delimiter_diagnostic(source: &str) -> Option<String> {
+    use crate::lexer::Token;
+    let tokens = crate::lexer::tokenize_with_spans(source).ok()?;
+    const EXPR_KEYWORDS: &[&str] = &[
+        "say",
+        "return",
+        "raise",
+        "not",
+        "await",
+        "if",
+        "elif",
+        "while",
+        "for",
+        "in",
+        "let",
+        "fn",
+        "class",
+        "import",
+        "export",
+        "try",
+        "catch",
+        "except",
+        "else",
+        "trait",
+        "interface",
+        "module",
+        "async",
+        "public",
+        "private",
+        "protected",
+    ];
+    let mut stack: Vec<char> = Vec::new();
+    let (mut base_line, mut base_column) = (1usize, 1usize);
+    let (mut boundary_line, mut boundary_end) = (1usize, 0usize);
+    let (mut last_line, mut last_column) = (1usize, 1usize);
+    let mut expr_started = false;
+    let mut prev_value_ending = false;
+    for spanned in &tokens {
+        let span = &spanned.span;
+        if !matches!(spanned.token, Token::End) {
+            last_line = span.line;
+            last_column = span.column + span.length;
+        }
+        if stack.is_empty()
+            && !expr_started
+            && matches!(
+                spanned.token,
+                Token::Name(_)
+                    | Token::Number(_)
+                    | Token::Text(_)
+                    | Token::LBracket
+                    | Token::LBrace
+                    | Token::LParen
+            )
+        {
+            base_line = span.line;
+            base_column = span.column;
+            expr_started = true;
+        }
+        match &spanned.token {
+            Token::LBracket => stack.push('['),
+            Token::LBrace => stack.push('{'),
+            Token::LParen => stack.push('('),
+            Token::RBracket | Token::RBrace | Token::RParen => {
+                let closer = match spanned.token {
+                    Token::RBracket => (']', "RBracket"),
+                    Token::RBrace => ('}', "RBrace"),
+                    _ => (')', "RParen"),
+                };
+                if stack.is_empty() {
+                    let mut column = span.column.saturating_sub(boundary_end);
+                    if span.line != boundary_line || column < 1 {
+                        column = span.column;
+                    }
+                    return Some(if prev_value_ending {
+                        format!(
+                            "unexpected token after expression at {}:{}",
+                            span.line, column
+                        )
+                    } else {
+                        format!(
+                            "expected expression, got {} at {}:{}",
+                            closer.1, span.line, column
+                        )
+                    });
+                }
+                let top = *stack.last().expect("stack checked non-empty");
+                let expected = match top {
+                    '[' => ']',
+                    '{' => '}',
+                    _ => ')',
+                };
+                if expected != closer.0 {
+                    let column = if span.line == base_line {
+                        span.column + 1 - base_column
+                    } else {
+                        span.column
+                    };
+                    return Some(format!("expected '{expected}' at {}:{column}", span.line));
+                }
+                stack.pop();
+            }
+            _ => {}
+        }
+        if matches!(spanned.token, Token::Equal) && stack.is_empty() {
+            boundary_line = span.line;
+            boundary_end = span.column + span.length;
+            expr_started = false;
+        }
+        if let Token::Name(name) = &spanned.token {
+            if matches!(name.as_str(), "say" | "return" | "raise") {
+                boundary_line = span.line;
+                boundary_end = span.column + span.length;
+                expr_started = false;
+            }
+        }
+        if !matches!(spanned.token, Token::End) {
+            prev_value_ending = match &spanned.token {
+                Token::Number(_)
+                | Token::Text(_)
+                | Token::RBracket
+                | Token::RBrace
+                | Token::RParen => true,
+                Token::Name(name) => !EXPR_KEYWORDS.contains(&name.as_str()),
+                _ => false,
+            };
+        }
+    }
+    if let Some(top) = stack.last() {
+        let expected = match top {
+            '[' => ']',
+            '{' => '}',
+            _ => ')',
+        };
+        let column = if last_line == base_line {
+            last_column + 1 - base_column
+        } else {
+            last_column
+        };
+        return Some(format!("expected '{expected}' at {last_line}:{column}"));
+    }
+    None
+}
+
 pub fn parse_program(source: &str) -> Result<Program, String> {
+    if let Some(diagnostic) = delimiter_diagnostic(source) {
+        return Err(diagnostic);
+    }
     let lines = source_lines(source)?;
     if lines.is_empty() {
         return Ok(Program::default());
@@ -1720,6 +1880,44 @@ mod tests {
     fn rejects_trailing_tokens_with_location() {
         let error = parse_expression("1 2").expect_err("trailing tokens must fail");
         assert!(error.contains("unexpected token after expression at 1:3"));
+    }
+
+    #[test]
+    fn extra_closer_wording_and_multiline_spans_match_owned_parser() {
+        // After a complete expression: Rust/owned/Python wording.
+        assert_eq!(
+            parse_program("let x = [1, 2]]\n").unwrap_err(),
+            "unexpected token after expression at 1:7"
+        );
+        // Where an expression is expected.
+        assert_eq!(
+            parse_program("say ]\n").unwrap_err(),
+            "expected expression, got RBracket at 1:1"
+        );
+        assert_eq!(
+            parse_program("let x = 1 + ]\n").unwrap_err(),
+            "expected expression, got RBracket at 1:5"
+        );
+        // Multiline: physical line, not logical-line-flattened 1:C.
+        assert_eq!(
+            parse_program("let x = [\n1,\n2]]\n").unwrap_err(),
+            "unexpected token after expression at 3:3"
+        );
+        assert_eq!(
+            parse_program("let a = 1\nlet b = 2\nlet x = [\n1)\n").unwrap_err(),
+            "expected ']' at 4:2"
+        );
+        assert_eq!(
+            parse_program("let x = [\n1,\n2\n").unwrap_err(),
+            "expected ']' at 3:2"
+        );
+        assert_eq!(
+            parse_program("\n\nsay ]\n").unwrap_err(),
+            "expected expression, got RBracket at 3:1"
+        );
+        // Balanced multiline and brackets in strings/comments pass.
+        assert!(parse_program("let x = [\n1,\n2]\nsay x\n").is_ok());
+        assert!(parse_program("say \"] ) }\" # ]\n").is_ok());
     }
 
     #[test]

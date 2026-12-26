@@ -23,6 +23,8 @@ mod parser;
 mod project;
 #[cfg(feature = "host")]
 mod registry;
+#[cfg(feature = "host")]
+mod registry_index;
 
 use parser::{
     annotation_matches, generic_parts, generic_type, is_allowed_annotation,
@@ -1536,6 +1538,299 @@ fn static_function_header_rest(trimmed: &str) -> Option<&str> {
     None
 }
 
+/// Class header as the static checker sees it: `(name, parent)`.
+/// Mirrors the AST forms `class Name:`, `class Name extends Base:`,
+/// and `class Name(Base):` (with an optional `export` prefix).
+fn static_class_header(trimmed: &str) -> Option<(String, Option<String>)> {
+    let header = trimmed.strip_prefix("export ").unwrap_or(trimmed);
+    let declaration = header
+        .strip_prefix("class ")?
+        .trim()
+        .strip_suffix(':')?
+        .trim();
+    let (name, parent) = if let Some((name, parent)) = declaration.split_once(" extends ") {
+        (name.trim(), Some(parent.trim()))
+    } else if let Some(open) = declaration.find('(') {
+        let close = declaration.rfind(')')?;
+        if close <= open || !declaration[close + 1..].trim().is_empty() {
+            return None;
+        }
+        (
+            declaration[..open].trim(),
+            Some(declaration[open + 1..close].trim()),
+        )
+    } else {
+        (declaration, None)
+    };
+    let valid = |value: &str| {
+        !value.is_empty()
+            && value.chars().enumerate().all(|(index, ch)| {
+                ch == '_' || ch.is_ascii_alphanumeric() && (index > 0 || ch.is_ascii_alphabetic())
+            })
+    };
+    valid(name).then(|| {
+        (
+            name.to_string(),
+            parent.filter(|value| valid(value)).map(str::to_string),
+        )
+    })
+}
+
+/// A direct class-body field declaration: `(name, annotation,
+/// initializer)`. Accepts `[visibility] [let] name [: type] [= expr]`
+/// and the bare `name = expr` form; anything else is not a field.
+fn static_field_declaration(trimmed: &str) -> Option<(String, Option<String>, Option<String>)> {
+    let mut rest = trimmed;
+    for prefix in ["public ", "private ", "protected "] {
+        if let Some(stripped) = rest.strip_prefix(prefix) {
+            rest = stripped;
+            break;
+        }
+    }
+    let rest = rest.strip_prefix("let ").unwrap_or(rest);
+    let (left, initializer) = match rest.split_once('=') {
+        Some((left, right)) if !right.starts_with('=') => {
+            (left.trim(), Some(right.trim().to_string()))
+        }
+        _ => (rest.trim(), None),
+    };
+    let (name, annotation) = match left.split_once(':') {
+        Some((name, annotation)) => (name.trim(), Some(annotation.trim().to_string())),
+        None => (left, None),
+    };
+    let valid = !name.is_empty()
+        && name.chars().enumerate().all(|(index, ch)| {
+            ch == '_' || ch.is_ascii_alphanumeric() && (index > 0 || ch.is_ascii_alphabetic())
+        });
+    // A bare name with neither annotation nor initializer is a
+    // statement (e.g. `pass`-like or a name expression), not a field.
+    (valid && (annotation.is_some() || initializer.is_some())).then(|| {
+        (
+            name.to_string(),
+            annotation.filter(|value| !value.is_empty()),
+            initializer.filter(|value| !value.is_empty()),
+        )
+    })
+}
+
+fn static_signatures_equal(left: &StaticSignature, right: &StaticSignature) -> bool {
+    left.type_params == right.type_params
+        && left.return_annotation == right.return_annotation
+        && left.params.len() == right.params.len()
+        && left.params.iter().zip(&right.params).all(|(a, b)| {
+            a.name == b.name
+                && a.annotation == b.annotation
+                && a.default.is_some() == b.default.is_some()
+        })
+}
+
+/// Collect function/method/field signatures for the static checker.
+///
+/// Methods and fields are stored class-qualified (`Class::method`,
+/// `Class::field#field`, plus `Class::@parent` for inheritance
+/// lookup) so a receiver whose class is known (`let p =
+/// new("Point")`, or `self` inside a method) resolves against its
+/// own class. The legacy name-only key is kept only when it is
+/// unambiguous: one distinct signature for the name, or a top-level
+/// function shadowing same-named methods for plain calls. Two
+/// classes declaring different same-named methods no longer
+/// silently overwrite each other (last-one-wins), which used to
+/// validate a call against the wrong class and reject valid code.
+fn collect_static_signatures(
+    source: &str,
+    imported: &HashMap<String, StaticSignature>,
+) -> Result<HashMap<String, StaticSignature>, (usize, String)> {
+    // (owning class, name, signature); `None` class = top-level.
+    let mut entries: Vec<(Option<String>, String, StaticSignature)> = imported
+        .iter()
+        .map(|(name, signature)| (None, name.clone(), signature.clone()))
+        .collect();
+    let mut fields: Vec<(String, String, Option<String>, Option<String>)> = Vec::new();
+    let mut classes: Vec<(usize, String, Option<String>)> = Vec::new();
+    let mut functions: Vec<usize> = Vec::new();
+    for (line_index, line) in source.lines().enumerate() {
+        let line = code_before_comment(line);
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let indent = line.chars().take_while(|ch| *ch == ' ').count();
+        while classes
+            .last()
+            .is_some_and(|(class_indent, ..)| indent <= *class_indent)
+        {
+            classes.pop();
+        }
+        while functions
+            .last()
+            .is_some_and(|fn_indent| indent <= *fn_indent)
+        {
+            functions.pop();
+        }
+        if let Some((name, parent)) = static_class_header(trimmed) {
+            classes.push((indent, name, parent));
+            continue;
+        }
+        if let Some(rest) = static_function_header_rest(trimmed) {
+            let (name, type_params, params, return_annotation) =
+                parse_static_function_header(rest).map_err(|error| (line_index + 1, error))?;
+            let owner = classes.last().map(|(_, class, _)| class.clone());
+            entries.push((
+                owner,
+                name,
+                StaticSignature {
+                    params,
+                    type_params,
+                    return_annotation,
+                },
+            ));
+            functions.push(indent);
+            continue;
+        }
+        // Direct class-body field: inside a class, not inside a
+        // method body.
+        if functions.is_empty() {
+            if let Some((_, class, _)) = classes.last() {
+                if let Some((name, annotation, initializer)) = static_field_declaration(trimmed) {
+                    fields.push((class.clone(), name, annotation, initializer));
+                }
+            }
+        }
+    }
+    let mut signatures: HashMap<String, StaticSignature> = HashMap::new();
+    for (class, name, signature) in &entries {
+        if let Some(class) = class {
+            signatures.insert(format!("{class}::{name}"), signature.clone());
+        }
+    }
+    // Parent links for inherited method/field lookup.
+    let mut seen_classes: Vec<String> = Vec::new();
+    for line in source.lines() {
+        if let Some((name, Some(parent))) = static_class_header(line.trim()) {
+            if !seen_classes.contains(&name) {
+                seen_classes.push(name.clone());
+                signatures.insert(
+                    format!("{name}::@parent"),
+                    StaticSignature {
+                        params: Vec::new(),
+                        type_params: Vec::new(),
+                        return_annotation: Some(parent),
+                    },
+                );
+            }
+        }
+    }
+    // Name-only keys, ambiguity-aware (see doc comment above).
+    let mut names: Vec<&str> = Vec::new();
+    for (_, name, _) in &entries {
+        if !names.contains(&name.as_str()) {
+            names.push(name);
+        }
+    }
+    for name in names {
+        let matching: Vec<&(Option<String>, String, StaticSignature)> = entries
+            .iter()
+            .filter(|(_, entry, _)| entry == name)
+            .collect();
+        let top_level: Vec<_> = matching
+            .iter()
+            .filter(|(owner, ..)| owner.is_none())
+            .collect();
+        let chosen = if matching
+            .iter()
+            .all(|(_, _, signature)| static_signatures_equal(signature, &matching[0].2))
+        {
+            Some(&matching[0].2)
+        } else if top_level.len() == 1 {
+            Some(&top_level[0].2)
+        } else {
+            None
+        };
+        if let Some(signature) = chosen {
+            signatures.insert(name.to_string(), signature.clone());
+        }
+    }
+    // Fields last: the initializer may call a function/method whose
+    // signature was collected above.
+    for (class, name, annotation, initializer) in fields {
+        let kind = annotation.or_else(|| {
+            initializer
+                .as_deref()
+                .and_then(|expr| static_expr_type(expr, &HashMap::new(), &signatures))
+        });
+        if let Some(kind) = kind {
+            signatures.insert(
+                format!("{class}::{name}#field"),
+                StaticSignature {
+                    params: Vec::new(),
+                    type_params: Vec::new(),
+                    return_annotation: Some(kind),
+                },
+            );
+        }
+    }
+    Ok(signatures)
+}
+
+/// Class-qualified signature lookup with inheritance: `Point::get_x`
+/// (method) or `Point::x#field` (field), walking `@parent` links.
+fn qualified_static_signature<'a>(
+    signatures: &'a HashMap<String, StaticSignature>,
+    class: &str,
+    member_key: &str,
+) -> Option<&'a StaticSignature> {
+    let mut current = class.to_string();
+    for _ in 0..32 {
+        if let Some(signature) = signatures.get(&format!("{current}::{member_key}")) {
+            return Some(signature);
+        }
+        let parent = signatures
+            .get(&format!("{current}::@parent"))
+            .and_then(|signature| signature.return_annotation.clone())?;
+        if parent == current {
+            return None;
+        }
+        current = parent;
+    }
+    None
+}
+
+/// Return type of a call against a known signature, substituting
+/// generic type parameters from the argument types. `skip_self`
+/// drops a leading `self` parameter for method calls.
+fn static_call_return_type(
+    signature: &StaticSignature,
+    args: &[String],
+    skip_self: bool,
+    vars: &HashMap<String, String>,
+    signatures: &HashMap<String, StaticSignature>,
+) -> Option<String> {
+    let return_annotation = signature.return_annotation.as_deref()?;
+    if signature.type_params.is_empty() {
+        return Some(return_annotation.to_string());
+    }
+    let params = if skip_self
+        && signature
+            .params
+            .first()
+            .is_some_and(|param| param.name == "self")
+    {
+        &signature.params[1..]
+    } else {
+        &signature.params[..]
+    };
+    let bindings =
+        infer_static_call_bindings(args, params, &signature.type_params, vars, signatures)?;
+    if !signature
+        .type_params
+        .iter()
+        .all(|parameter| bindings.contains_key(parameter))
+    {
+        return None;
+    }
+    substitute_generic_annotation(return_annotation, &bindings, 0)
+}
+
 fn validate_function_signatures(source: &str, file: &Path) -> Result<(), String> {
     for (index, line) in source.lines().enumerate() {
         let trimmed = line.trim();
@@ -1574,22 +1869,11 @@ fn validate_function_signatures(source: &str, file: &Path) -> Result<(), String>
     Ok(())
 }
 fn validate_function_returns(source: &str, file: &Path) -> Result<(), String> {
-    let mut signatures = HashMap::new();
-    for line in source.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = static_function_header_rest(trimmed) {
-            let (name, type_params, params, return_annotation) = parse_static_function_header(rest)
-                .map_err(|error| format!("SyntaxError at {}: {error}", file.display()))?;
-            signatures.insert(
-                name,
-                StaticSignature {
-                    params,
-                    type_params,
-                    return_annotation,
-                },
-            );
-        }
-    }
+    let signatures = collect_static_signatures(source, &HashMap::new())
+        .map_err(|(_, error)| format!("SyntaxError at {}: {error}", file.display()))?;
+    // Enclosing class per line, so `self` inside a method types as
+    // its class and `self.field` / `self.method()` resolve.
+    let mut class_stack: Vec<(usize, String)> = Vec::new();
     // Scope stack so a nested function (closure) inherits the typed
     // names it captures from enclosing functions instead of typing
     // captured parameters as `any`.
@@ -1607,6 +1891,16 @@ fn validate_function_returns(source: &str, file: &Path) -> Result<(), String> {
             {
                 active.pop();
             }
+            while class_stack
+                .last()
+                .is_some_and(|(class_indent, _)| indent <= *class_indent)
+            {
+                class_stack.pop();
+            }
+        }
+        if let Some((class_name, _)) = static_class_header(trimmed) {
+            class_stack.push((indent, class_name));
+            continue;
         }
         if let Some(rest) = static_function_header_rest(trimmed) {
             let (name, _type_params, params, return_annotation) =
@@ -1627,6 +1921,9 @@ fn validate_function_returns(source: &str, file: &Path) -> Result<(), String> {
                 } else {
                     vars.remove(&param.name);
                 }
+            }
+            if let Some((_, class_name)) = class_stack.last() {
+                vars.insert("self".to_string(), class_name.clone());
             }
             active.push((indent, name, return_annotation, vars));
             continue;
@@ -1903,26 +2200,71 @@ fn static_expr_type(
             if name == "option_none" {
                 return Some("option<any>".into());
             }
+            if name == "new" {
+                // `new("Point")` has the nominal class type, so
+                // `p.x` / `p.get_x()` resolve against Point and an
+                // instance reassigned from another class mismatches.
+                let class = args.first()?.trim().trim_matches('"').trim_matches('\'');
+                let valid = !class.is_empty()
+                    && class.chars().enumerate().all(|(index, ch)| {
+                        ch == '_'
+                            || ch.is_ascii_alphanumeric() && (index > 0 || ch.is_ascii_alphabetic())
+                    });
+                if valid {
+                    return Some(class.to_string());
+                }
+                return None;
+            }
+            if let Some((receiver, method)) = name.rsplit_once('.') {
+                // Method-call return inference (next-17 residual):
+                // resolve against the receiver's class when known,
+                // else the unambiguous name-only signature. Generic
+                // methods substitute from argument types, skipping
+                // the implicit `self`.
+                let signature = static_expr_type(receiver, vars, signatures)
+                    .and_then(|class| qualified_static_signature(signatures, &class, method))
+                    .or_else(|| signatures.get(method))?;
+                return static_call_return_type(signature, &args, true, vars, signatures);
+            }
             if let Some(signature) = signatures.get(name) {
-                let return_annotation = signature.return_annotation.as_deref()?;
-                if signature.type_params.is_empty() {
-                    return Some(return_annotation.to_string());
-                }
-                let bindings = infer_static_call_bindings(
-                    &args,
-                    &signature.params,
-                    &signature.type_params,
-                    vars,
+                return static_call_return_type(signature, &args, false, vars, signatures);
+            }
+        }
+    }
+    // Member access: `p.x` types from the field annotation (or
+    // initializer) of the receiver's class, inherited fields
+    // included; `table.a` types from the map value type. Only a
+    // plain receiver chain qualifies, so `a + b.c` still reaches
+    // the binary scan below and floats (`1.5`) stay literals.
+    if let Some((receiver, field)) = value.rsplit_once('.') {
+        let plain_receiver = !receiver.is_empty()
+            && receiver
+                .chars()
+                .all(|ch| ch == '_' || ch == '.' || ch.is_ascii_alphanumeric());
+        let plain_field = !field.is_empty()
+            && field.chars().enumerate().all(|(index, ch)| {
+                ch == '_' || ch.is_ascii_alphanumeric() && (index > 0 || ch.is_ascii_alphabetic())
+            });
+        if plain_receiver && plain_field {
+            if let Some(receiver_type) = static_expr_type(receiver, vars, signatures) {
+                if let Some(signature) = qualified_static_signature(
                     signatures,
-                )?;
-                if !signature
-                    .type_params
-                    .iter()
-                    .all(|parameter| bindings.contains_key(parameter))
-                {
-                    return None;
+                    &receiver_type,
+                    &format!("{field}#field"),
+                ) {
+                    return signature.return_annotation.clone();
                 }
-                return substitute_generic_annotation(return_annotation, &bindings, 0);
+                if receiver_type.starts_with("map<") {
+                    if let Some(args) = receiver_type
+                        .strip_prefix("map<")
+                        .and_then(|rest| rest.strip_suffix('>'))
+                        .and_then(split_type_args)
+                    {
+                        if args.len() == 2 {
+                            return Some(args[1].to_string());
+                        }
+                    }
+                }
             }
         }
     }
@@ -2484,28 +2826,9 @@ fn validate_function_calls(
     file: &Path,
     imported_signatures: &HashMap<String, StaticSignature>,
 ) -> Result<(), String> {
-    let mut signatures = imported_signatures.clone();
-    for (line_index, line) in source.lines().enumerate() {
-        let trimmed = line.trim();
-        if let Some(rest) = static_function_header_rest(trimmed) {
-            let (name, type_params, params, return_annotation) = parse_static_function_header(rest)
-                .map_err(|error| {
-                    format!(
-                        "SyntaxError at {}:{}:1: {error}",
-                        file.display(),
-                        line_index + 1
-                    )
-                })?;
-            signatures.insert(
-                name,
-                StaticSignature {
-                    params,
-                    type_params,
-                    return_annotation,
-                },
-            );
-        }
-    }
+    let signatures = collect_static_signatures(source, imported_signatures)
+        .map_err(|(line, error)| format!("SyntaxError at {}:{line}:1: {error}", file.display()))?;
+    let mut class_stack: Vec<(usize, String)> = Vec::new();
     let mut vars: HashMap<String, String> = HashMap::new();
     let mut branch_scopes: Vec<(usize, HashMap<String, String>)> = Vec::new();
     let mut pending_else: Option<(usize, String)> = None;
@@ -2525,6 +2848,16 @@ fn validate_function_calls(
             if let Some((_, previous)) = branch_scopes.pop() {
                 vars = previous;
             }
+        }
+        while !trimmed.is_empty()
+            && class_stack
+                .last()
+                .is_some_and(|(class_indent, _)| indent <= *class_indent)
+        {
+            class_stack.pop();
+        }
+        if let Some((class_name, _)) = static_class_header(trimmed) {
+            class_stack.push((indent, class_name));
         }
         if trimmed == "else:" {
             if let Some((if_indent, condition)) = pending_else.take() {
@@ -2556,6 +2889,9 @@ fn validate_function_calls(
                     } else {
                         vars.remove(&param.name);
                     }
+                }
+                if let Some((_, class_name)) = class_stack.last() {
+                    vars.insert("self".to_string(), class_name.clone());
                 }
                 branch_scopes.push((indent, previous));
             }
@@ -2690,7 +3026,23 @@ fn validate_function_calls(
                 .map(|(index, _)| index + 1)
                 .unwrap_or(0);
             let name = &prefix[name_start..];
-            if let Some(signature) = signatures.get(name) {
+            // A method call on a receiver of known class validates
+            // against that class's method, not a same-named method
+            // of another class (name-only collision).
+            let qualified = if prefix[..name_start].ends_with('.') {
+                let receiver = &prefix[..name_start - 1];
+                let receiver_start = receiver
+                    .char_indices()
+                    .rev()
+                    .find(|(_, ch)| !ch.is_ascii_alphanumeric() && *ch != '_' && *ch != '.')
+                    .map(|(index, _)| index + 1)
+                    .unwrap_or(0);
+                static_expr_type(&receiver[receiver_start..], &vars, &signatures)
+                    .and_then(|class| qualified_static_signature(&signatures, &class, name))
+            } else {
+                None
+            };
+            if let Some(signature) = qualified.or_else(|| signatures.get(name)) {
                 if let Some(close) = matching_paren(line, open) {
                     let args_text = &line[open + 1..close];
                     let args = if args_text.trim().is_empty() {
@@ -3415,6 +3767,73 @@ mod zepa_error_tests {
                 .expect_err("invalid named call must be rejected statically");
             assert!(error.contains(needle), "{error}");
         }
+    }
+
+    #[test]
+    fn method_field_and_nominal_types_infer_statically() {
+        // Method-call return, field annotation, `self`, inheritance,
+        // generic method substitution, and nominal `new(...)` types
+        // all resolve in assignment and return position (next-17/18
+        // residual: `box.id(7)` used to type unknown statically).
+        let valid = "class Point:\n    public let x: number = 1\n    public let label = \"p\"\n    fn get_x(self) -> number:\n        return self.x\n    fn describe(self) -> text:\n        return self.label\nclass Child extends Point:\n    fn twice(self) -> number:\n        return self.get_x() * 2\nclass Box:\n    public fn id<T>(self, value: T) -> T:\n        return value\nlet p = new(\"Point\")\nlet px: number = p.x\nlet gx: number = p.get_x()\nlet d: text = p.describe()\nlet c = new(\"Child\")\nlet cx: number = c.x\nlet t: number = c.twice()\nlet box = new(\"Box\")\nlet n: number = box.id(7)\nlet held: object = p\nfn read(point: object) -> number:\n    return 1\nlet m: number = read(p)\n";
+        validate_function_calls(valid, Path::new("main.zp"), &HashMap::new())
+            .expect("method/field/nominal types check");
+        validate_function_returns(valid, Path::new("main.zp"))
+            .expect("self field/method returns check");
+        run_checked(valid, Path::new(".")).expect("valid program runs");
+
+        for (source, needle) in [
+            // Field type is enforced, not unknown.
+            (
+                "class Point:\n    let x: number = 1\nlet p = new(\"Point\")\nlet s: text = p.x\n",
+                "variable 's' expects text, got number",
+            ),
+            // Method return type is enforced in assignment position.
+            (
+                "class Point:\n    fn get_x(self) -> number:\n        return 1\nlet p = new(\"Point\")\nlet s: text = p.get_x()\n",
+                "variable 's' expects text, got number",
+            ),
+            // Generic method return substitutes from the argument.
+            (
+                "class Box:\n    public fn id<T>(self, value: T) -> T:\n        return value\nlet box = new(\"Box\")\nlet s: text = box.id(7)\n",
+                "variable 's' expects text, got number",
+            ),
+            // Nominal reassignment from another class mismatches.
+            (
+                "class Point:\n    let x: number = 1\nclass Other:\n    let x: number = 2\nlet p = new(\"Point\")\np = new(\"Other\")\n",
+                "variable 'p' expects Point, got Other",
+            ),
+        ] {
+            let error = validate_function_calls(source, Path::new("main.zp"), &HashMap::new())
+                .expect_err("mismatched member/nominal type must be rejected");
+            assert!(error.contains(needle), "{error}");
+        }
+    }
+
+    #[test]
+    fn same_named_methods_resolve_per_receiver_class() {
+        // Signature name-only collision: two classes with different
+        // `value` methods must each validate/infer against their own
+        // class instead of last-declared-wins.
+        let valid = "class Num:\n    fn value(self, scale: number) -> number:\n        return scale\nclass Txt:\n    fn value(self, label: text) -> text:\n        return label\nlet a = new(\"Num\")\nlet b = new(\"Txt\")\nlet n: number = a.value(2)\nlet t: text = b.value(\"x\")\n";
+        validate_function_calls(valid, Path::new("main.zp"), &HashMap::new())
+            .expect("each receiver resolves its own method");
+        run_checked(valid, Path::new(".")).expect("collision program runs");
+        let invalid = "class Num:\n    fn value(self, scale: number) -> number:\n        return scale\nclass Txt:\n    fn value(self, label: text) -> text:\n        return label\nlet a = new(\"Num\")\nlet n = a.value(\"wrong\")\n";
+        let error = validate_function_calls(invalid, Path::new("main.zp"), &HashMap::new())
+            .expect_err("wrong-class argument type must be rejected");
+        assert!(
+            error.contains("argument 'scale' for 'value' expects number, got text"),
+            "{error}"
+        );
+        // Spaced annotations check like compact ones everywhere.
+        let spaced = "fn total(values: list < number >) -> list < number >:\n    return values\nlet xs: list < number > = total([1, 2])\n";
+        validate_function_signatures(spaced, Path::new("main.zp"))
+            .expect("spaced signature annotations are known types");
+        validate_function_calls(spaced, Path::new("main.zp"), &HashMap::new())
+            .expect("spaced annotations type-check");
+        validate_function_returns(spaced, Path::new("main.zp"))
+            .expect("spaced return annotation matches");
     }
 
     #[test]

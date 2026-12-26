@@ -2105,7 +2105,7 @@ fn is_safe_registry_path(root: &Path, requested: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn fetch_source_with_credentials(
+pub(crate) fn fetch_source_with_credentials(
     source: &str,
     credentials: &RegistryCredentialStore,
 ) -> Result<Vec<u8>, String> {

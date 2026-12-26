@@ -1,0 +1,11 @@
+2026-12-26T22:00:01 INFO auth user signed in
+2026-12-26T22:00:04 INFO api GET /courses 200
+2026-12-26T22:00:09 WARN api slow query 812ms
+2026-12-26T22:01:12 ERROR auth login failed for user
+2026-12-26T22:01:40 ERROR api upstream timeout
+2026-12-26T22:02:03 INFO api GET /lessons 200
+2026-12-26T22:02:31 ERROR auth login failed for user
+2026-12-26T22:03:00 DEBUG worker heartbeat ok
+this line is not a log line at all
+2026-12-26T22:03:44 ERROR api upstream timeout
+2026-12-26T22:04:10 WARN worker queue depth high

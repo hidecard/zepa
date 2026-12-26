@@ -1,0 +1,43 @@
+# Offline tests for the pure scheduler. Run from project root: zepa test .
+use "src/app"
+
+let card = new_card(1, "water", "ရေ", 100)
+assert(card["due_day"] == 100 and card["ease_x100"] == 250 and card["reps"] == 0, "new card due today")
+
+let first = grade_card(card, 5, 100)
+assert(first["reps"] == 1 and first["interval"] == 1 and first["due_day"] == 101, "first pass: 1 day")
+assert(first["ease_x100"] == 260, "grade 5 raises ease by 10")
+let second = grade_card(first, 5, 101)
+assert(second["reps"] == 2 and second["interval"] == 6 and second["due_day"] == 107, "second pass: 6 days")
+let third = grade_card(second, 4, 107)
+assert(third["ease_x100"] == 270 and third["interval"] == 16 and third["due_day"] == 123, "third pass: interval x ease (6 x 2.70 = 16)")
+
+let lapse = grade_card(third, 2, 123)
+assert(lapse["reps"] == 0 and lapse["interval"] == 1 and lapse["due_day"] == 124, "lapse resets reps, tomorrow")
+assert(lapse["ease_x100"] == 238, "grade 2 lowers ease by 32")
+let floored = grade_card({"id": 9, "front": "x", "back": "y", "interval": 30, "ease_x100": 135, "reps": 5, "due_day": 0}, 0, 50)
+assert(floored["ease_x100"] == 130, "ease floored at 130")
+
+let cards = [new_card(1, "a", "1", 100), new_card(2, "b", "2", 98), new_card(3, "c", "3", 112)]
+let due = due_cards(cards, 100)
+assert(len(due) == 2 and due[0]["id"] == 2 and due[1]["id"] == 1, "due queue earliest first")
+assert(len(due_cards(cards, 97)) == 0, "nothing due early")
+
+assert(parse_action("grade", "100", "1", "6", "", "")["error"] == "invalid_grade", "grade capped at 5")
+assert(parse_action("grade", "100", "x", "5", "", "")["error"] == "invalid_id", "id must be numeric")
+assert(parse_action("due", "", "", "", "", "")["error"] == "invalid_day", "today required")
+assert(parse_action("add", "100", "", "", "front", " ")["error"] == "front_and_back_required", "add needs both sides")
+assert(parse_action("bogus", "", "", "", "", "")["error"] == "unknown_command", "unknown command rejected")
+
+let graded = apply_action(cards, parse_action("grade", "100", "1", "5", "", ""))
+assert(graded["ok"] and graded["mutated"] and graded["result"]["due_day"] == 101, "grade through apply_action")
+let missing = apply_action(cards, parse_action("grade", "100", "99", "5", "", ""))
+assert(missing["ok"] == false and missing["error"] == "card_not_found", "missing card errors")
+let added = apply_action(cards, parse_action("add", "100", "", "", "new", "အသစ်"))
+assert(added["result"]["id"] == 4 and added["result"]["due_day"] == 100, "add assigns id, due today")
+assert(contains(render_due(apply_action(cards, parse_action("due", "100", "", "", "", ""))["result"]), "2 due on day 100"), "render due headline")
+
+let restored = from_json(json(cards))
+assert(len(restored) == 3 and restored[1]["due_day"] == 98, "json round-trip keeps cards")
+
+say "flashcard-srs tests passed"

@@ -1,0 +1,13 @@
+[package]
+name = "zepa-example-log-analyzer"
+version = "0.1.0"
+main = "main.zp"
+description = "Log analyzer: parse level/source lines, count, rank errors, JSON report."
+
+[permissions]
+network = false
+filesystem = "read"
+process = false
+env = ["ZEPA_LOG_FILE", "ZEPA_LOG_LEVEL"]
+
+[dependencies]

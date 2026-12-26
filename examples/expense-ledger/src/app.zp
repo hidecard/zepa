@@ -1,0 +1,152 @@
+# Expense ledger logic. Pure functions only. Money is integer kyat:
+# Zepa numbers are integers, so amounts never carry fractions or
+# floating-point rounding. Dates are "YYYY-MM-DD" text, months "YYYY-MM".
+
+fn is_digits(text):
+    if len(text) == 0:
+        return false
+    for i in range(len(text)):
+        if contains("0123456789", char_at(text, i)) == false:
+            return false
+    return true
+
+fn to_int(text):
+    let total = 0
+    for i in range(len(text)):
+        total = total * 10 + codepoints(char_at(text, i))[0] - 48
+    return total
+
+fn parse_amount(text):
+    let clean = trim(text)
+    if is_digits(clean) == false:
+        return {"ok": false, "error": "invalid_amount"}
+    let amount = to_int(clean)
+    if amount <= 0:
+        return {"ok": false, "error": "amount_must_be_positive"}
+    return {"ok": true, "amount": amount}
+
+fn valid_date(text):
+    if len(text) != 10:
+        return false
+    if char_at(text, 4) != "-" or char_at(text, 7) != "-":
+        return false
+    if is_digits(char_at(text, 0) + char_at(text, 1) + char_at(text, 2) + char_at(text, 3)) == false:
+        return false
+    let month = char_at(text, 5) + char_at(text, 6)
+    let day = char_at(text, 8) + char_at(text, 9)
+    if is_digits(month) == false or is_digits(day) == false:
+        return false
+    if to_int(month) < 1 or to_int(month) > 12:
+        return false
+    if to_int(day) < 1 or to_int(day) > 31:
+        return false
+    return true
+
+fn valid_month(text):
+    if len(text) != 7 or char_at(text, 4) != "-":
+        return false
+    let month = char_at(text, 5) + char_at(text, 6)
+    if is_digits(month) == false:
+        return false
+    return to_int(month) >= 1 and to_int(month) <= 12
+
+fn next_id(entries):
+    let highest = 0
+    for entry in entries:
+        if entry["id"] > highest:
+            highest = entry["id"]
+    return highest + 1
+
+fn parse_action(cmd, category, amount_text, note, date, month):
+    if cmd == "add":
+        if len(trim(category)) == 0:
+            return {"ok": false, "error": "category_required"}
+        let amount = parse_amount(amount_text)
+        if amount["ok"] == false:
+            return amount
+        if valid_date(date) == false:
+            return {"ok": false, "error": "invalid_date"}
+        return {"ok": true, "action": "add", "category": lower(trim(category)), "amount": amount["amount"], "note": trim(note), "date": date}
+    if cmd == "list":
+        return {"ok": true, "action": "list"}
+    if cmd == "report":
+        if valid_month(month) == false:
+            return {"ok": false, "error": "invalid_month"}
+        return {"ok": true, "action": "report", "month": month}
+    if cmd == "help" or cmd == "":
+        return {"ok": true, "action": "help"}
+    return {"ok": false, "error": "unknown_command", "command": cmd}
+
+fn month_entries(entries, month):
+    let kept = []
+    for entry in entries:
+        if starts_with(entry["date"], month):
+            kept = append(kept, entry)
+    return kept
+
+fn category_totals(entries):
+    let totals = []
+    for entry in entries:
+        let updated = []
+        let found = false
+        for total in totals:
+            if total["category"] == entry["category"]:
+                found = true
+                updated = append(updated, {"category": total["category"], "total": total["total"] + entry["amount"], "count": total["count"] + 1})
+            else:
+                updated = append(updated, total)
+        if found == false:
+            updated = append(updated, {"category": entry["category"], "total": entry["amount"], "count": 1})
+        totals = updated
+    return totals
+
+fn grand_total(entries):
+    let total = 0
+    for entry in entries:
+        total = total + entry["amount"]
+    return total
+
+fn default_budgets():
+    return [{"category": "food", "limit": 300000}, {"category": "transport", "limit": 100000}, {"category": "bills", "limit": 150000}]
+
+# One row per budget category, plus any spent category with no budget
+# (limit 0, over = true) so unbudgeted spending is never hidden.
+fn budget_status(entries, budgets, month):
+    let totals = category_totals(month_entries(entries, month))
+    let rows = []
+    for budget in budgets:
+        let spent = 0
+        for total in totals:
+            if total["category"] == budget["category"]:
+                spent = total["total"]
+        rows = append(rows, {"category": budget["category"], "spent": spent, "limit": budget["limit"], "remaining": budget["limit"] - spent, "over": spent > budget["limit"]})
+    for total in totals:
+        let budgeted = false
+        for budget in budgets:
+            if budget["category"] == total["category"]:
+                budgeted = true
+        if budgeted == false:
+            rows = append(rows, {"category": total["category"], "spent": total["total"], "limit": 0, "remaining": 0 - total["total"], "over": true})
+    return rows
+
+fn apply_action(entries, action):
+    if action["action"] == "add":
+        let entry = {"id": next_id(entries), "date": action["date"], "category": action["category"], "amount": action["amount"], "note": action["note"]}
+        return {"ok": true, "mutated": true, "entries": entries + [entry], "result": entry}
+    if action["action"] == "report":
+        let scoped = month_entries(entries, action["month"])
+        return {"ok": true, "mutated": false, "entries": entries, "result": {"month": action["month"], "total": grand_total(scoped), "count": len(scoped), "categories": category_totals(scoped), "budgets": budget_status(entries, default_budgets(), action["month"])}}
+    return {"ok": true, "mutated": false, "entries": entries, "result": {"entries": entries, "total": grand_total(entries), "count": len(entries)}}
+
+fn help_text():
+    return "usage: ZEPA_EXPENSE_CMD=add ZEPA_EXPENSE_CATEGORY=food ZEPA_EXPENSE_AMOUNT=5000 ZEPA_EXPENSE_DATE=2026-12-26 zepa run main.zp\ncommands: add | list | report (ZEPA_EXPENSE_MONTH=YYYY-MM) | help"
+
+fn render_report(result):
+    let lines = []
+    lines = append(lines, result["month"] + " total " + str(result["total"]) + " kyat (" + str(result["count"]) + " entries)")
+    for row in result["budgets"]:
+        let mark = "ok"
+        if row["over"]:
+            mark = "OVER"
+        lines = append(lines, row["category"] + ": spent " + str(row["spent"]) + " / limit " + str(row["limit"]) + " remaining " + str(row["remaining"]) + " [" + mark + "]")
+    return join(lines, "\n")

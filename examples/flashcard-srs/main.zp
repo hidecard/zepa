@@ -1,0 +1,35 @@
+# Entry point: env command + JSON file persistence. Days are integer
+# day numbers supplied by the caller (ZEPA_CARDS_TODAY), so scheduling
+# is deterministic and testable; map them to real dates in your shell.
+#   ZEPA_CARDS_CMD=due ZEPA_CARDS_TODAY=100 zepa run main.zp
+#   ZEPA_CARDS_CMD=grade ZEPA_CARDS_TODAY=100 ZEPA_CARDS_ID=1 ZEPA_CARDS_GRADE=5 zepa run main.zp
+#   ZEPA_CARDS_CMD=add ZEPA_CARDS_TODAY=100 ZEPA_CARDS_FRONT=water ZEPA_CARDS_BACK=... zepa run main.zp
+# Data file: ZEPA_CARDS_FILE (default cards.json; file I/O is confined
+# to this directory tree).
+use "src/app"
+
+let cmd = env_get("ZEPA_CARDS_CMD", "help")
+let data_file = env_get("ZEPA_CARDS_FILE", "cards.json")
+let action = parse_action(cmd, env_get("ZEPA_CARDS_TODAY", ""), env_get("ZEPA_CARDS_ID", ""), env_get("ZEPA_CARDS_GRADE", ""), env_get("ZEPA_CARDS_FRONT", ""), env_get("ZEPA_CARDS_BACK", ""))
+
+if action["ok"] == false:
+    say json({"ok": false, "error": action["error"]})
+    say help_text()
+else:
+    let cards = []
+    if exists(data_file):
+        let restored = from_json(read_text(data_file))
+        if type(restored) == "list":
+            cards = restored
+    let outcome = apply_action(cards, action)
+    if outcome["ok"] == false:
+        say json({"ok": false, "error": outcome["error"]})
+    else:
+        if outcome["mutated"]:
+            write_text(data_file, json(outcome["cards"]))
+        if action["action"] == "help":
+            say help_text()
+        else:
+            say json(outcome["result"])
+            if action["action"] == "due":
+                say render_due(outcome["result"])

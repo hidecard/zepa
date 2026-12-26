@@ -837,6 +837,8 @@ def _parse_trait_statement(line: str, line_number: int, body_column: int, lines:
 
 
 def _parse_program(source: str, source_name: str):
+    # CRLF/CR normalize like the owned parser (parse_general).
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
     lines = source.split("\n")
 
     indent_stack = [0]
@@ -887,6 +889,13 @@ def _parse_program(source: str, source_name: str):
     last_line = 1
     last_column = 1
     expr_started = False
+    prev_kind = ""
+    prev_value = ""
+    # Keywords after which an expression is expected, so an extra
+    # closer is 'expected expression, got R...' (Rust wording);
+    # after a complete expression it is 'unexpected token after
+    # expression'. Mirrors owned parser.zp delimiter_diagnostics.
+    expr_keywords = {"say", "return", "raise", "not", "await", "if", "elif", "while", "for", "in", "let", "fn", "class", "import", "export", "try", "catch", "except", "else", "trait", "interface", "module", "async", "public", "private", "protected"}
     openers = {"left_bracket": "[", "left_brace": "{", "left_paren": "("}
     closers = {"right_bracket": "]", "right_brace": "}", "right_paren": ")"}
     closer_names = {"right_bracket": "RBracket", "right_brace": "RBrace", "right_paren": "RParen"}
@@ -913,12 +922,15 @@ def _parse_program(source: str, source_name: str):
                 column = span.get("column", 1) - boundary_end
                 if span.get("line") != boundary_line or column < 1:
                     column = span.get("column")
-                message = "expected expression, got {} at {}:{}".format(closer_names[kind], span.get("line"), column)
+                if prev_kind in ("number", "text", "right_bracket", "right_brace", "right_paren") or (prev_kind == "name" and prev_value not in expr_keywords):
+                    message = "unexpected token after expression at {}:{}".format(span.get("line"), column)
+                else:
+                    message = "expected expression, got {} at {}:{}".format(closer_names[kind], span.get("line"), column)
                 return None, _diag(span.get("line"), column, message)
             top = stack[-1]
             if matching[top] != closers[kind]:
                 expected = matching[top]
-                line = span.get("line", 1) - base_line + 1
+                line = span.get("line", 1)  # physical line, as owned
                 column = span.get("column", 1)
                 if span.get("line") == base_line:
                     column = span.get("column", 1) - base_column + 1
@@ -929,14 +941,17 @@ def _parse_program(source: str, source_name: str):
             boundary_line = span.get("line", 1)
             boundary_end = span.get("column", 1) + span.get("length", 0)
             expr_started = False
-        if kind == "name" and token.get("value") in ("say", "return"):
+        if kind == "name" and token.get("value") in ("say", "return", "raise"):
             boundary_line = span.get("line", 1)
             boundary_end = span.get("column", 1) + span.get("length", 0)
             expr_started = False
+        if kind != "end":
+            prev_kind = kind
+            prev_value = token.get("value") if kind == "name" else ""
 
     if stack:
         expected = matching[stack[-1]]
-        line = last_line - base_line + 1
+        line = last_line  # physical line, as owned
         column = last_column
         if last_line == base_line:
             column = last_column - base_column + 1

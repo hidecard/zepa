@@ -1,0 +1,109 @@
+# Env-configured HTTP client with an offline mock transport (pure core).
+# The request plan, retry policy, and response handling are pure functions;
+# the transport is injected as data (a list of canned responses), so the
+# whole client is testable with no network. To go live, replace
+# mock_transport with the stdlib http_get/http_request builtin and set
+# network = true in zepa.toml. Stdlib only: url_parse/url_encode/env_get.
+# The registry `env` and `http` packages cover the same ground; this
+# example runs offline with no `zepa add` step.
+
+fn parse_positive_int(text, fallback):
+    let body = trim(text)
+    if len(body) == 0:
+        return fallback
+    for i in range(len(body)):
+        if contains("0123456789", char_at(body, i)) == false:
+            return fallback
+    let total = 0
+    for i in range(len(body)):
+        total = total * 10 + codepoints(char_at(body, i))[0] - 48
+    if total == 0:
+        return fallback
+    return total
+
+fn load_config(env):
+    # env is a map of raw strings (main.zp fills it from env_get), which
+    # keeps config validation pure and testable.
+    let base_url = trim(get(env, "base_url", "https://api.example.com"))
+    let parsed = url_parse(base_url)
+    if parsed["scheme"] != "http" and parsed["scheme"] != "https":
+        return {"ok": false, "error": "base_url must start with http:// or https://"}
+    if len(parsed["host"]) == 0:
+        return {"ok": false, "error": "base_url has no host"}
+    let api_key = get(env, "api_key", "")
+    return {
+        "ok": true,
+        "base_url": base_url,
+        "host": parsed["host"],
+        "scheme": parsed["scheme"],
+        "timeout_ms": parse_positive_int(get(env, "timeout_ms", ""), 5000),
+        "max_retries": parse_positive_int(get(env, "max_retries", ""), 2),
+        "api_key": api_key,
+        "api_key_masked": mask_secret(api_key),
+    }
+
+fn mask_secret(secret):
+    if len(secret) == 0:
+        return "(not set)"
+    if len(secret) <= 4:
+        return "****"
+    return "****" + substring(secret, len(secret) - 4, len(secret))
+
+fn build_request(config, method, path, query):
+    # query is a map; keys are sorted so the URL is deterministic.
+    let url = config["base_url"] + path
+    let pairs = []
+    for key in sort(keys(query)):
+        pairs = pairs + [url_encode(key) + "=" + url_encode(query[key])]
+    if len(pairs) > 0:
+        url = url + "?" + join(pairs, "&")
+    let headers = {"Accept": "application/json", "User-Agent": "zepa-example/0.1.0"}
+    if len(config["api_key"]) > 0:
+        headers["Authorization"] = "Bearer " + config["api_key"]
+    return {"method": method, "url": url, "headers": headers, "timeout_ms": config["timeout_ms"]}
+
+fn redacted_request(request):
+    # Same request, safe to log: the Authorization value is masked.
+    let headers = {}
+    for entry in entries(request["headers"]):
+        if entry["key"] == "Authorization":
+            headers[entry["key"]] = "Bearer ****"
+        else:
+            headers[entry["key"]] = entry["value"]
+    return {"method": request["method"], "url": request["url"], "headers": headers, "timeout_ms": request["timeout_ms"]}
+
+fn should_retry(status):
+    # Retry transient failures only: 429 and 5xx. 4xx is the caller's bug.
+    if status == 429:
+        return true
+    return status >= 500 and status <= 599
+
+fn backoff_ms(attempt):
+    # attempt 0 = first retry. Exponential: 200, 400, 800, ... capped 5s.
+    let delay = 200 * pow(2, attempt)
+    if delay > 5000:
+        return 5000
+    return delay
+
+fn mock_transport(script, attempt):
+    # script is the list of responses the "server" returns, in order;
+    # the last one repeats. A real transport would call http_request here.
+    let index = attempt
+    if index >= len(script):
+        index = len(script) - 1
+    return script[index]
+
+fn fetch_with_retries(config, request, script):
+    # Returns the final response plus an attempt log. No sleeping: the
+    # backoff is reported, not waited, so tests stay instant and offline.
+    let log = []
+    let attempt = 0
+    let response = mock_transport(script, attempt)
+    log = log + [{"attempt": attempt + 1, "status": response["status"]}]
+    while should_retry(response["status"]) and attempt < config["max_retries"]:
+        let wait = backoff_ms(attempt)
+        log = log + [{"retry_in_ms": wait, "reason": "status " + str(response["status"])}]
+        attempt = attempt + 1
+        response = mock_transport(script, attempt)
+        log = log + [{"attempt": attempt + 1, "status": response["status"]}]
+    return {"ok": response["status"] >= 200 and response["status"] < 300, "status": response["status"], "body": response["body"], "attempts": attempt + 1, "log": log}

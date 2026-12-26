@@ -35,10 +35,13 @@ Usage:
   zepa install [dir]    Validate and install dependencies from zepa.lock
   zepa install --locked [dir]             Require and validate the existing zepa.lock
   zepa update [dir]     Regenerate zepa.lock from zepa.toml
-  zepa search <query> [--json] [--registry <url>]
+  zepa search <query> [--json] [--registry <url>] [--offline] [--refresh]
+                                      [--require-signature]
                                       Search the package registry (default registry
-                                      unless ZEPA_REGISTRY_INDEX or --registry is set)
-  zepa info <name> [--json] [--registry <url>]
+                                      unless ZEPA_REGISTRY_INDEX or --registry is set;
+                                      remote index cached, see ZEPA_REGISTRY_CACHE_TTL)
+  zepa info <name> [--json] [--registry <url>] [--offline] [--refresh]
+                                      [--require-signature]
                                       Show registry package versions and metadata
   zepa registry check <index.json>      Validate a local registry index
   zepa registry fetch <index-url>       Validate a trusted remote index
@@ -1066,18 +1069,32 @@ fn run_doctor_command(args: &[String]) {
 // Read-only index queries. The index source resolves as
 // `--registry` > `ZEPA_REGISTRY_INDEX` > the default registry, the
 // origin must be trusted (the default origin always is), and the
-// fetch goes through the existing credential-aware index reader.
-// There is no on-disk index cache yet: in `ZEPA_OFFLINE` mode a
-// remote index is a clear error, while a local index path or
-// `file://` source still reads from disk. JSON output is the
+// fetch goes through the credential-aware index loader in
+// `registry_index.rs`: remote indexes are TTL-cached in the user
+// cache dir, `--offline`/`ZEPA_OFFLINE` and network failures fall
+// back to the cached index with a warning, and the sibling
+// `index.json.asc` signature policy applies (absent = warn,
+// malformed or `--require-signature` unmet = fail closed; no
+// OpenPGP verifier in this build yet, so never "verified"). A
+// local index path or `file://` source reads from disk. JSON
+// output is the
 // `{ok, command, ...}` envelope; exit 0 ok, 1 user error (including
 // unknown package), 2 usage error.
 
-fn parse_registry_query_args(
-    args: &[String],
-    command: &str,
-) -> Result<(String, bool, Option<String>), String> {
+struct RegistryQueryArgs {
+    positional: String,
+    json_output: bool,
+    registry: Option<String>,
+    offline: bool,
+    refresh: bool,
+    require_signature: bool,
+}
+
+fn parse_registry_query_args(args: &[String], command: &str) -> Result<RegistryQueryArgs, String> {
     let mut json_output = false;
+    let mut offline = false;
+    let mut refresh = false;
+    let mut require_signature = false;
     let mut registry: Option<String> = None;
     let mut positional: Option<String> = None;
     let mut index = 2;
@@ -1089,6 +1106,26 @@ fn parse_registry_query_args(
                     return Err(format!("duplicate --json for `zepa {command}`"));
                 }
                 json_output = true;
+            }
+            "--offline" => {
+                if offline {
+                    return Err(format!("duplicate --offline for `zepa {command}`"));
+                }
+                offline = true;
+            }
+            "--refresh" => {
+                if refresh {
+                    return Err(format!("duplicate --refresh for `zepa {command}`"));
+                }
+                refresh = true;
+            }
+            "--require-signature" => {
+                if require_signature {
+                    return Err(format!(
+                        "duplicate --require-signature for `zepa {command}`"
+                    ));
+                }
+                require_signature = true;
             }
             "--registry" => {
                 if registry.is_some() {
@@ -1131,9 +1168,16 @@ fn parse_registry_query_args(
         "package name"
     };
     match positional {
-        Some(value) if !value.trim().is_empty() => Ok((value, json_output, registry)),
+        Some(value) if !value.trim().is_empty() => Ok(RegistryQueryArgs {
+            positional: value,
+            json_output,
+            registry,
+            offline,
+            refresh,
+            require_signature,
+        }),
         _ => Err(format!(
-            "usage: zepa {command} <{label}> [--json] [--registry <url>]"
+            "usage: zepa {command} <{label}> [--json] [--registry <url>] [--offline] [--refresh] [--require-signature]"
         )),
     }
 }
@@ -1152,21 +1196,40 @@ fn registry_query_error(command: &str, json_output: bool, message: &str, exit_co
 
 fn fetch_registry_index_for_query(
     source: &str,
-) -> Result<Vec<crate::registry::RegistryPackage>, String> {
-    let remote = source.starts_with("http://") || source.starts_with("https://");
-    if remote && crate::registry::registry_offline_mode()? {
-        return Err(format!(
-            "offline mode (ZEPA_OFFLINE) and no cached registry index is available for {source}; unset ZEPA_OFFLINE or pass --registry <local index path>"
-        ));
-    }
+    query: &RegistryQueryArgs,
+) -> Result<crate::registry_index::RegistryIndexLoad, String> {
     let policy = crate::registry::load_effective_trusted_registry_policy()?;
     policy.require_trusted(source)?;
     let credentials = crate::registry::load_registry_credentials()?;
-    crate::registry::read_index_source_with_credentials(source, &credentials)
+    let config = crate::registry_index::RegistryIndexConfig::from_env(
+        query.require_signature,
+        query.offline,
+        query.refresh,
+        true,
+    )?;
+    let load = crate::registry_index::load_registry_index(source, &credentials, &config)?;
+    for warning in &load.warnings {
+        eprintln!("{warning}");
+    }
+    Ok(load)
+}
+
+fn index_load_json_fields(
+    load: &crate::registry_index::RegistryIndexLoad,
+) -> (serde_json::Value, serde_json::Value) {
+    let cache = match &load.cache {
+        Some(cache) => serde_json::json!({
+            "from_cache": cache.from_cache,
+            "age_seconds": cache.age_seconds,
+            "stale": cache.stale,
+        }),
+        None => serde_json::Value::Null,
+    };
+    (serde_json::json!(load.signature.as_str()), cache)
 }
 
 fn run_registry_search_command(args: &[String]) {
-    let (query, json_output, registry) = match parse_registry_query_args(args, "search") {
+    let query_args = match parse_registry_query_args(args, "search") {
         Ok(value) => value,
         Err(message) => registry_query_error(
             "search",
@@ -1175,12 +1238,14 @@ fn run_registry_search_command(args: &[String]) {
             EXIT_USAGE_ERROR,
         ),
     };
-    let source = crate::registry::registry_index_source(registry.as_deref());
-    let index = match fetch_registry_index_for_query(&source) {
-        Ok(index) => index,
+    let (query, json_output) = (query_args.positional.clone(), query_args.json_output);
+    let source = crate::registry::registry_index_source(query_args.registry.as_deref());
+    let load = match fetch_registry_index_for_query(&source, &query_args) {
+        Ok(load) => load,
         Err(message) => registry_query_error("search", json_output, &message, EXIT_PROGRAM_FAILURE),
     };
-    let hits = crate::registry::search_registry_index(&index, &query);
+    let index = &load.packages;
+    let hits = crate::registry::search_registry_index(index, &query);
     if json_output {
         let results: Vec<serde_json::Value> = hits
             .iter()
@@ -1197,6 +1262,7 @@ fn run_registry_search_command(args: &[String]) {
                 })
             })
             .collect();
+        let (index_signature, index_cache) = index_load_json_fields(&load);
         println!(
             "{}",
             serde_json::json!({
@@ -1204,6 +1270,8 @@ fn run_registry_search_command(args: &[String]) {
                 "command": "search",
                 "query": query,
                 "registry": source,
+                "index_signature": index_signature,
+                "index_cache": index_cache,
                 "results": results,
             })
         );
@@ -1228,7 +1296,7 @@ fn run_registry_search_command(args: &[String]) {
 }
 
 fn run_registry_info_command(args: &[String]) {
-    let (name, json_output, registry) = match parse_registry_query_args(args, "info") {
+    let query_args = match parse_registry_query_args(args, "info") {
         Ok(value) => value,
         Err(message) => registry_query_error(
             "info",
@@ -1237,12 +1305,14 @@ fn run_registry_info_command(args: &[String]) {
             EXIT_USAGE_ERROR,
         ),
     };
-    let source = crate::registry::registry_index_source(registry.as_deref());
-    let index = match fetch_registry_index_for_query(&source) {
-        Ok(index) => index,
+    let (name, json_output) = (query_args.positional.clone(), query_args.json_output);
+    let source = crate::registry::registry_index_source(query_args.registry.as_deref());
+    let load = match fetch_registry_index_for_query(&source, &query_args) {
+        Ok(load) => load,
         Err(message) => registry_query_error("info", json_output, &message, EXIT_PROGRAM_FAILURE),
     };
-    let versions = crate::registry::registry_package_versions(&index, &name);
+    let index = &load.packages;
+    let versions = crate::registry::registry_package_versions(index, &name);
     if versions.is_empty() {
         registry_query_error(
             "info",
@@ -1251,7 +1321,7 @@ fn run_registry_info_command(args: &[String]) {
             EXIT_PROGRAM_FAILURE,
         );
     }
-    let latest = crate::registry::latest_registry_package(&index, &name);
+    let latest = crate::registry::latest_registry_package(index, &name);
     // Header metadata comes from the latest non-yanked entry, or the
     // newest entry when every version is yanked.
     let header = latest.as_ref().unwrap_or(&versions[0]);
@@ -1273,12 +1343,15 @@ fn run_registry_info_command(args: &[String]) {
                 })
             })
             .collect();
+        let (index_signature, index_cache) = index_load_json_fields(&load);
         println!(
             "{}",
             serde_json::json!({
                 "ok": true,
                 "command": "info",
                 "registry": source,
+                "index_signature": index_signature,
+                "index_cache": index_cache,
                 "package": {
                     "name": header.name,
                     "description": header.description,
@@ -2841,19 +2914,33 @@ mod tests {
         .iter()
         .map(|s| s.to_string())
         .collect();
-        let (query, json_output, registry) = parse_registry_query_args(&args, "search").unwrap();
-        assert_eq!(query, "json");
-        assert!(json_output);
-        assert_eq!(registry.as_deref(), Some("https://example.test/index.json"));
+        let parsed = parse_registry_query_args(&args, "search").unwrap();
+        assert_eq!(parsed.positional, "json");
+        assert!(parsed.json_output);
+        assert_eq!(
+            parsed.registry.as_deref(),
+            Some("https://example.test/index.json")
+        );
+        assert!(!parsed.offline && !parsed.refresh && !parsed.require_signature);
 
-        let args: Vec<String> = ["zepa", "info", "json", "--registry", "index.json"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        let (name, json_output, registry) = parse_registry_query_args(&args, "info").unwrap();
-        assert_eq!(name, "json");
-        assert!(!json_output);
-        assert_eq!(registry.as_deref(), Some("index.json"));
+        let args: Vec<String> = [
+            "zepa",
+            "info",
+            "json",
+            "--registry",
+            "index.json",
+            "--offline",
+            "--refresh",
+            "--require-signature",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let parsed = parse_registry_query_args(&args, "info").unwrap();
+        assert_eq!(parsed.positional, "json");
+        assert!(!parsed.json_output);
+        assert_eq!(parsed.registry.as_deref(), Some("index.json"));
+        assert!(parsed.offline && parsed.refresh && parsed.require_signature);
 
         for bad in [
             vec!["zepa", "search"],
@@ -2862,6 +2949,14 @@ mod tests {
             vec!["zepa", "search", "a", "--bogus"],
             vec!["zepa", "search", "a", "--registry"],
             vec!["zepa", "search", "a", "--registry="],
+            vec!["zepa", "search", "a", "--offline", "--offline"],
+            vec![
+                "zepa",
+                "info",
+                "a",
+                "--require-signature",
+                "--require-signature",
+            ],
         ] {
             let args: Vec<String> = bad.iter().map(|s| s.to_string()).collect();
             assert!(

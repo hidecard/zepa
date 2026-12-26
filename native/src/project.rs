@@ -9,8 +9,8 @@ use crate::ast::{parse_program, Stmt};
 use crate::database::validate_database_manifest;
 use crate::registry::{
     cache_package, cache_package_source_with_credentials, load_registry_credentials,
-    package_cache_path, read_index, read_index_source_with_credentials, resolve_dependency_graph,
-    verify_cached_package, version_satisfies_requirement, RegistryPackage,
+    package_cache_path, resolve_dependency_graph, verify_cached_package,
+    version_satisfies_requirement, RegistryPackage,
 };
 use crate::value::{Param, StaticSignature};
 
@@ -1645,12 +1645,10 @@ fn resolve_registry_dependencies(
         }
     }
     let index_source = index_path.to_string_lossy().into_owned();
+    // Same signature-policy index load as add/publish (no TTL cache
+    // for resolution; see fetch_registry_index).
+    let index = fetch_registry_index(&index_source)?;
     let credentials = load_registry_credentials()?;
-    let index = if Path::new(&index_source).is_file() {
-        read_index(Path::new(&index_source))?
-    } else {
-        read_index_source_with_credentials(&index_source, &credentials)?
-    };
     let index_path = PathBuf::from(&index_source);
     let offline = offline_mode()?;
     let trusted_policy = crate::registry::load_effective_trusted_registry_policy()?;
@@ -3143,14 +3141,21 @@ pub(crate) fn registry_index_source(registry: Option<&str>) -> String {
 /// URL, or HTTP(S) URL. Remote indexes must come from a trusted origin
 /// (sub-batch A trusts the default registry origin).
 pub(crate) fn fetch_registry_index(source: &str) -> Result<Vec<RegistryPackage>, String> {
-    if Path::new(source).is_file() {
-        return read_index(Path::new(source));
-    }
     if source.starts_with("http://") || source.starts_with("https://") {
         crate::registry::load_effective_trusted_registry_policy()?.require_trusted(source)?;
     }
+    // Signature policy applies to resolution/publish index reads too
+    // (absent `.asc` warns checksum-only, malformed or
+    // ZEPA_REGISTRY_REQUIRE_SIGNATURE unmet fails closed), but the
+    // search/info TTL cache is deliberately NOT used here: a stale
+    // index must not silently hide a yank or security removal.
     let credentials = load_registry_credentials()?;
-    read_index_source_with_credentials(source, &credentials)
+    let config = crate::registry_index::RegistryIndexConfig::from_env(false, false, false, false)?;
+    let load = crate::registry_index::load_registry_index(source, &credentials, &config)?;
+    for warning in &load.warnings {
+        eprintln!("{warning}");
+    }
+    Ok(load.packages)
 }
 
 /// Levenshtein edit distance over chars (pure; used for near matches).

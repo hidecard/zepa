@@ -227,9 +227,13 @@ pub(crate) fn generic_parts(annotation: &str) -> Option<(&str, &str)> {
     if !annotation.ends_with('>') || open == 0 {
         return None;
     }
+    // Spaced annotations (`list < number >`) are the same type as
+    // the compact form: the AST annotation validator already trims
+    // the base, so the static checker must too instead of reporting
+    // `unknown type annotation 'list < number >'`.
     Some((
-        &annotation[..open],
-        &annotation[open + 1..annotation.len() - 1],
+        annotation[..open].trim(),
+        annotation[open + 1..annotation.len() - 1].trim(),
     ))
 }
 
@@ -333,6 +337,22 @@ pub(crate) fn annotation_matches(expected: &str, actual: &str) -> bool {
     let expected = expected.trim();
     let actual = actual.trim();
     if expected == "any" || expected == actual {
+        return true;
+    }
+    // A nominal class type inferred from `new("Point")` is an
+    // `object` for annotation purposes: class names are not (yet)
+    // writable annotations, so `object` is the only annotation an
+    // instance can be declared with and must keep matching.
+    if expected == "object"
+        && !actual.is_empty()
+        && actual.chars().enumerate().all(|(index, ch)| {
+            ch == '_' || ch.is_ascii_alphanumeric() && (index > 0 || ch.is_ascii_alphabetic())
+        })
+        && ![
+            "text", "number", "bool", "list", "map", "none", "any", "result", "option", "function",
+        ]
+        .contains(&actual)
+    {
         return true;
     }
     let (Some((expected_base, expected_inner)), Some((actual_base, actual_inner))) =
@@ -515,6 +535,15 @@ mod tests {
         // empty literal is accepted at its expression site.
         assert!(!annotation_matches("list<number>", "list<any>"));
         assert!(annotation_matches("option<number>", "option<any>"));
+        // Spaced annotations are the same type as compact ones, and
+        // a nominal class type matches the `object` annotation.
+        assert!(is_allowed_annotation("list < number >"));
+        assert!(is_allowed_annotation("map< text , list < number > >"));
+        assert!(annotation_matches("list < number >", "list<number>"));
+        assert!(annotation_matches("list<number>", "list < number >"));
+        assert!(annotation_matches("object", "Point"));
+        assert!(!annotation_matches("object", "number"));
+        assert!(!annotation_matches("text", "Point"));
         assert!(!annotation_matches("list<number>", "option<any>"));
     }
 

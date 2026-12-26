@@ -1,0 +1,13 @@
+[package]
+name = "zepa-example-flashcard-srs"
+version = "0.1.0"
+main = "main.zp"
+description = "Flashcards with SM-2 spaced repetition in integer arithmetic."
+
+[permissions]
+network = false
+filesystem = "write"
+process = false
+env = ["ZEPA_CARDS_CMD", "ZEPA_CARDS_TODAY", "ZEPA_CARDS_ID", "ZEPA_CARDS_GRADE", "ZEPA_CARDS_FRONT", "ZEPA_CARDS_BACK", "ZEPA_CARDS_FILE"]
+
+[dependencies]

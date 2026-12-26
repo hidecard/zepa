@@ -1,0 +1,13 @@
+[package]
+name = "zepa-example-env-http-client-mock"
+version = "0.1.0"
+main = "main.zp"
+description = "Env-configured HTTP client with offline mock transport, retry policy, secret masking."
+
+[permissions]
+network = false
+filesystem = "write"
+process = false
+env = ["ZEPA_API_BASE_URL", "ZEPA_API_KEY", "ZEPA_API_TIMEOUT_MS", "ZEPA_API_MAX_RETRIES"]
+
+[dependencies]

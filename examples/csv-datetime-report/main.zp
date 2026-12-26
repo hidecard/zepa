@@ -1,0 +1,20 @@
+# Entry point: read CSV, print the report, save it next to the input.
+#   zepa run main.zp
+#   ZEPA_REPORT_CSV=data/sales.csv ZEPA_REPORT_OUT=report.txt zepa run main.zp
+# File I/O is confined to this project's directory tree.
+use "src/app"
+
+let csv_file = env_get("ZEPA_REPORT_CSV", "data/sales.csv")
+let out_file = env_get("ZEPA_REPORT_OUT", "report.txt")
+
+if exists(csv_file) == false:
+    say json({"ok": false, "error": "input_not_found", "file": csv_file})
+else:
+    let parsed = parse_rows(read_lines(csv_file))
+    if parsed["ok"] == false:
+        say json({"ok": false, "error": parsed["error"], "file": csv_file})
+    else:
+        let report = render_report(summarize(parsed["rows"]), parsed["errors"])
+        say report
+        write_text(out_file, report + "\n")
+        say "wrote " + out_file

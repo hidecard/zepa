@@ -1,0 +1,24 @@
+# Entry point: build posts/*.md into out/*.html plus out/index.html.
+#   zepa run main.zp
+#   ZEPA_BLOG_TITLE="My Blog" zepa run main.zp
+# The post list is explicit: the stdlib has no directory-listing builtin
+# yet, so add new filenames here (or generate this list in your build).
+use "src/app"
+
+let site_title = env_get("ZEPA_BLOG_TITLE", "Zepa Blog")
+let post_files = ["hello-zepa.md", "offline-first.md"]
+
+let posts = []
+for filename in post_files:
+    let path = "posts/" + filename
+    if exists(path):
+        posts = posts + [parse_post(read_lines(path), slugify(filename))]
+    else:
+        say json({"ok": false, "error": "post_not_found", "file": path})
+
+let ordered = sort_posts_newest_first(posts)
+for post in ordered:
+    write_text("out/" + post["slug"] + ".html", render_page(post, site_title))
+    say "wrote out/" + post["slug"] + ".html (" + post["date"] + " " + post["title"] + ")"
+write_text("out/index.html", render_index(ordered, site_title))
+say "wrote out/index.html (" + str(len(ordered)) + " posts)"

@@ -129,7 +129,7 @@ def main():
                 "kind": "zepa.bytecode", "schema_version": 2, "instructions": []}),
             ("unsupported-opcode", {
                 "kind": "zepa.bytecode", "schema_version": 1,
-                "instructions": [{"op": "raise"}]}),
+                "instructions": [{"op": "not_an_opcode"}]}),
         )
         for validation_id, artifact in validation_cases:
             try:

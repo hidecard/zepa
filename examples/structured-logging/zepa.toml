@@ -1,0 +1,13 @@
+[package]
+name = "zepa-example-structured-logging"
+version = "0.1.0"
+main = "main.zp"
+description = "Structured JSON logging: level filter, secret redaction, duration formatting, assert tests."
+
+[permissions]
+network = false
+filesystem = "write"
+process = false
+env = ["ZEPA_LOG_LEVEL", "ZEPA_LOG_FILE"]
+
+[dependencies]

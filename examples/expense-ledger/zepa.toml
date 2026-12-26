@@ -1,0 +1,13 @@
+[package]
+name = "zepa-example-expense-ledger"
+version = "0.1.0"
+main = "main.zp"
+description = "Expense ledger: integer kyat, category totals, monthly budget status."
+
+[permissions]
+network = false
+filesystem = "write"
+process = false
+env = ["ZEPA_EXPENSE_CMD", "ZEPA_EXPENSE_CATEGORY", "ZEPA_EXPENSE_AMOUNT", "ZEPA_EXPENSE_NOTE", "ZEPA_EXPENSE_DATE", "ZEPA_EXPENSE_MONTH", "ZEPA_EXPENSE_FILE"]
+
+[dependencies]

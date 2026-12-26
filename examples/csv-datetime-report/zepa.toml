@@ -1,0 +1,13 @@
+[package]
+name = "zepa-example-csv-datetime-report"
+version = "0.1.0"
+main = "main.zp"
+description = "CSV + date report generator: validated dates, month/region totals, pure tested core."
+
+[permissions]
+network = false
+filesystem = "write"
+process = false
+env = ["ZEPA_REPORT_CSV", "ZEPA_REPORT_OUT"]
+
+[dependencies]
