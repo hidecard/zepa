@@ -19,11 +19,18 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           EX="--exclude=docs/CURRENT_STATUS_EN.md --exclude=docs/CURRENT_STATUS_MM.md"
-          git apply --3way $EX batch.patch
-          test -z "$(git ls-files -u)"
-          git apply --3way $EX mega-7.patch
-          test -z "$(git ls-files -u)"
+          git apply $EX batch.patch
+          git add -A
+          EX2="$EX --exclude=scripts/bootstrap/verify_b1_nesting_diagnostic.sh"
+          git apply --3way $EX2 mega-7.patch || true
+          git ls-files -u
+          for f in bootstrap/fixtures/parser/malformed_recovery.python.ast.json host/zepa-parser-host/parser.py; do
+            if git ls-files -u -- "$f" | grep -q .; then git checkout --theirs -- "$f"; git add -- "$f"; fi
+          done
+          if [ -n "$(git ls-files -u)" ]; then echo UNMERGED; git ls-files -u; exit 1; fi
+          grep -rn "^<<<<<<<" bootstrap host native scripts docs README.md CHANGELOG.md 2>/dev/null && exit 1 || true
           rm -f batch.patch mega-7.patch .github/workflows/zepa-apply.yml
           git add -A
-          git commit -m "feat(mega-7): parser diagnostics selfhost registry examples" -m "Apply parser batch.patch then mega-7.patch (next-19 registry/cache/examples/diagnostics/selfhost) in one combined commit via 3-way apply. CURRENT_STATUS docs excluded (stale vs 412 docs commit) and updated separately post-CI. Expected 426 tests; full-evidence CI dispatched on final head."
+          git status --short
+          git commit -m "feat(mega-7): parser diagnostics selfhost registry examples" -m "Apply parser batch.patch (4 files, CURRENT_STATUS excluded as stale vs 412 docs commit, updated separately post-CI) then mega-7.patch 3-way (next-19 registry/cache/examples/diagnostics/selfhost) in one combined commit. Mega-7 overlap: verify_b1_nesting_diagnostic.sh already from parser patch; parser.py and malformed_recovery fixture conflicts resolved to mega-7 version. Expected 426 tests; full-evidence CI dispatched on final head."
           git push origin HEAD:master
