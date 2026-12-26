@@ -1,5 +1,6 @@
 name: Zepa Apply
 on:
+  workflow_dispatch:
   push:
     branches: [master]
     paths: ["*.patch"]
@@ -17,11 +18,12 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git apply --check batch.patch
-          git apply batch.patch
-          git apply --check mega-7.patch
-          git apply mega-7.patch
+          EX="--exclude=docs/CURRENT_STATUS_EN.md --exclude=docs/CURRENT_STATUS_MM.md"
+          git apply --check $EX batch.patch
+          git apply $EX batch.patch
+          git apply --check $EX mega-7.patch
+          git apply $EX mega-7.patch
           rm -f batch.patch mega-7.patch .github/workflows/zepa-apply.yml
           git add -A
-          git commit -m "feat(mega-7): parser diagnostics selfhost registry examples" -m "Apply parser batch.patch then mega-7.patch (next-19 registry/cache/examples/diagnostics/selfhost) in one combined commit. Expected 426 tests; full-evidence CI dispatched on final head."
+          git commit -m "feat(mega-7): parser diagnostics selfhost registry examples" -m "Apply parser batch.patch then mega-7.patch (next-19 registry/cache/examples/diagnostics/selfhost) in one combined commit. CURRENT_STATUS docs excluded (stale vs 412 docs commit) and updated separately post-CI. Expected 426 tests; full-evidence CI dispatched on final head."
           git push origin HEAD:master
