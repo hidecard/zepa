@@ -110,26 +110,188 @@ pub(crate) fn typed_ir_json(path: &Path) -> ZepaResult<String> {
     })
 }
 
-fn typed_ir_program(program: &Program) -> JsonValue {
-    // Function return types are collected first so calls can resolve
-    // regardless of declaration order; variables resolve sequentially.
-    let mut functions: HashMap<String, String> = HashMap::new();
+#[derive(Clone, Default)]
+struct FnSig {
+    type_params: Vec<String>,
+    params: Vec<(String, Option<String>)>,
+    return_type: Option<String>,
+    is_async: bool,
+}
+
+#[derive(Clone, Default)]
+struct ClassInfo {
+    base: Option<String>,
+    fields: HashMap<String, String>,
+    methods: HashMap<String, FnSig>,
+}
+
+/// Sequential variable environment plus the declaration-order
+/// independent function/class registries used by typed-IR inference.
+/// Nested blocks clone the environment so inner declarations and
+/// assignments never leak into the enclosing scope.
+#[derive(Clone, Default)]
+struct TypedIrEnv {
+    variables: HashMap<String, String>,
+    functions: HashMap<String, FnSig>,
+    classes: HashMap<String, ClassInfo>,
+}
+
+fn fn_sig(
+    type_params: &[String],
+    params: &[(String, Option<String>, Option<String>)],
+    return_type: &Option<String>,
+    is_async: bool,
+) -> FnSig {
+    FnSig {
+        type_params: type_params.to_vec(),
+        params: params
+            .iter()
+            .map(|(name, annotation, _)| (name.clone(), annotation.clone()))
+            .collect(),
+        return_type: return_type.clone(),
+        is_async,
+    }
+}
+
+/// Register every function/class signature before inference so calls
+/// resolve regardless of declaration order (matching the previous
+/// top-level function-return collection, now including nested
+/// functions, class fields, and methods). Unannotated field types
+/// are inferred in declaration order with `self` bound, so a later
+/// field default may read an earlier field through `self`.
+fn collect_typed_ir_declarations(program: &Program, env: &mut TypedIrEnv) {
     for statement in &program.statements {
-        if let Stmt::Function {
-            name,
-            return_type: Some(return_type),
-            ..
-        } = &statement.node
-        {
-            functions.insert(name.clone(), return_type.clone());
+        match &statement.node {
+            Stmt::Function {
+                name,
+                type_params,
+                params,
+                return_type,
+                body,
+                is_async,
+                ..
+            } => {
+                env.functions.insert(
+                    name.clone(),
+                    fn_sig(type_params, params, return_type, *is_async),
+                );
+                collect_typed_ir_declarations(body, env);
+            }
+            Stmt::Class { name, base, body } => {
+                let mut info = ClassInfo {
+                    base: base.clone(),
+                    ..ClassInfo::default()
+                };
+                for member in &body.statements {
+                    match &member.node {
+                        Stmt::Function {
+                            name: method,
+                            type_params,
+                            params,
+                            return_type,
+                            is_async,
+                            ..
+                        } => {
+                            info.methods.insert(
+                                method.clone(),
+                                fn_sig(type_params, params, return_type, *is_async),
+                            );
+                        }
+                        Stmt::Declaration {
+                            name: field,
+                            annotation: Some(annotation),
+                            ..
+                        }
+                        | Stmt::Field {
+                            name: field,
+                            annotation: Some(annotation),
+                            ..
+                        } => {
+                            info.fields.insert(field.clone(), annotation.clone());
+                        }
+                        _ => {}
+                    }
+                }
+                env.classes.insert(name.clone(), info);
+                for member in &body.statements {
+                    let (field, annotation, value) = match &member.node {
+                        Stmt::Declaration {
+                            name,
+                            annotation,
+                            value,
+                            ..
+                        }
+                        | Stmt::Field {
+                            name,
+                            annotation,
+                            value,
+                            ..
+                        } => (name, annotation, value),
+                        _ => continue,
+                    };
+                    if annotation.is_none() {
+                        let mut field_env = env.clone();
+                        field_env.variables.insert("self".into(), name.clone());
+                        let ty = inferred_expr_type(value, &field_env);
+                        if let Some(info) = env.classes.get_mut(name) {
+                            info.fields.insert(field.clone(), ty);
+                        }
+                    }
+                }
+                collect_typed_ir_declarations(body, env);
+            }
+            Stmt::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                collect_typed_ir_declarations(then_branch, env);
+                if let Some(else_branch) = else_branch {
+                    collect_typed_ir_declarations(else_branch, env);
+                }
+            }
+            Stmt::While { body, .. } | Stmt::For { body, .. } => {
+                collect_typed_ir_declarations(body, env);
+            }
+            Stmt::TryCatch {
+                body, catch_body, ..
+            } => {
+                collect_typed_ir_declarations(body, env);
+                collect_typed_ir_declarations(catch_body, env);
+            }
+            _ => {}
         }
     }
-    let mut variables: HashMap<String, String> = HashMap::new();
+}
+
+fn typed_ir_program(program: &Program) -> JsonValue {
+    let mut env = TypedIrEnv::default();
+    collect_typed_ir_declarations(program, &mut env);
+    let nodes = typed_ir_block(program, &mut env, true, None);
+    obj(vec![("nodes", JsonValue::Array(nodes))])
+}
+
+/// Serialize one block as typed-IR nodes. `top_level` nodes keep the
+/// historical `ir_schema_version` marker; nested nodes gain only
+/// `inferred_type` on declarations/assignments/fields, so existing
+/// exact-match fixtures for annotated/generic programs stay stable.
+fn typed_ir_block(
+    program: &Program,
+    env: &mut TypedIrEnv,
+    top_level: bool,
+    self_class: Option<&str>,
+) -> Vec<JsonValue> {
     let mut nodes = Vec::new();
     for statement in &program.statements {
-        nodes.push(typed_ir_statement(statement, &variables, &functions));
+        nodes.push(typed_ir_statement(statement, env, top_level, self_class));
         match &statement.node {
             Stmt::Declaration {
+                name,
+                annotation,
+                value,
+                ..
+            }
+            | Stmt::Field {
                 name,
                 annotation,
                 value,
@@ -137,25 +299,34 @@ fn typed_ir_program(program: &Program) -> JsonValue {
             } => {
                 let ty = annotation
                     .clone()
-                    .unwrap_or_else(|| inferred_expr_type(value, &variables, &functions));
-                variables.insert(name.clone(), ty);
+                    .unwrap_or_else(|| inferred_expr_type(value, env));
+                env.variables.insert(name.clone(), ty);
             }
             Stmt::Assignment { name, value } => {
-                let ty = inferred_expr_type(value, &variables, &functions);
+                let ty = inferred_expr_type(value, env);
                 if ty != "unknown" {
-                    variables.insert(name.clone(), ty);
+                    env.variables.insert(name.clone(), ty);
                 }
             }
             _ => {}
         }
     }
-    obj(vec![("nodes", JsonValue::Array(nodes))])
+    nodes
+}
+
+fn typed_ir_nested(program: &Program, env: &TypedIrEnv) -> JsonValue {
+    let mut scoped = env.clone();
+    obj(vec![(
+        "statements",
+        JsonValue::Array(typed_ir_block(program, &mut scoped, false, None)),
+    )])
 }
 
 fn typed_ir_statement(
     statement: &Spanned<Stmt>,
-    variables: &HashMap<String, String>,
-    functions: &HashMap<String, String>,
+    env: &TypedIrEnv,
+    top_level: bool,
+    self_class: Option<&str>,
 ) -> JsonValue {
     let mut fields = match stmt_json(statement) {
         JsonValue::Object(fields) => fields,
@@ -164,23 +335,117 @@ fn typed_ir_statement(
     match &statement.node {
         Stmt::Declaration {
             annotation, value, ..
+        }
+        | Stmt::Field {
+            annotation, value, ..
         } => {
             fields.insert(
                 "inferred_type".into(),
                 json!(annotation
                     .clone()
-                    .unwrap_or_else(|| { inferred_expr_type(value, variables, functions) })),
+                    .unwrap_or_else(|| inferred_expr_type(value, env))),
             );
         }
         Stmt::Assignment { value, .. } => {
             fields.insert(
                 "inferred_type".into(),
-                json!(inferred_expr_type(value, variables, functions)),
+                json!(inferred_expr_type(value, env)),
+            );
+        }
+        Stmt::Function { params, body, .. } => {
+            let mut scoped = env.clone();
+            if let Some(class) = self_class {
+                scoped.variables.insert("self".into(), class.to_string());
+            }
+            for (name, annotation, _) in params {
+                // Unannotated parameters shadow any outer binding of
+                // the same name with `unknown` — except a method's
+                // `self`, which keeps the enclosing class type.
+                if name == "self" && self_class.is_some() && annotation.is_none() {
+                    continue;
+                }
+                scoped.variables.insert(
+                    name.clone(),
+                    annotation.clone().unwrap_or_else(|| "unknown".into()),
+                );
+            }
+            fields.insert(
+                "body".into(),
+                obj(vec![(
+                    "statements",
+                    JsonValue::Array(typed_ir_block(body, &mut scoped, false, None)),
+                )]),
+            );
+        }
+        Stmt::Class { name, body, .. } => {
+            let mut scoped = env.clone();
+            scoped.variables.insert("self".into(), name.clone());
+            fields.insert(
+                "body".into(),
+                obj(vec![(
+                    "statements",
+                    JsonValue::Array(typed_ir_block(body, &mut scoped, false, Some(name))),
+                )]),
+            );
+        }
+        Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            fields.insert("then_branch".into(), typed_ir_nested(then_branch, env));
+            if let Some(else_branch) = else_branch {
+                fields.insert("else_branch".into(), typed_ir_nested(else_branch, env));
+            }
+        }
+        Stmt::While { body, .. } => {
+            fields.insert("body".into(), typed_ir_nested(body, env));
+        }
+        Stmt::For {
+            binding,
+            iterable,
+            body,
+        } => {
+            let mut scoped = env.clone();
+            let iterable_ty = inferred_expr_type(iterable, env);
+            let binding_ty = if let Some(element) = generic_payload(&iterable_ty, "list<") {
+                element.to_string()
+            } else if iterable_ty.starts_with("map<text,") || iterable_ty == "text" {
+                "text".into()
+            } else {
+                "unknown".into()
+            };
+            scoped.variables.insert(binding.clone(), binding_ty);
+            fields.insert(
+                "body".into(),
+                obj(vec![(
+                    "statements",
+                    JsonValue::Array(typed_ir_block(body, &mut scoped, false, None)),
+                )]),
+            );
+        }
+        Stmt::TryCatch {
+            body,
+            binding,
+            catch_body,
+        } => {
+            fields.insert("body".into(), typed_ir_nested(body, env));
+            // The catch binding carries the raised/error message text.
+            let mut scoped = env.clone();
+            scoped.variables.insert(binding.clone(), "text".into());
+            fields.insert(
+                "catch_body".into(),
+                obj(vec![(
+                    "statements",
+                    JsonValue::Array(typed_ir_block(catch_body, &mut scoped, false, None)),
+                )]),
             );
         }
         _ => {}
     }
-    fields.insert("ir_schema_version".into(), json!(TYPED_IR_SCHEMA_VERSION));
+    if top_level {
+        fields.insert("ir_schema_version".into(), json!(TYPED_IR_SCHEMA_VERSION));
+    }
     JsonValue::Object(fields)
 }
 
@@ -198,12 +463,177 @@ fn generic_payload<'a>(ty: &'a str, head: &str) -> Option<&'a str> {
     ty.strip_prefix(head)?.strip_suffix('>')
 }
 
-fn inferred_expr_type(
-    expression: &Spanned<Expr>,
-    variables: &HashMap<String, String>,
-    functions: &HashMap<String, String>,
-) -> String {
-    let infer = |expr: &Spanned<Expr>| inferred_expr_type(expr, variables, functions);
+/// Split a generic argument list at top-level commas only.
+fn split_type_arguments(inner: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0;
+    for (index, ch) in inner.char_indices() {
+        match ch {
+            '<' => depth += 1,
+            '>' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(inner[start..index].trim());
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(inner[start..].trim());
+    parts
+}
+
+/// Bind generic type parameters from argument types, mirroring the
+/// static checker's structural substitution: `T`, `list<T>`,
+/// `option<T>`, `result<T, E>`, and `map<K, V>` patterns recurse;
+/// `any`/`unknown` arguments never pin a parameter, and a conflicting
+/// second binding makes the whole substitution fail (`None`) rather
+/// than guessing.
+fn bind_type_params(
+    pattern: &str,
+    actual: &str,
+    type_params: &[String],
+    bindings: &mut HashMap<String, String>,
+) -> bool {
+    let pattern = pattern.trim();
+    let actual = actual.trim();
+    if type_params.iter().any(|param| param == pattern) {
+        if actual == "unknown" || actual == "any" {
+            return true;
+        }
+        return match bindings.get(pattern) {
+            Some(existing) => existing == actual,
+            None => {
+                bindings.insert(pattern.to_string(), actual.to_string());
+                true
+            }
+        };
+    }
+    let (Some(pattern_head), Some(actual_head)) = (pattern.find('<'), actual.find('<')) else {
+        return true;
+    };
+    if pattern[..pattern_head] != actual[..actual_head]
+        || !pattern.ends_with('>')
+        || !actual.ends_with('>')
+    {
+        return true;
+    }
+    let pattern_args = split_type_arguments(&pattern[pattern_head + 1..pattern.len() - 1]);
+    let actual_args = split_type_arguments(&actual[actual_head + 1..actual.len() - 1]);
+    if pattern_args.len() != actual_args.len() {
+        // `result<T>` and `result<T, E>` describe the same wrapper;
+        // bind from the shared prefix only.
+        if pattern[..pattern_head] != *"result" {
+            return true;
+        }
+    }
+    pattern_args
+        .iter()
+        .zip(actual_args.iter())
+        .all(|(pattern_arg, actual_arg)| {
+            bind_type_params(pattern_arg, actual_arg, type_params, bindings)
+        })
+}
+
+fn substitute_type_params(ty: &str, bindings: &HashMap<String, String>) -> Option<String> {
+    let ty = ty.trim();
+    if let Some(bound) = bindings.get(ty) {
+        return Some(bound.clone());
+    }
+    // A bare unbound type parameter (single uppercase-led identifier
+    // that is not a known concrete type) must not leak into the IR.
+    if !ty.contains('<')
+        && ty.chars().next().is_some_and(|ch| ch.is_ascii_uppercase())
+        && ty.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    {
+        return None;
+    }
+    let Some(open) = ty.find('<') else {
+        return Some(ty.to_string());
+    };
+    if !ty.ends_with('>') {
+        return Some(ty.to_string());
+    }
+    let args = split_type_arguments(&ty[open + 1..ty.len() - 1]);
+    let mut substituted = Vec::new();
+    for arg in args {
+        substituted.push(substitute_type_params(arg, bindings)?);
+    }
+    Some(format!("{}<{}>", &ty[..open], substituted.join(",")))
+}
+
+/// Infer a call's result type from a signature: bind generic
+/// parameters from positional/named argument types (named arguments
+/// bind by parameter name, `self` is skipped for methods), then
+/// substitute into the return annotation. Async signatures yield
+/// `future<T>` so `await` can unwrap them.
+fn inferred_call_type(sig: &FnSig, args: &[CallArg], env: &TypedIrEnv, skip_self: bool) -> String {
+    let Some(return_type) = &sig.return_type else {
+        return "unknown".into();
+    };
+    let params: Vec<&(String, Option<String>)> = sig
+        .params
+        .iter()
+        .skip(usize::from(
+            skip_self && sig.params.first().is_some_and(|(n, _)| n == "self"),
+        ))
+        .collect();
+    let mut bindings: HashMap<String, String> = HashMap::new();
+    let mut positional = 0usize;
+    for arg in args {
+        let (param, value) = match arg {
+            CallArg::Positional(value) => {
+                let param = params.get(positional);
+                positional += 1;
+                (param, value)
+            }
+            CallArg::Named { name, value } => (
+                params.iter().find(|(param_name, _)| param_name == name),
+                value,
+            ),
+        };
+        if let Some((_, Some(annotation))) = param {
+            let actual = inferred_expr_type(value, env);
+            if !bind_type_params(annotation, &actual, &sig.type_params, &mut bindings) {
+                return "unknown".into();
+            }
+        }
+    }
+    match substitute_type_params(return_type, &bindings) {
+        Some(ty) if sig.is_async => format!("future<{ty}>"),
+        Some(ty) => ty,
+        None => "unknown".into(),
+    }
+}
+
+/// Look up a field or method through the class hierarchy.
+fn class_member<'a>(env: &'a TypedIrEnv, class: &str, member: &str) -> Option<MemberKind<'a>> {
+    let mut current = Some(class.to_string());
+    let mut hops = 0;
+    while let Some(name) = current {
+        hops += 1;
+        if hops > 64 {
+            return None;
+        }
+        let info = env.classes.get(&name)?;
+        if let Some(ty) = info.fields.get(member) {
+            return Some(MemberKind::Field(ty.clone()));
+        }
+        if let Some(sig) = info.methods.get(member) {
+            return Some(MemberKind::Method(sig));
+        }
+        current = info.base.clone();
+    }
+    None
+}
+
+enum MemberKind<'a> {
+    Field(String),
+    Method(&'a FnSig),
+}
+
+fn inferred_expr_type(expression: &Spanned<Expr>, env: &TypedIrEnv) -> String {
+    let infer = |expr: &Spanned<Expr>| inferred_expr_type(expr, env);
     match &expression.node {
         Expr::Literal(Literal::Number(_)) => "number".into(),
         Expr::Literal(Literal::Text(_)) => "text".into(),
@@ -228,7 +658,8 @@ fn inferred_expr_type(
                 _ => "unknown".into(),
             }
         }
-        Expr::Name(name) => variables
+        Expr::Name(name) => env
+            .variables
             .get(name)
             .cloned()
             .unwrap_or_else(|| "unknown".into()),
@@ -281,13 +712,70 @@ fn inferred_expr_type(
                 "unknown".into()
             }
         }
-        Expr::Call { callee, .. } => match &callee.node {
-            Expr::Name(name) => functions
-                .get(name)
-                .cloned()
-                .unwrap_or_else(|| "unknown".into()),
+        Expr::Call { callee, args } => match &callee.node {
+            Expr::Name(name) => {
+                if let Some(sig) = env.functions.get(name) {
+                    inferred_call_type(sig, args, env, false)
+                } else if name == "new" {
+                    // Class construction is `new("Point")`, yielding
+                    // the named class type when it is declared here.
+                    match args.first() {
+                        Some(CallArg::Positional(value)) => match &value.node {
+                            Expr::Literal(Literal::Text(class))
+                                if env.classes.contains_key(class) =>
+                            {
+                                class.clone()
+                            }
+                            _ => "unknown".into(),
+                        },
+                        _ => "unknown".into(),
+                    }
+                } else {
+                    // Wrapper constructors mirror the static checker:
+                    // `some(x)` -> `option<T>`, `ok(x)`/`err(x)` ->
+                    // `result<T>`, `option_none()` -> `option<any>`.
+                    let payload = args
+                        .first()
+                        .map(|arg| match arg {
+                            CallArg::Positional(value) | CallArg::Named { value, .. } => {
+                                infer(value)
+                            }
+                        })
+                        .filter(|ty| ty != "unknown")
+                        .unwrap_or_else(|| "any".into());
+                    match name.as_str() {
+                        "some" => format!("option<{payload}>"),
+                        "ok" | "err" => format!("result<{payload}>"),
+                        "option_none" => "option<any>".into(),
+                        "spawn" | "task_join" => match generic_payload(&payload, "future<") {
+                            Some(inner) if name == "task_join" => inner.to_string(),
+                            _ => payload,
+                        },
+                        _ => "unknown".into(),
+                    }
+                }
+            }
+            Expr::Member { target, member } => {
+                let target_ty = infer(target);
+                match class_member(env, &target_ty, member) {
+                    Some(MemberKind::Method(sig)) => inferred_call_type(sig, args, env, true),
+                    _ => "unknown".into(),
+                }
+            }
             _ => "unknown".into(),
         },
+        Expr::Member { target, member } => {
+            let target_ty = infer(target);
+            if let Some(value) = generic_payload(&target_ty, "map<text,") {
+                // Map member access reads the value type, matching
+                // the evaluator's object-or-map property access.
+                return value.to_string();
+            }
+            match class_member(env, &target_ty, member) {
+                Some(MemberKind::Field(ty)) => ty,
+                _ => "unknown".into(),
+            }
+        }
         Expr::Index { target, .. } => {
             let target_ty = infer(target);
             if let Some(element) = generic_payload(&target_ty, "list<") {
@@ -301,12 +789,19 @@ fn inferred_expr_type(
         Expr::Propagate(value) => {
             let inner = infer(value);
             generic_payload(&inner, "result<")
-                .and_then(|payload| payload.rsplit_once(',').map(|(ok, _)| ok.trim()))
-                .or_else(|| generic_payload(&inner, "option<"))
+                .and_then(|payload| {
+                    let args = split_type_arguments(payload);
+                    args.first().map(|ok| ok.trim().to_string())
+                })
+                .or_else(|| generic_payload(&inner, "option<").map(str::to_string))
+                .unwrap_or_else(|| "unknown".into())
+        }
+        Expr::Await(value) => {
+            let inner = infer(value);
+            generic_payload(&inner, "future<")
                 .map(str::to_string)
                 .unwrap_or_else(|| "unknown".into())
         }
-        Expr::Await(_) | Expr::Member { .. } => "unknown".into(),
     }
 }
 
@@ -836,6 +1331,69 @@ mod tests {
                 "list<number>",
             ]
         );
+    }
+
+    #[test]
+    fn typed_ir_infers_nested_blocks_members_await_and_generics() {
+        // Every declaration below previously serialized without an
+        // `inferred_type` (nested blocks) or as `unknown`/`T`
+        // (member, method, await, unannotated generic call).
+        let source = "class Point:\n    let x: number = 1\n    public let label = \"p\"\n    fn get_x(self) -> number:\n        let doubled = self.x + 1\n        return doubled\n    public fn id<T>(self, value: T) -> T:\n        return value\nasync fn answer() -> number:\n    return 7\nfn identity<T>(value: T) -> T:\n    return value\nfn pair<T>(a: T, b: T) -> T:\n    return a\nlet p = new(\"Point\")\nlet px = p.x\nlet table = {\"a\": 1, \"b\": 2}\nlet ta = table.a\nlet pending = answer()\nlet got = await pending\nlet direct = await answer()\nlet ident = identity(7)\nlet conflict = pair(1, \"x\")\nlet method = p.get_x()\nlet generic_method = p.id(\"s\")\nlet wrapped = some(3)\nif true:\n    let inside = px + 1\n    say inside\nfor n in [1, 2]:\n    let squared = n * n\n    say squared\nfn outer(a: number) -> number:\n    let local = a + 1\n    if local > 0:\n        let deep = local * 2\n        return deep\n    return local\nlet after = inside\n";
+        let program = crate::ast::parse_program(source).expect("parse");
+        let artifact = typed_ir_program(&program);
+        fn collect(node: &serde_json::Value, out: &mut Vec<(String, String)>) {
+            match node {
+                serde_json::Value::Object(fields) => {
+                    if let (Some(name), Some(ty)) = (
+                        fields.get("name").and_then(|v| v.as_str()),
+                        fields.get("inferred_type").and_then(|v| v.as_str()),
+                    ) {
+                        out.push((name.to_string(), ty.to_string()));
+                    }
+                    for value in fields.values() {
+                        collect(value, out);
+                    }
+                }
+                serde_json::Value::Array(items) => {
+                    for item in items {
+                        collect(item, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        collect(&artifact, &mut found);
+        let lookup = |name: &str| {
+            found
+                .iter()
+                .find(|(found_name, _)| found_name == name)
+                .map(|(_, ty)| ty.as_str())
+        };
+        for (name, expected) in [
+            ("x", "number"),
+            ("label", "text"),
+            ("doubled", "number"),
+            ("p", "Point"),
+            ("px", "number"),
+            ("ta", "number"),
+            ("pending", "future<number>"),
+            ("got", "number"),
+            ("direct", "number"),
+            ("ident", "number"),
+            ("conflict", "unknown"),
+            ("method", "number"),
+            ("generic_method", "text"),
+            ("wrapped", "option<number>"),
+            ("inside", "number"),
+            ("squared", "number"),
+            ("local", "number"),
+            ("deep", "number"),
+            // Block-local declarations must not leak outward.
+            ("after", "unknown"),
+        ] {
+            assert_eq!(lookup(name), Some(expected), "inferred type for {name}");
+        }
     }
 
     #[test]

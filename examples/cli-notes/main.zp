@@ -1,0 +1,30 @@
+# Entry point: env command + JSON file persistence.
+#   ZEPA_NOTES_CMD=add ZEPA_NOTES_TEXT="learn zepa" zepa run main.zp
+#   ZEPA_NOTES_CMD=list zepa run main.zp
+#   ZEPA_NOTES_CMD=done ZEPA_NOTES_ID=1 zepa run main.zp
+#   ZEPA_NOTES_CMD=search ZEPA_NOTES_TEXT=zepa zepa run main.zp
+# Data file: ZEPA_NOTES_FILE (default notes.json at the project root;
+# file I/O is confined to the entry file's directory tree).
+use "src/app"
+
+let cmd = env_get("ZEPA_NOTES_CMD", "help")
+let data_file = env_get("ZEPA_NOTES_FILE", "notes.json")
+let action = parse_action(cmd, env_get("ZEPA_NOTES_TEXT", ""), env_get("ZEPA_NOTES_ID", ""))
+
+if action["ok"] == false:
+    say json({"ok": false, "error": action["error"]})
+    say help_text()
+else:
+    let tasks = []
+    if exists(data_file):
+        let restored = from_json(read_text(data_file))
+        if type(restored) == "list":
+            tasks = restored
+    let outcome = apply_action(tasks, action)
+    if outcome["ok"] and outcome["mutated"]:
+        write_text(data_file, json(outcome["tasks"]))
+    if action["action"] == "help":
+        say help_text()
+    else:
+        say json(outcome["result"])
+        say render(outcome["tasks"])

@@ -78,8 +78,23 @@ export fn vm_pop(state):
     let next = vm_state_with(state["error"], state["halted"], state["handlers"], state["ip"], state["locals"], state["output"], vm_stack_without_last(stack), state["frames"], state["functions"], state["registries"])
     return {"error": none, "value": stack[index], "state": next}
 
-export fn vm_fail(state, message):
+export fn vm_fail_halt(state, message):
     return vm_state_with(message, true, state["handlers"], state["ip"], state["locals"], state["output"], state["stack"], state["frames"], state["functions"], state["registries"])
+
+export fn vm_error_uncatchable(message):
+    let text = vm_to_text(message)
+    if starts_with(text, "internal error") or starts_with(text, "loop limit exceeded") or starts_with(text, "execution depth limit exceeded") or starts_with(text, "memory limit exceeded") or starts_with(text, "source line limit exceeded") or starts_with(text, "break/continue cannot be used"):
+        return true
+    if text == "stack_underflow" or text == "return_without_frame" or starts_with(text, "unknown_opcode:"):
+        return true
+    return false
+
+export fn vm_fail(state, message):
+    if vm_error_uncatchable(message):
+        return vm_fail_halt(state, message)
+    if len(state["handlers"]) == 0 and len(state["frames"]) == 0:
+        return vm_fail_halt(state, message)
+    return vm_raise_value(state, vm_to_text(message))
 
 export fn vm_reverse(values, index, result):
     if index < 0:
@@ -331,7 +346,10 @@ export fn vm_map_keys(mapping):
     let result = []
     for entry in mapping["entries"]:
         result = append(result, entry["key"])
-    return result
+    # Reference `keys()` returns sorted keys (deterministic builtin);
+    # insertion order here made seed output differ from the reference
+    # for maps built out of alphabetical order.
+    return sort(result)
 
 export fn vm_map_values(mapping):
     let result = []
@@ -776,7 +794,7 @@ export fn vm_raise_value(state, value):
         let frame = state["frames"][len(state["frames"]) - 1]
         let restored = vm_state_with(none, false, frame["handlers"], frame["return_ip"], frame["locals"], state["output"], frame["stack"], vm_array_without_last(state["frames"]), state["functions"], state["registries"])
         return vm_raise_value(restored, value)
-    return vm_fail(state, "raised")
+    return vm_fail_halt(state, "raised")
 
 export fn vm_return_value(state, value):
     if len(state["frames"]) == 0:
@@ -1453,11 +1471,19 @@ export fn vm_step(state, instruction):
             let read_path = vm_to_text(arguments["values"][0])
             if not exists(read_path):
                 return vm_push(arguments["state"], vm_error_value("read_file_failed"))
-            return vm_push(arguments["state"], read_text(read_path))
+            let read_value = none
+            try:
+                read_value = read_text(read_path)
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], read_value)
         if name == "write_file":
             if instruction["argc"] != 2:
                 return vm_fail(arguments["state"], "arity_error:write_file")
-            write_text(vm_to_text(arguments["values"][0]), vm_to_text(arguments["values"][1]))
+            try:
+                write_text(vm_to_text(arguments["values"][0]), vm_to_text(arguments["values"][1]))
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
             return vm_push(arguments["state"], "true")
         if name == "starts_with" or name == "ends_with":
             if instruction["argc"] != 2:
@@ -1500,7 +1526,11 @@ export fn vm_step(state, instruction):
         if name == "from_json":
             if instruction["argc"] != 1:
                 return vm_fail(arguments["state"], "arity_error:from_json")
-            let parsed = from_json(vm_to_text(arguments["values"][0]))
+            let parsed = none
+            try:
+                parsed = from_json(vm_to_text(arguments["values"][0]))
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
             return vm_push(arguments["state"], vm_from_json_value(parsed))
         if name == "type":
             if instruction["argc"] != 1:
@@ -1511,11 +1541,19 @@ export fn vm_step(state, instruction):
         if name == "read_text":
             if instruction["argc"] != 1:
                 return vm_fail(arguments["state"], "arity_error:read_text")
-            return vm_push(arguments["state"], read_text(vm_to_text(arguments["values"][0])))
+            let read_value = none
+            try:
+                read_value = read_text(vm_to_text(arguments["values"][0]))
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], read_value)
         if name == "write_text":
             if instruction["argc"] != 2:
                 return vm_fail(arguments["state"], "arity_error:write_text")
-            write_text(vm_to_text(arguments["values"][0]), vm_to_text(arguments["values"][1]))
+            try:
+                write_text(vm_to_text(arguments["values"][0]), vm_to_text(arguments["values"][1]))
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
             return vm_push(arguments["state"], none)
         if name == "diagnostic":
             if instruction["argc"] != 2:
@@ -1623,8 +1661,12 @@ export fn vm_step(state, instruction):
         if op == "multiply":
             value = left["value"] * right["value"]
         if op == "divide":
+            if type(right["value"]) == "number" and right["value"] == 0:
+                return vm_fail(left["state"], "division by zero")
             value = left["value"] / right["value"]
         if op == "remainder":
+            if type(right["value"]) == "number" and right["value"] == 0:
+                return vm_fail(left["state"], "division by zero")
             value = left["value"] % right["value"]
         if op == "equal":
             value = left["value"] == right["value"]

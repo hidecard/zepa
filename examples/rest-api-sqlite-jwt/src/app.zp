@@ -1,0 +1,159 @@
+# REST API + SQLite + JWT auth skeleton (M4 starter / M8 real project).
+# Own-written example. Pure handler: route(db, secret, method, path,
+# headers, body_text, now_seconds) -> {"status", "content_type", "body"}.
+# The same handler is called in-process by tests (offline, in-memory
+# SQLite) and by web_serve on loopback from main.zp.
+# No network is needed to test this file.
+
+fn respond(status, payload):
+    return {"status": status, "content_type": "application/json; charset=utf-8", "body": json(payload)}
+
+fn app_config():
+    # Config comes from the environment, never from source. The defaults
+    # are for local demo only; set ZEPA_EXAMPLE_SECRET in real use.
+    return {
+        "secret": env_get("ZEPA_EXAMPLE_SECRET", "dev-only-secret-change-me"),
+        "db_path": env_get("ZEPA_EXAMPLE_DB", ":memory:"),
+        "token_ttl_seconds": 3600
+    }
+
+fn hash_password(password, salt):
+    # Demo-grade only: a real service needs a slow password hash
+    # (bcrypt/argon2), which Zepa does not expose yet. See README.
+    return sha256(salt + ":" + password)
+
+fn make_token(secret, user_id, username, now_seconds, ttl_seconds):
+    let header = base64url_encode(json({"alg": "HS256", "typ": "JWT"}))
+    let payload = base64url_encode(json({"sub": user_id, "name": username, "iat": now_seconds, "exp": now_seconds + ttl_seconds}))
+    let signing_input = header + "." + payload
+    return signing_input + "." + hmac_sha256_base64url(secret, signing_input)
+
+fn verify_token(secret, token, now_seconds):
+    let parts = split(token, ".")
+    if len(parts) != 3:
+        return {"ok": false, "error": "malformed_token"}
+    let expected = hmac_sha256_base64url(secret, parts[0] + "." + parts[1])
+    if constant_time_equals(expected, parts[2]) == false:
+        return {"ok": false, "error": "bad_signature"}
+    let payload = from_json(base64url_decode(parts[1]))
+    if type(payload) != "map":
+        return {"ok": false, "error": "malformed_token"}
+    if get(payload, "exp", 0) <= now_seconds:
+        return {"ok": false, "error": "token_expired"}
+    return {"ok": true, "user_id": get(payload, "sub", 0), "username": get(payload, "name", "")}
+
+fn init_db(db):
+    db_exec(db, "CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT UNIQUE, salt TEXT, pass_hash TEXT)", [])
+    db_exec(db, "CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, user_id INTEGER, title TEXT, done INTEGER)", [])
+    return true
+
+fn parse_body(body_text):
+    let text = trim(body_text)
+    if text == "":
+        return {}
+    if starts_with(text, "{") == false:
+        return {"_invalid": true}
+    let parsed = from_json(text)
+    if type(parsed) != "map":
+        return {"_invalid": true}
+    return parsed
+
+fn bearer_token(headers):
+    let auth = get(headers, "authorization", "")
+    if starts_with(auth, "Bearer "):
+        return substring(auth, 7, len(auth))
+    # X-Auth-Token is accepted as an alternative to Authorization.
+    return get(headers, "x-auth-token", "")
+
+fn require_auth(secret, headers, now_seconds):
+    let token = bearer_token(headers)
+    if token == "":
+        return {"ok": false, "error": "missing_token"}
+    return verify_token(secret, token, now_seconds)
+
+fn parse_id(text):
+    if text == "":
+        return 0
+    for i in range(len(text)):
+        if contains("0123456789", char_at(text, i)) == false:
+            return 0
+    return from_json(text)
+
+fn task_dto(row):
+    return {"id": row["id"], "title": row["title"], "done": row["done"] == 1}
+
+fn route(db, secret, method, path, headers, body_text, now_seconds):
+    if path == "/health":
+        if method != "GET":
+            return respond(405, {"error": "method_not_allowed"})
+        return respond(200, {"status": "ok", "service": "rest-api-sqlite-jwt"})
+
+    if path == "/register":
+        if method != "POST":
+            return respond(405, {"error": "method_not_allowed"})
+        let body = parse_body(body_text)
+        let username = get(body, "username", "")
+        let password = get(body, "password", "")
+        if type(username) != "text" or len(trim(username)) < 3:
+            return respond(400, {"error": "username_too_short"})
+        if type(password) != "text" or len(password) < 8:
+            return respond(400, {"error": "password_too_short"})
+        let existing = db_query(db, "SELECT id FROM users WHERE username = ?", [trim(username)])
+        if len(existing) > 0:
+            return respond(409, {"error": "username_taken"})
+        let salt = sha256("salt:" + trim(username) + ":" + secret)
+        let inserted = db_exec(db, "INSERT INTO users (username, salt, pass_hash) VALUES (?, ?, ?)", [trim(username), salt, hash_password(password, salt)])
+        return respond(201, {"id": inserted["last_insert_id"], "username": trim(username)})
+
+    if path == "/login":
+        if method != "POST":
+            return respond(405, {"error": "method_not_allowed"})
+        let body = parse_body(body_text)
+        let username = get(body, "username", "")
+        let password = get(body, "password", "")
+        if type(username) != "text" or type(password) != "text":
+            return respond(400, {"error": "credentials_required"})
+        let rows = db_query(db, "SELECT id, salt, pass_hash FROM users WHERE username = ?", [trim(username)])
+        if len(rows) == 0:
+            return respond(401, {"error": "invalid_credentials"})
+        let user = rows[0]
+        if constant_time_equals(hash_password(password, user["salt"]), user["pass_hash"]) == false:
+            return respond(401, {"error": "invalid_credentials"})
+        let token = make_token(secret, user["id"], trim(username), now_seconds, 3600)
+        return respond(200, {"token": token, "token_type": "Bearer", "expires_in": 3600})
+
+    if path == "/tasks":
+        let auth = require_auth(secret, headers, now_seconds)
+        if auth["ok"] == false:
+            return respond(401, {"error": auth["error"]})
+        if method == "GET":
+            let rows = db_query(db, "SELECT id, title, done FROM tasks WHERE user_id = ? ORDER BY id", [auth["user_id"]])
+            let tasks = []
+            for row in rows:
+                tasks = tasks + [task_dto(row)]
+            return respond(200, {"tasks": tasks})
+        if method == "POST":
+            let body = parse_body(body_text)
+            let title = get(body, "title", "")
+            if type(title) != "text" or len(trim(title)) == 0:
+                return respond(400, {"error": "title_required"})
+            let inserted = db_exec(db, "INSERT INTO tasks (user_id, title, done) VALUES (?, ?, 0)", [auth["user_id"], trim(title)])
+            return respond(201, {"id": inserted["last_insert_id"], "title": trim(title), "done": false})
+        return respond(405, {"error": "method_not_allowed"})
+
+    let parts = split(path, "/")
+    if len(parts) == 4 and parts[1] == "tasks" and parts[3] == "done":
+        if method != "POST":
+            return respond(405, {"error": "method_not_allowed"})
+        let auth = require_auth(secret, headers, now_seconds)
+        if auth["ok"] == false:
+            return respond(401, {"error": auth["error"]})
+        let task_id = parse_id(parts[2])
+        if task_id == 0:
+            return respond(400, {"error": "invalid_id"})
+        let updated = db_exec(db, "UPDATE tasks SET done = 1 WHERE id = ? AND user_id = ?", [task_id, auth["user_id"]])
+        if updated["changes"] == 0:
+            return respond(404, {"error": "task_not_found"})
+        return respond(200, {"id": task_id, "done": true})
+
+    return respond(404, {"error": "not_found"})

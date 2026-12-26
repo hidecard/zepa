@@ -1,0 +1,29 @@
+# Entry point: a scripted agent session against the tool contract.
+# Grants allow reading ./data and pure tools only. Writes, shell
+# commands, and path traversal must all be denied and audited.
+#   zepa run main.zp    (writes audit.json at the project root)
+use "src/app"
+
+let tools = tool_registry()
+let grants = ["fs.read:./data", "pure:"]
+let budget = 10
+let audit = []
+
+fn step(name, input, resource):
+    let outcome = run_tool(tools, grants, audit, budget, name, input, resource)
+    audit = outcome["audit"]
+    say name + " -> " + json(outcome["result"])
+    return outcome["result"]
+
+step("read_note", {"path": "./data/note.txt"}, "./data/note.txt")
+step("write_note", {"path": "./data/note.txt", "content": "overwrite"}, "./data/note.txt")
+step("run_command", {"command": "rm -rf /"}, "")
+step("read_note", {"path": "./data/../secret.txt"}, "./data/../secret.txt")
+step("summarize", {"text": "zepa agents must ask before they act"}, "")
+step("summarize", {}, "")
+step("teleport", {"where": "mars"}, "")
+
+let verdict = verify_audit(audit)
+say "audit verify: " + json(verdict)
+write_text("audit.json", json({"grants": grants, "budget": budget, "verify": verdict, "audit": audit}))
+say "wrote audit.json with " + str(len(audit)) + " entries"

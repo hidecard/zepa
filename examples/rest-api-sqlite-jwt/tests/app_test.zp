@@ -1,0 +1,53 @@
+# Offline tests: in-memory SQLite, fixed clock, no socket.
+# Run from the project root: zepa test .
+use "src/app"
+
+let secret = "test-secret"
+let now_seconds = 1700000000
+let db = db_open(":memory:")
+init_db(db)
+
+let health = route(db, secret, "GET", "/health", {}, "", now_seconds)
+assert(health["status"] == 200, "health 200")
+assert(route(db, secret, "DELETE", "/health", {}, "", now_seconds)["status"] == 405, "health 405")
+assert(route(db, secret, "GET", "/nope", {}, "", now_seconds)["status"] == 404, "unknown 404")
+
+assert(route(db, secret, "POST", "/register", {}, json({"username": "ab", "password": "correct horse"}), now_seconds)["status"] == 400, "short username 400")
+assert(route(db, secret, "POST", "/register", {}, json({"username": "aye", "password": "short"}), now_seconds)["status"] == 400, "short password 400")
+let registered = route(db, secret, "POST", "/register", {}, json({"username": "aye", "password": "correct horse"}), now_seconds)
+assert(registered["status"] == 201, "register 201")
+assert(route(db, secret, "POST", "/register", {}, json({"username": "aye", "password": "correct horse"}), now_seconds)["status"] == 409, "duplicate username 409")
+
+assert(route(db, secret, "POST", "/login", {}, json({"username": "aye", "password": "wrong password"}), now_seconds)["status"] == 401, "wrong password 401")
+assert(route(db, secret, "POST", "/login", {}, json({"username": "ghost", "password": "correct horse"}), now_seconds)["status"] == 401, "unknown user 401")
+let login = route(db, secret, "POST", "/login", {}, json({"username": "aye", "password": "correct horse"}), now_seconds)
+assert(login["status"] == 200, "login 200")
+let token = from_json(login["body"])["token"]
+let auth = {"authorization": "Bearer " + token}
+
+assert(route(db, secret, "GET", "/tasks", {}, "", now_seconds)["status"] == 401, "no token 401")
+let tampered = {"authorization": "Bearer " + token + "x"}
+assert(route(db, secret, "GET", "/tasks", tampered, "", now_seconds)["status"] == 401, "tampered token 401")
+assert(route(db, secret, "GET", "/tasks", auth, "", now_seconds + 7200)["status"] == 401, "expired token 401")
+
+assert(route(db, secret, "POST", "/tasks", auth, json({"title": "  "}), now_seconds)["status"] == 400, "empty title 400")
+let created = route(db, secret, "POST", "/tasks", auth, json({"title": "ship example"}), now_seconds)
+assert(created["status"] == 201, "create task 201")
+let listed = from_json(route(db, secret, "GET", "/tasks", auth, "", now_seconds)["body"])
+assert(len(listed["tasks"]) == 1 and listed["tasks"][0]["done"] == false, "list shows open task")
+assert(route(db, secret, "POST", "/tasks/1/done", auth, "", now_seconds)["status"] == 200, "complete task 200")
+assert(route(db, secret, "POST", "/tasks/99/done", auth, "", now_seconds)["status"] == 404, "missing task 404")
+assert(route(db, secret, "POST", "/tasks/abc/done", auth, "", now_seconds)["status"] == 400, "bad id 400")
+let after = from_json(route(db, secret, "GET", "/tasks", auth, "", now_seconds)["body"])
+assert(after["tasks"][0]["done"] == true, "task persisted as done in sqlite")
+
+# A second user must not see or complete the first user's task.
+route(db, secret, "POST", "/register", {}, json({"username": "min", "password": "another password"}), now_seconds)
+let login2 = route(db, secret, "POST", "/login", {}, json({"username": "min", "password": "another password"}), now_seconds)
+let auth2 = {"authorization": "Bearer " + from_json(login2["body"])["token"]}
+let other_list = from_json(route(db, secret, "GET", "/tasks", auth2, "", now_seconds)["body"])
+assert(len(other_list["tasks"]) == 0, "tasks are scoped per user")
+assert(route(db, secret, "POST", "/tasks/1/done", auth2, "", now_seconds)["status"] == 404, "cannot complete another user task")
+
+db_close(db)
+say "rest-api-sqlite-jwt tests passed"

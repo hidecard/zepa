@@ -1,0 +1,36 @@
+# Offline tests for the pure CLI logic. Run from project root: zepa test .
+use "src/app"
+
+assert(parse_action("add", "  ", "")["error"] == "text_required", "add needs text")
+assert(parse_action("done", "", "")["error"] == "id_required", "done needs id")
+assert(parse_action("done", "", "1x")["error"] == "invalid_id", "done id must be numeric")
+assert(parse_action("bogus", "", "")["error"] == "unknown_command", "unknown command rejected")
+assert(parse_action("", "", "")["action"] == "help", "empty command shows help")
+
+let tasks = []
+let added = apply_action(tasks, parse_action("add", " Learn Zepa ", ""))
+assert(added["ok"] and added["mutated"], "add mutates")
+tasks = added["tasks"]
+tasks = apply_action(tasks, parse_action("add", "ship example", ""))["tasks"]
+assert(len(tasks) == 2 and tasks[0]["title"] == "Learn Zepa" and tasks[1]["id"] == 2, "ids increase, title trimmed")
+
+let listed = apply_action(tasks, parse_action("list", "", ""))
+assert(listed["mutated"] == false, "list does not mutate")
+assert(listed["result"]["summary"]["remaining"] == 2, "summary counts remaining")
+
+let found = apply_action(tasks, parse_action("search", "ZEPA", ""))
+assert(len(found["result"]["matches"]) == 1, "search is case-insensitive")
+
+let missing = apply_action(tasks, parse_action("done", "", "99"))
+assert(missing["ok"] == false and missing["error"] == "task_not_found", "done on missing id errors")
+let completed = apply_action(tasks, parse_action("done", "", "1"))
+assert(completed["ok"] and completed["tasks"][0]["done"] == true, "done marks task")
+assert(contains(render(completed["tasks"]), "[x] 1. Learn Zepa"), "render shows done mark")
+assert(contains(render(completed["tasks"]), "[ ] 2. ship example"), "render shows open mark")
+assert(render([]) == "(no notes yet)", "empty render")
+
+# JSON persistence round-trip, the same shape main.zp writes to disk.
+let restored = from_json(json(completed["tasks"]))
+assert(len(restored) == 2 and restored[0]["done"] == true, "json round-trip keeps tasks")
+
+say "cli-notes tests passed"

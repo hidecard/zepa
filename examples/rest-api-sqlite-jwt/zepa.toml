@@ -1,0 +1,17 @@
+[package]
+name = "zepa-example-rest-api-sqlite-jwt"
+version = "0.1.0"
+main = "main.zp"
+description = "REST API + SQLite + JWT auth starter (offline-testable handler, loopback serve)."
+
+[permissions]
+network = true
+filesystem = "write"
+process = false
+env = ["ZEPA_EXAMPLE_SECRET", "ZEPA_EXAMPLE_DB", "ZEPA_EXAMPLE_PORT", "ZEPA_EXAMPLE_MAX_REQUESTS"]
+
+[database]
+driver = "sqlite"
+url = "sqlite://data.db"
+
+[dependencies]

@@ -534,7 +534,15 @@ impl<'a> ExprParser<'a> {
                     return Err("expected ) after keys".into());
                 }
                 match v {
-                    Value::Map(m) => Value::List(m.keys().cloned().map(Value::Text).collect()),
+                    Value::Map(m) => {
+                        // Sort like the AST evaluator's `keys` (and
+                        // `entries` below): HashMap iteration order
+                        // varies between runs, so the legacy
+                        // expression path must not leak it.
+                        let mut keys = m.keys().cloned().collect::<Vec<_>>();
+                        keys.sort();
+                        Value::List(keys.into_iter().map(Value::Text).collect())
+                    }
                     _ => return Err("keys expects a map".into()),
                 }
             }
@@ -3040,6 +3048,33 @@ mod zepa_error_tests {
             .parse_complete()
             .expect("callable aliases should be invokable");
         assert_eq!(result, Value::Number(5));
+    }
+
+    #[test]
+    fn legacy_keys_expression_is_sorted_like_the_evaluator() {
+        // The AST evaluator sorts `keys()`; the legacy expression
+        // parser returned raw HashMap order, which varies per run.
+        let mut vars = HashMap::new();
+        let mut map = HashMap::new();
+        for (key, value) in [("z", 1), ("a", 2), ("m", 3), ("b", 4)] {
+            map.insert(key.to_string(), Value::Number(value));
+        }
+        vars.insert("m".into(), Value::Map(map));
+        let funcs = HashMap::new();
+        let mut context = ExecutionContext::new();
+        let tokens = lexer::tokenize("keys(m)").expect("tokenize keys call");
+        let result = ExprParser::new(&tokens, &vars, &funcs, &mut context)
+            .parse_complete()
+            .expect("legacy keys should evaluate");
+        assert_eq!(
+            result,
+            Value::List(vec![
+                Value::Text("a".into()),
+                Value::Text("b".into()),
+                Value::Text("m".into()),
+                Value::Text("z".into()),
+            ])
+        );
     }
 
     #[test]

@@ -1,0 +1,1 @@
+Mingalar par. This note lives under ./data and may be read by the agent.

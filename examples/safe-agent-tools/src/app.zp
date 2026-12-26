@@ -1,0 +1,132 @@
+# Safe agent tool demo (M5 tool contract/permissions/audit, M8 project).
+# Own-written example. Every tool declares a contract (input schema,
+# permission, timeout, retry). A call runs only when a grant covers its
+# permission + resource (deny-by-default). Every attempt — allowed,
+# denied, schema error, budget exceeded — appends a hash-chained audit
+# entry, so tampering with history is detectable with verify_audit().
+#
+# Honest boundary: this is an SDK-level reference implementation, not
+# runtime enforcement. Code that skips run_tool() can still call
+# builtins directly. Native enforcement is plan work, not this example.
+
+fn tool_registry():
+    return {
+        "read_note": {"description": "Read a note file under a granted directory", "input_fields": {"path": "text"}, "permission": "fs.read", "timeout_ms": 5000, "retry": 0},
+        "write_note": {"description": "Write a note file under a granted directory", "input_fields": {"path": "text", "content": "text"}, "permission": "fs.write", "timeout_ms": 5000, "retry": 1},
+        "summarize": {"description": "Count words in text (pure, no I/O)", "input_fields": {"text": "text"}, "permission": "pure", "timeout_ms": 1000, "retry": 0},
+        "run_command": {"description": "Run a shell command (never granted in this demo)", "input_fields": {"command": "text"}, "permission": "process", "timeout_ms": 10000, "retry": 0}
+    }
+
+fn validate_input(tool, input):
+    if type(input) != "map":
+        return {"ok": false, "error": "schema_error", "detail": "input_not_map"}
+    for field in keys(tool["input_fields"]):
+        if contains(keys(input), field) == false:
+            return {"ok": false, "error": "schema_error", "detail": "missing:" + field}
+        if type(input[field]) != tool["input_fields"][field]:
+            return {"ok": false, "error": "schema_error", "detail": "type:" + field}
+    for field in keys(input):
+        if contains(keys(tool["input_fields"]), field) == false:
+            return {"ok": false, "error": "schema_error", "detail": "unknown:" + field}
+    return {"ok": true}
+
+fn has_traversal(resource):
+    # A ".." after a normal segment is an escape attempt and is
+    # always denied, even when the prefix matches a grant.
+    let seen_normal = false
+    for part in split(resource, "/"):
+        if part == "..":
+            if seen_normal:
+                return true
+        elif part != "." and part != "":
+            seen_normal = true
+    return false
+
+fn grant_covers(grants, permission, resource):
+    if has_traversal(resource):
+        return false
+    let wanted = permission + ":" + resource
+    for grant in grants:
+        if grant == wanted:
+            return true
+        if starts_with(wanted, grant + "/"):
+            return true
+    return false
+
+fn execute_tool(name, input):
+    if name == "read_note":
+        if exists(input["path"]) == false:
+            return {"ok": false, "error": "not_found"}
+        return {"ok": true, "output": {"path": input["path"], "content": read_text(input["path"])}}
+    if name == "write_note":
+        write_text(input["path"], input["content"])
+        return {"ok": true, "output": {"path": input["path"], "bytes": len(input["content"])}}
+    if name == "summarize":
+        let words = 0
+        for word in split(trim(input["text"]), " "):
+            if word != "":
+                words = words + 1
+        return {"ok": true, "output": {"words": words, "chars": len(input["text"])}}
+    # Fail closed: even if a grant were added, process execution is not
+    # implemented in this demo.
+    return {"ok": false, "error": "not_implemented"}
+
+fn audit_entry(audit, tool_name, resource, decision, status, input, output_bytes):
+    let prev_hash = "genesis"
+    if len(audit) > 0:
+        prev_hash = audit[len(audit) - 1]["hash"]
+    let core = {
+        "seq": len(audit) + 1,
+        "tool": tool_name,
+        "resource": resource,
+        "permission": decision,
+        "status": status,
+        "input_sha256": sha256(json(input)),
+        "output_bytes": output_bytes,
+        "prev_hash": prev_hash
+    }
+    let entry = core
+    entry["hash"] = sha256(prev_hash + json(core))
+    return entry
+
+fn run_tool(tools, grants, audit, budget, name, input, resource):
+    if len(audit) >= budget:
+        let entry = audit_entry(audit, name, resource, "not_checked", "budget_exceeded", input, 0)
+        return {"audit": audit + [entry], "result": {"ok": false, "error": "budget_exceeded"}}
+    if contains(keys(tools), name) == false:
+        let entry = audit_entry(audit, name, resource, "not_checked", "unknown_tool", input, 0)
+        return {"audit": audit + [entry], "result": {"ok": false, "error": "unknown_tool"}}
+    let tool = tools[name]
+    let check = validate_input(tool, input)
+    if check["ok"] == false:
+        let entry = audit_entry(audit, name, resource, "not_checked", "schema_error", input, 0)
+        return {"audit": audit + [entry], "result": {"ok": false, "error": "schema_error", "detail": check["detail"]}}
+    if grant_covers(grants, tool["permission"], resource) == false:
+        let entry = audit_entry(audit, name, resource, "denied", "permission_denied", input, 0)
+        return {"audit": audit + [entry], "result": {"ok": false, "error": "permission_denied", "permission": tool["permission"]}}
+    let outcome = execute_tool(name, input)
+    if outcome["ok"] == false:
+        let entry = audit_entry(audit, name, resource, "allowed", outcome["error"], input, 0)
+        return {"audit": audit + [entry], "result": outcome}
+    let entry = audit_entry(audit, name, resource, "allowed", "ok", input, len(json(outcome["output"])))
+    return {"audit": audit + [entry], "result": outcome}
+
+fn verify_audit(audit):
+    let prev_hash = "genesis"
+    for entry in audit:
+        if entry["prev_hash"] != prev_hash:
+            return {"ok": false, "error": "chain_broken", "seq": entry["seq"]}
+        let core = {
+            "seq": entry["seq"],
+            "tool": entry["tool"],
+            "resource": entry["resource"],
+            "permission": entry["permission"],
+            "status": entry["status"],
+            "input_sha256": entry["input_sha256"],
+            "output_bytes": entry["output_bytes"],
+            "prev_hash": entry["prev_hash"]
+        }
+        if sha256(prev_hash + json(core)) != entry["hash"]:
+            return {"ok": false, "error": "hash_mismatch", "seq": entry["seq"]}
+        prev_hash = entry["hash"]
+    return {"ok": true, "entries": len(audit)}

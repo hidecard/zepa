@@ -3847,11 +3847,155 @@ pub(crate) fn build_pkg(
     Ok(output)
 }
 
+/// Capability builtins by index permission, mirroring
+/// `CAPABILITY_BUILTINS` in the registry repo's `tools/validate.py`.
+/// Keep the two tables in sync: a builtin added here must be added
+/// there (and vice versa), or publish and registry validation will
+/// disagree about the same package. No permission implies another:
+/// `filesystem:write` does not cover `read_text`, exactly as in
+/// validate.py.
+pub(crate) const PUBLISH_CAPABILITY_BUILTINS: &[(&str, &[&str])] = &[
+    (
+        "env",
+        &["env", "has_env", "env_get", "config_dir", "config_path"],
+    ),
+    (
+        "network",
+        &["http_get", "http_request", "http_serve_once", "web_serve"],
+    ),
+    (
+        "filesystem:read",
+        &["read_text", "exists", "file_metadata", "list_dir"],
+    ),
+    (
+        "filesystem:write",
+        &[
+            "write_text",
+            "append_text",
+            "delete_file",
+            "make_dir",
+            "db_open",
+            "db_exec",
+            "db_query",
+            "db_close",
+        ],
+    ),
+    ("process", &["run_command", "spawn_process"]),
+];
+
+/// Blank out string literals and `#` comments so a capability name
+/// mentioned in prose or data is not read as a call. Newlines are
+/// kept. This is deliberately stricter about false positives than
+/// validate.py (which only strips comments); aligning validate.py
+/// to match is a registry-repo follow-up, not a behaviour change
+/// here, because the registry check stays the conservative one.
+fn strip_publish_scan_noise(source: &str) -> String {
+    let mut output = String::with_capacity(source.len());
+    let mut chars = source.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '#' => {
+                for next in chars.by_ref() {
+                    if next == '\n' {
+                        output.push('\n');
+                        break;
+                    }
+                }
+            }
+            '"' => {
+                output.push(' ');
+                let mut escaped = false;
+                for next in chars.by_ref() {
+                    if next == '\n' {
+                        output.push('\n');
+                        break;
+                    }
+                    if escaped {
+                        escaped = false;
+                    } else if next == '\\' {
+                        escaped = true;
+                    } else if next == '"' {
+                        break;
+                    }
+                }
+                output.push(' ');
+            }
+            _ => output.push(ch),
+        }
+    }
+    output
+}
+
+/// True when `builtin` appears as a whole identifier followed by a
+/// call parenthesis (whitespace allowed) in comment/string-stripped
+/// source. `my_http_request(` and `http_request_helper(` do not
+/// count; a local function that shadows a capability name does,
+/// matching validate.py's conservative stance.
+fn publish_source_calls(source: &str, builtin: &str) -> bool {
+    let bytes = source.as_bytes();
+    let needle = builtin.as_bytes();
+    if needle.is_empty() || bytes.len() < needle.len() {
+        return false;
+    }
+    let ident = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    for start in 0..=(bytes.len() - needle.len()) {
+        if &bytes[start..start + needle.len()] != needle {
+            continue;
+        }
+        if start > 0 && ident(bytes[start - 1]) {
+            continue;
+        }
+        let mut index = start + needle.len();
+        if index < bytes.len() && ident(bytes[index]) {
+            continue;
+        }
+        while index < bytes.len() && (bytes[index] == b' ' || bytes[index] == b'\t') {
+            index += 1;
+        }
+        if index < bytes.len() && bytes[index] == b'(' {
+            return true;
+        }
+    }
+    false
+}
+
+/// Publish-time permission scan: every capability builtin called
+/// from `src/main.zp` must be covered by a declared `[permissions]`
+/// entry, so an under-declared package fails at `publish --dry-run`
+/// on the author's machine instead of in registry review. Pure: no
+/// I/O, and the package code is never executed. Violations are
+/// reported together, in table order, naming builtin and missing
+/// permission.
+pub(crate) fn scan_publish_capabilities(source: &str, declared: &[String]) -> Result<(), String> {
+    let code = strip_publish_scan_noise(source);
+    let mut violations: Vec<String> = Vec::new();
+    for (permission, builtins) in PUBLISH_CAPABILITY_BUILTINS {
+        if declared.iter().any(|entry| entry == permission) {
+            continue;
+        }
+        for builtin in *builtins {
+            if publish_source_calls(&code, builtin) {
+                violations.push(format!("`{builtin}` needs permission `{permission}`"));
+            }
+        }
+    }
+    if violations.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "publish: src/main.zp uses capability builtins that [permissions] does not declare: {}; declare them in zepa.toml [permissions] or remove the calls",
+            violations.join(", ")
+        ))
+    }
+}
+
 /// `zepa publish --dry-run`: validate the manifest (completeness,
-/// semver, name policy, license, `[permissions]` present), pack the
-/// deterministic `.pkg` next to the manifest, refuse a version already
-/// in the registry index when the index is reachable, and return the
-/// metadata for the registry PR payload. Nothing is uploaded.
+/// semver, name policy, license, `[permissions]` present), scan
+/// `src/main.zp` capability calls against the declared permissions,
+/// pack the deterministic `.pkg` next to the manifest, refuse a
+/// version already in the registry index when the index is
+/// reachable, and return the metadata for the registry PR payload.
+/// Nothing is uploaded and package code is never executed.
 pub(crate) fn publish_dry_run(
     dir: &Path,
     registry: Option<&str>,
@@ -3969,6 +4113,16 @@ pub(crate) fn publish_dry_run(
         }
     }
     files.sort_by(|left, right| left.path.cmp(&right.path));
+    // Capability scan before packing: an under-declared package
+    // must not produce a .pkg or a registry payload at all.
+    let main_source = packed
+        .iter()
+        .find(|(relative, _)| relative == "src/main.zp")
+        .map(|(_, data)| data)
+        .ok_or_else(|| format!("publish requires src/main.zp in {}", dir.display()))?;
+    let main_source = std::str::from_utf8(main_source)
+        .map_err(|_| "publish: src/main.zp must be valid UTF-8".to_string())?;
+    scan_publish_capabilities(main_source, &permissions)?;
     let pkg = build_pkg(&name, &version, &packed)?;
     let checksum = sha256_hex(&pkg);
     let index_source = registry_index_source(registry);
@@ -4018,8 +4172,8 @@ pub(crate) fn publish_dry_run(
 mod package_command_tests {
     use super::{
         build_pkg, edit_distance, parse_permissions_section, remove_dependency_from_manifest,
-        sha256_hex, validate_clean_target, validate_publish_license, validate_publish_name,
-        validate_publish_version,
+        scan_publish_capabilities, sha256_hex, validate_clean_target, validate_publish_license,
+        validate_publish_name, validate_publish_version,
     };
     use std::path::Path;
 
@@ -4100,6 +4254,77 @@ mod package_command_tests {
         assert!(parse_permissions_section("[permissions]\nnetwork = \"yes\"\n").is_err());
         assert!(parse_permissions_section("[permissions]\nshell = true\n").is_err());
         assert!(parse_permissions_section("[permissions]\nenv = [\"9HOME\"]\n").is_err());
+    }
+
+    #[test]
+    fn publish_capability_scan_requires_declared_permissions() {
+        let none: Vec<String> = Vec::new();
+        // Pure package: no capability calls, no permissions needed.
+        assert!(
+            scan_publish_capabilities("export fn add(a, b):\n    return a + b\n", &none).is_ok()
+        );
+        // Undeclared network call fails, naming builtin + permission.
+        let error = scan_publish_capabilities(
+            "export fn fetch(url):\n    return http_request(url)\n",
+            &none,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("`http_request` needs permission `network`"),
+            "{error}"
+        );
+        assert!(error.contains("[permissions]"), "{error}");
+        // Declared permission covers the same call.
+        assert!(scan_publish_capabilities(
+            "export fn fetch(url):\n    return http_request(url)\n",
+            &["network".to_string()],
+        )
+        .is_ok());
+        // env and sqlite-shaped (db_* under filesystem:write) calls.
+        assert!(scan_publish_capabilities("let v = env_get(\"HOME\", \"\")\n", &none).is_err());
+        assert!(scan_publish_capabilities(
+            "let v = env_get(\"HOME\", \"\")\n",
+            &["env".to_string()],
+        )
+        .is_ok());
+        assert!(scan_publish_capabilities("let db = db_open(\"x.db\")\n", &none).is_err());
+        assert!(scan_publish_capabilities(
+            "let db = db_open(\"x.db\")\n",
+            &["filesystem:write".to_string()],
+        )
+        .is_ok());
+        // No implication: filesystem:write does not cover read_text,
+        // matching registry tools/validate.py.
+        assert!(scan_publish_capabilities(
+            "let t = read_text(\"x\")\n",
+            &["filesystem:write".to_string()],
+        )
+        .is_err());
+        // Mentions in comments and strings are not calls.
+        assert!(scan_publish_capabilities(
+            "# never call http_request( here\nexport fn doc():\n    return \"call read_text( yourself\"\n",
+            &none,
+        )
+        .is_ok());
+        // Identifier boundaries: longer names containing a builtin
+        // do not count; a spaced call parenthesis does.
+        assert!(scan_publish_capabilities(
+            "let a = my_http_request(url)\nlet b = http_request_helper(url)\n",
+            &none,
+        )
+        .is_ok());
+        assert!(scan_publish_capabilities("let a = http_request (url)\n", &none).is_err());
+        // Multiple violations report together in table order
+        // (env before network before process).
+        let error = scan_publish_capabilities(
+            "run_command(\"ls\")\nhttp_get(url)\nenv_get(\"HOME\", \"\")\n",
+            &none,
+        )
+        .unwrap_err();
+        let env_at = error.find("`env_get`").unwrap();
+        let net_at = error.find("`http_get`").unwrap();
+        let proc_at = error.find("`run_command`").unwrap();
+        assert!(env_at < net_at && net_at < proc_at, "{error}");
     }
 
     #[test]

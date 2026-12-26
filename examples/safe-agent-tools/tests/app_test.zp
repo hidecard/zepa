@@ -1,0 +1,62 @@
+# Offline tests: no network, reads only ./data/note.txt.
+# Run from the project root: zepa test .
+use "src/app"
+
+let tools = tool_registry()
+let grants = ["fs.read:./data", "pure:"]
+let audit = []
+
+let read = run_tool(tools, grants, audit, 10, "read_note", {"path": "./data/note.txt"}, "./data/note.txt")
+audit = read["audit"]
+assert(read["result"]["ok"] == true, "granted read runs")
+assert(contains(read["result"]["output"]["content"], "Mingalar"), "read returns file content")
+
+let write = run_tool(tools, grants, audit, 10, "write_note", {"path": "./data/note.txt", "content": "x"}, "./data/note.txt")
+audit = write["audit"]
+assert(write["result"]["error"] == "permission_denied", "ungranted write denied")
+
+let shell = run_tool(tools, grants, audit, 10, "run_command", {"command": "ls"}, "")
+audit = shell["audit"]
+assert(shell["result"]["error"] == "permission_denied", "process tool denied by default")
+
+let escape = run_tool(tools, grants, audit, 10, "read_note", {"path": "./data/../secret.txt"}, "./data/../secret.txt")
+audit = escape["audit"]
+assert(escape["result"]["error"] == "permission_denied", "path traversal denied despite grant prefix")
+
+let schema = run_tool(tools, grants, audit, 10, "summarize", {"text": 42}, "")
+audit = schema["audit"]
+assert(schema["result"]["error"] == "schema_error", "wrong input type is schema_error")
+
+let extra = run_tool(tools, grants, audit, 10, "summarize", {"text": "hi", "admin": true}, "")
+audit = extra["audit"]
+assert(extra["result"]["error"] == "schema_error", "unknown input field is schema_error")
+
+let unknown = run_tool(tools, grants, audit, 10, "teleport", {}, "")
+audit = unknown["audit"]
+assert(unknown["result"]["error"] == "unknown_tool", "unknown tool rejected")
+
+assert(len(audit) == 7, "every attempt audited")
+let verdict = verify_audit(audit)
+assert(verdict["ok"] == true and verdict["entries"] == 7, "audit chain verifies")
+
+# Tamper evidence: rewriting one status breaks the chain.
+let tampered = []
+for entry in audit:
+    if entry["seq"] == 2:
+        let copy = entry
+        copy["status"] = "ok"
+        tampered = tampered + [copy]
+    else:
+        tampered = tampered + [entry]
+assert(verify_audit(tampered)["ok"] == false, "tampered audit detected")
+
+# Step budget: the call past the budget is refused and still audited.
+let budgeted = run_tool(tools, grants, audit, 7, "summarize", {"text": "one more"}, "")
+assert(budgeted["result"]["error"] == "budget_exceeded", "budget enforced")
+assert(len(budgeted["audit"]) == 8, "budget refusal audited")
+
+# Audit entries carry input hashes, never raw input.
+assert(contains(json(audit), "rm -rf") == false, "audit does not store raw input")
+assert(contains(json(audit), "input_sha256"), "audit stores input hash")
+
+say "safe-agent-tools tests passed"

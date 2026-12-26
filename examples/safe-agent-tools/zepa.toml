@@ -1,0 +1,13 @@
+[package]
+name = "zepa-example-safe-agent-tools"
+version = "0.1.0"
+main = "main.zp"
+description = "Safe agent tools: contract, deny-by-default permissions, hash-chained audit."
+
+[permissions]
+network = false
+filesystem = "write"
+process = false
+env = []
+
+[dependencies]

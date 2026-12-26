@@ -1,0 +1,46 @@
+# Entry point: offline demo flow by default; loopback HTTP when
+# ZEPA_EXAMPLE_PORT is set (web_serve, 127.0.0.1 only).
+#   zepa run main.zp
+#   ZEPA_EXAMPLE_PORT=3000 zepa run main.zp
+#   curl -s http://127.0.0.1:3000/health
+use "src/app"
+
+let cfg = app_config()
+let db = db_open(cfg["db_path"])
+init_db(db)
+
+fn http_route(request):
+    return route(db, cfg["secret"], request["method"], request["path"], request["headers"], request["body"], now())
+
+fn show(label, response):
+    say label + " -> " + str(response["status"]) + " " + response["body"]
+
+let port = env_get("ZEPA_EXAMPLE_PORT", "")
+if port == "":
+    # Fixed clock keeps the demo output deterministic; the server path
+    # below uses now() instead.
+    let demo_now = 1700000000
+    show("GET /health", route(db, cfg["secret"], "GET", "/health", {}, "", demo_now))
+    show("POST /register", route(db, cfg["secret"], "POST", "/register", {}, json({"username": "aye", "password": "correct horse"}), demo_now))
+    let login = route(db, cfg["secret"], "POST", "/login", {}, json({"username": "aye", "password": "correct horse"}), demo_now)
+    show("POST /login", login)
+    let token = from_json(login["body"])["token"]
+    let auth = {"authorization": "Bearer " + token}
+    show("POST /tasks", route(db, cfg["secret"], "POST", "/tasks", auth, json({"title": "learn zepa"}), demo_now))
+    show("POST /tasks/1/done", route(db, cfg["secret"], "POST", "/tasks/1/done", auth, "", demo_now))
+    show("GET /tasks", route(db, cfg["secret"], "GET", "/tasks", auth, "", demo_now))
+    show("GET /tasks (no token)", route(db, cfg["secret"], "GET", "/tasks", {}, "", demo_now))
+    say "demo ok; set ZEPA_EXAMPLE_PORT to serve on loopback"
+else:
+    say "serving on http://127.0.0.1:" + port
+    let routes = [
+        {"method": "GET", "path": "/health", "handler": "http_route", "scope": ""},
+        {"method": "POST", "path": "/register", "handler": "http_route", "scope": ""},
+        {"method": "POST", "path": "/login", "handler": "http_route", "scope": ""},
+        {"method": "GET", "path": "/tasks", "handler": "http_route", "scope": ""},
+        {"method": "POST", "path": "/tasks", "handler": "http_route", "scope": ""},
+        {"method": "POST", "path": "/tasks/:id/done", "handler": "http_route", "scope": ""}
+    ]
+    let max_requests = from_json(env_get("ZEPA_EXAMPLE_MAX_REQUESTS", "0"))
+    say json(web_serve(routes, from_json(port), max_requests))
+

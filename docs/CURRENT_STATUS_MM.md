@@ -38,7 +38,11 @@
   ကိုလည်း ဖမ်းပြီး message text ကို bind လုပ်သည်။ အရင်က `raise` သာ
   ဖမ်းနိုင်သဖြင့် json package ၏ `json_is_valid`/`json_decode_or` ပျက်ခဲ့သည်။
   Internal error နှင့် resource-limit ကုန်ဆုံးမှုကတော့ ဆက် propagate ဖြစ်သည်။
-  Seed-VM parity က follow-up ဖြစ်သည်။
+  Seed-VM parity ဆက်ပြီး land ပြီး: owned `bootstrap/b3/vm.zp`
+  `vm_fail` သည် catchable runtime error ကို handler သို့ route လုပ်သည်
+  (message text bind, cross-frame)၊ internal/resource error က halt ဆက်ဖြစ်သည်၊
+  host `from_json`/file/div-zero failure များကိုလည်း ထို path သို့ wrap လုပ်ထားသည်
+  (gate `verify_b4_source_to_vm_try_runtime_35.sh`)။
 - **Community:** good-first issue #37–#46 body ပြင်ပြီး၊ batch အသစ်
   #49–#58 ဖွင့်ပြီး (docs/examples/tests/MM translation)၊ roadmap update ကို
   [Discussion #28](https://github.com/hidecard/zepa/discussions/28) တွင် တင်ထားသည်။
@@ -142,6 +146,7 @@ B4 certification သည် bootstrap acceptance contract ကို ပိတ်�
 - Diagnostics parity: embedded parser/lexer `at L:C` span များသည် CLI JSON/LSP line/column အဖြစ် ပေါ်လာပြီ (1:1 မဟုတ်)၊ lexer failure များ `SyntaxError`/`ZEPA-SYNTAX-001` classify လုပ်ပြီး parity gate က missing bracket၊ unterminated string၊ invalid integer၊ return mismatch၊ call arity ကို cover လုပ်သည်။
 - Type inference (next-12): parameter များ call checking scope ထဲရောက်ပြီ၊ unary/comparison return infer လုပ်သည်၊ map literal entry အားလုံးမှ infer (`{}` context type ယူ)၊ nested map index type အပြည့်ဖတ်ပြီး `is_some(m) or flag` unsound narrowing ပိတ်ပြီး။
 - Generic method + named argument (next-17): class registration က method type parameter များကို ထိန်းပြီး method binder က generic function ကဲ့သို့ substitute လုပ်သည် (အရင်က generic method call တိုင်း runtime fail); `export`/visibility/`async` header များ static checker မြင်ရပြီး named argument များ parameter name ဖြင့် bind လုပ်သည် (reorder generic call substitution တူ၊ default skip ရ၊ unknown/duplicate/positional-after-named/missing-required runtime wording တူ)။
+- Typed IR nested/member/await/generic + `keys()` sort parity (next-18): reference typed-IR `inferred_type` သည် block depth တိုင်း (function/class/if/while/for/try body) ရှိ declaration/assignment/field များကို ဖုံးအုပ်ပြီ (scoped ဖြစ်ပြီး block local မယိုစိမ့်၊ `for` binding နှင့် catch binding type ပါ)။ Class field/method access (`new("Point")` → `Point`၊ `p.x`၊ `p.get_x()`၊ inherited member)၊ map member access၊ async call ကို `future<T>` အဖြစ်နှင့် `await` unwrap၊ annotation မပါသော generic function/method call ကို argument type မှ substitute (conflict ဖြစ်လျှင် `unknown`၊ raw `T` မယိုတော့)၊ `some`/`ok`/`err` wrapper constructor များ ပါဝင်သည်။ Legacy expression `keys()` နှင့် seed `vm_map_keys` သည် HashMap/insertion order အစား AST evaluator ကဲ့သို့ sorted key ပြန်ပေးပြီ။ Owned typed-IR producer ၏ nested-block parity deferred ကျန်ရှိသည်။
 - Guest builtins: crypto `sha256`/`hmac_sha256`/`hmac_sha256_base64url`/`base64url_encode`/`base64url_decode`/`constant_time_equals` (JWT HS256 အဆင်သင့်) နှင့် SQLite `db_open`/`db_exec`/`db_query`/`db_close` (capability-gated၊ workspace-confined၊ bound parameter၊ authorizer+caps၊ browser build fail-closed) — `sqlite`/`jwt` package unblock ဖြစ်ပြီ။ `stdlib_catalog` entry များ Smith go-ahead စောင့်ဆဲ။
 - **P0 — Compiler correctness:** arbitrary-program parser completeness၊ complete type inference (generic semantics အပါအဝင်)၊ general typed-IR production၊ Rust reference နှင့် diagnostic parity။
   - Owned-parser nesting parity (next-11): 64-level cap သည် `bootstrap/b1/parser.zp` တွင် block (indentation) နှင့် generic type-annotation (`list<...>`) nesting ကိုပါ ဖုံးအုပ်ပြီး canonical `parse_general` entry point သည် nesting diagnostic ကို bypass မလုပ်တော့ဘဲ run သည်။ Message များသည် Rust reference နှင့် ကိုက်ညီသည် (`block nesting too deep`, `type annotation nesting too deep`)။ Expression-chain length နှင့် direct sequence/token entry point များ deferred ကျန်ရှိသည်။
@@ -164,3 +169,5 @@ B4 certification သည် bootstrap acceptance contract ကို ပိတ်�
 - **Certified:** B4 acceptance contract ကို ယခင် **Zap** အမည်ဖြင့် 2026-12-19 တွင် certified ရရှိပြီး (master `687b11e3`, CI run [50457457324](https://github.com/hidecard/zepa/actions/runs/50457457324)) — genuine seed evidence Linux, Windows, macOS — 2026-12-25 တွင် **Zepa** အမည်ဖြင့် ပြန်ရပြီး (master `32e80f9`, full-evidence CI #1231, 20/20).
 - **Re-earned (Zepa):** 2026-12-22 Zepa အမည်ပြောင်းပြီးနောက် 2026-12-25 တွင် master `32e80f9` ပေါ် full-evidence CI #1231 သည် **20/20 job အောင် — 0 failed / 0 cancelled / 0 skipped** — B4 Platform Evidence Linux (2h59m), Windows (4h14m), macOS (3h37m) နှင့် cross-platform comparison အပါအဝင် အောင်မြင်သဖြင့် တူညီသော acceptance-contract scope အတွင်း Zepa အမည်ဖြင့် B4 certified ဟု ဆိုပါသည်။ Fast-tier CI pass သက်သက် (B4 job skipped) သည် B4 proof မဟုတ်သေးပါ။
 - **Boundary:** certification သည် B4 acceptance contract ကိုသာဆိုလိုပြီး production Zepa-only ownership မဟုတ်ပါ။ Shipped CLI သည် Rust reference ဆက်ဖြစ်သည် (`self_hosted=false`); v2.12.0 tag သည် `b7cca68` ဖြစ်သည်။
+
+- Mega-5 (local, base 804e6fa): next-18 typed-IR/keys sort, seed VM try parity, publish scan, examples ၃ ခု။ v2.13.0 released, registry 10 live. self_hosted=false။

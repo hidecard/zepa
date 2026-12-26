@@ -1,0 +1,84 @@
+# CLI notes tool logic (M4 config/testing starter / M8 real project).
+# Own-written example. Pure functions only: parse a command, apply it to
+# a task list, render the result. main.zp owns env + file I/O.
+#
+# Why env vars instead of argv: the native runner does not pass guest
+# argv yet (zepa run file.zp extra -> usage error, verified 2.13.0), so
+# the command arrives via ZEPA_NOTES_CMD until argv lands. The pure
+# parse/apply split means only main.zp changes when argv arrives.
+
+fn help_text():
+    return "usage: ZEPA_NOTES_CMD=add ZEPA_NOTES_TEXT=\"...\" zepa run main.zp\ncommands: add | list | done (ZEPA_NOTES_ID) | search (ZEPA_NOTES_TEXT) | help"
+
+fn parse_action(cmd, text, id_text):
+    if cmd == "add":
+        if len(trim(text)) == 0:
+            return {"ok": false, "error": "text_required"}
+        return {"ok": true, "action": "add", "text": trim(text)}
+    if cmd == "list":
+        return {"ok": true, "action": "list"}
+    if cmd == "done":
+        if id_text == "":
+            return {"ok": false, "error": "id_required"}
+        for i in range(len(id_text)):
+            if contains("0123456789", char_at(id_text, i)) == false:
+                return {"ok": false, "error": "invalid_id"}
+        return {"ok": true, "action": "done", "id": from_json(id_text)}
+    if cmd == "search":
+        if len(trim(text)) == 0:
+            return {"ok": false, "error": "text_required"}
+        return {"ok": true, "action": "search", "text": trim(text)}
+    if cmd == "help" or cmd == "":
+        return {"ok": true, "action": "help"}
+    return {"ok": false, "error": "unknown_command", "command": cmd}
+
+fn next_id(tasks):
+    let highest = 0
+    for task in tasks:
+        if task["id"] > highest:
+            highest = task["id"]
+    return highest + 1
+
+fn summary(tasks):
+    let done = 0
+    for task in tasks:
+        if task["done"]:
+            done = done + 1
+    return {"total": len(tasks), "done": done, "remaining": len(tasks) - done}
+
+fn apply_action(tasks, action):
+    if action["action"] == "add":
+        let task = {"id": next_id(tasks), "title": action["text"], "done": false}
+        return {"ok": true, "mutated": true, "tasks": tasks + [task], "result": task}
+    if action["action"] == "list":
+        return {"ok": true, "mutated": false, "tasks": tasks, "result": {"tasks": tasks, "summary": summary(tasks)}}
+    if action["action"] == "done":
+        let updated = []
+        let found = false
+        for task in tasks:
+            if task["id"] == action["id"]:
+                found = true
+                updated = updated + [{"id": task["id"], "title": task["title"], "done": true}]
+            else:
+                updated = updated + [task]
+        if found == false:
+            return {"ok": false, "mutated": false, "tasks": tasks, "error": "task_not_found"}
+        return {"ok": true, "mutated": true, "tasks": updated, "result": {"id": action["id"], "done": true}}
+    if action["action"] == "search":
+        let matches = []
+        for task in tasks:
+            if contains(lower(task["title"]), lower(action["text"])):
+                matches = matches + [task]
+        return {"ok": true, "mutated": false, "tasks": tasks, "result": {"matches": matches}}
+    return {"ok": true, "mutated": false, "tasks": tasks, "result": {"help": help_text()}}
+
+fn render(tasks):
+    if len(tasks) == 0:
+        return "(no notes yet)"
+    let lines = []
+    for task in tasks:
+        let mark = "[ ]"
+        if task["done"]:
+            mark = "[x]"
+        lines = lines + [mark + " " + str(task["id"]) + ". " + task["title"]]
+    return join(lines, "\n")
