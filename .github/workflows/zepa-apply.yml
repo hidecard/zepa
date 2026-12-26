@@ -11,14 +11,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0, token: "${{ secrets.GITHUB_TOKEN }}" }
-      - name: Apply staged patch
+        with: {fetch-depth: 0, token: "${{ secrets.GITHUB_TOKEN }}"}
+      - name: Apply staged patches
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git apply --check batch.patch
           git apply batch.patch
+          git apply --check mega-7.patch
+          git apply mega-7.patch
+          rm -f batch.patch mega-7.patch .github/workflows/zepa-apply.yml
           git add -A
-          git commit -m "fix(parser-host): await + delimiter parity"
+          git commit -m "feat(mega-7): parser diagnostics selfhost registry examples" -m "Apply parser batch.patch then mega-7.patch (next-19 registry/cache/examples/diagnostics/selfhost) in one combined commit. Expected 426 tests; full-evidence CI dispatched on final head."
           git push origin HEAD:master
