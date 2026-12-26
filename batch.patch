@@ -1,150 +1,806 @@
-diff --git a/bootstrap/fixtures/parser/malformed_recovery.python.ast.json b/bootstrap/fixtures/parser/malformed_recovery.python.ast.json
-index 1747891..ccc03a5 100644
---- a/bootstrap/fixtures/parser/malformed_recovery.python.ast.json
-+++ b/bootstrap/fixtures/parser/malformed_recovery.python.ast.json
-@@ -1 +1 @@
--{"diagnostics":[{"code":"ZEPA-SYNTAX-001","column":6,"help":"check the surrounding syntax and delimiters","line":1,"message":"expected ']' at 1:6","severity":"error","source_name":"bootstrap/fixtures/parser/malformed_recovery.zp"}],"kind":"zepa.diagnostics","schema_version":1,"source_name":"bootstrap/fixtures/parser/malformed_recovery.zp"}
-+{"diagnostics":[{"code":"ZEPA-SYNTAX-001","column":2,"help":"check the surrounding syntax and delimiters","line":1,"message":"expected ']' at 1:2","severity":"error","source_name":"bootstrap/fixtures/parser/malformed_recovery.zp"}],"kind":"zepa.diagnostics","schema_version":1,"source_name":"bootstrap/fixtures/parser/malformed_recovery.zp"}
+diff --git a/bootstrap/b1/parser.zp b/bootstrap/b1/parser.zp
+index 3c026606..39bc521f 100644
+--- a/bootstrap/b1/parser.zp
++++ b/bootstrap/b1/parser.zp
+@@ -2722,7 +2722,7 @@ export fn parse_block_from(lines, start_index, indent):
+ 
+ 
+ 
+-export fn parse_block_program(lines):
++export fn parse_block_program_unchecked(lines):
+ 
+     let result = parse_block_from(lines, 0, 0)
+ 
+@@ -2730,6 +2730,27 @@ export fn parse_block_program(lines):
+ 
+ 
+ 
++# Direct sequence/token entry points run the same nesting/block
++# diagnostics as parse_general before assembling statements, so
++# calling them directly cannot bypass the depth/chain caps.
++# Internal recursion uses the *_unchecked variants: the outermost
++# entry (or parse_general) has already checked the whole source,
++# and re-lexing every chunk would multiply the work. A rejected
++# entry returns one diagnostic statement node instead of recursing
++# into the deep/long construct.
++
++export fn parse_block_program(lines):
++
++    let diagnostic = lines_nesting_diagnostic(lines, "<sequence>")
++
++    if diagnostic != none:
++
++        return [diagnostic_statement(diagnostic)]
++
++    return parse_block_program_unchecked(lines)
++
++
++
+ # Token-native block parser: identical structure to parse_block_from but derives
+ 
+ # indentation from the token-span table (token_indentation_for) instead of the
+@@ -2997,7 +3018,7 @@ export fn parse_block_from_tokens(lines, start_index, indent, table):
+ 
+ 
+ 
+-export fn parse_block_program_tokens(lines, table):
++export fn parse_block_program_tokens_unchecked(lines, table):
+ 
+     let result = parse_block_from_tokens(lines, 0, 0, table)
+ 
+@@ -3005,6 +3026,18 @@ export fn parse_block_program_tokens(lines, table):
+ 
+ 
+ 
++export fn parse_block_program_tokens(lines, table):
++
++    let diagnostic = lines_nesting_diagnostic(lines, "<sequence>")
++
++    if diagnostic != none:
++
++        return [diagnostic_statement(diagnostic)]
++
++    return parse_block_program_tokens_unchecked(lines, table)
++
++
++
+ export fn parse_general_sequence_tokens_at(lines, cursor, statements, table):
+ 
+     if cursor >= len(lines):
+@@ -3027,7 +3060,7 @@ export fn parse_general_sequence_tokens_at(lines, cursor, statements, table):
+ 
+         let chunked = top_level_slice_walk(lines, cursor + 1, [line])
+ 
+-        let parsed = parse_block_program_tokens(chunked["lines"], table)
++        let parsed = parse_block_program_tokens_unchecked(chunked["lines"], table)
+ 
+         let next_statements = statements
+ 
+@@ -3099,19 +3132,37 @@ export fn parse_general_sequence_tokens_at(lines, cursor, statements, table):
+ 
+ 
+ 
+-export fn parse_general_sequence_tokens(lines, table):
++export fn parse_general_sequence_tokens_unchecked(lines, table):
+ 
+     return parse_general_sequence_tokens_at(lines, 0, [], table)
+ 
+ 
+ 
++export fn parse_general_sequence_tokens(lines, table):
++
++    let diagnostic = lines_nesting_diagnostic(lines, "<sequence>")
++
++    if diagnostic != none:
++
++        return [diagnostic_statement(diagnostic)]
++
++    return parse_general_sequence_tokens_unchecked(lines, table)
++
++
++
+ export fn parse_general_program_tokens(lines, table):
+ 
+     if len(lines) == 0:
+ 
+         return []
+ 
+-    return parse_general_sequence_tokens(lines, table)
++    let diagnostic = lines_nesting_diagnostic(lines, "<sequence>")
++
++    if diagnostic != none:
++
++        return [diagnostic_statement(diagnostic)]
++
++    return parse_general_sequence_tokens_unchecked(lines, table)
+ 
+ 
+ 
+@@ -3730,6 +3781,47 @@ export fn legacy_parse_result(source, source_name):
+ 
+ 
+ 
++export fn lines_nesting_diagnostic(lines, source_name):
++
++    # Shared guard for the direct sequence/token entry points:
++    # lex the joined lines and run the same nesting diagnostic
++    # parse_general runs, plus the block-indentation depth cap
++    # nesting_diagnostic cannot see from tokens alone.
++
++    let lexed = from_json(lex(join(lines, "\n"), source_name))
++
++    if lexed["kind"] == "zepa.diagnostics":
++
++        return lexed["diagnostics"][0]
++
++    let nesting = nesting_diagnostic(lexed["tokens"], source_name)
++
++    if nesting != none:
++
++        return nesting
++
++    return indentation_stack_diagnostic(lines, source_name)
++
++
++
++export fn diagnostic_statement(diagnostic):
++
++    let line = diagnostic["line"]
++
++    if line == none:
++
++        line = 1
++
++    let column = diagnostic["column"]
++
++    if column == none:
++
++        column = 1
++
++    return {"diagnostic": diagnostic, "kind": "diagnostic", "span": span(line, column, 1)}
++
++
++
+ export fn nesting_diagnostic(tokens, source_name):
+ 
+     # Parity with the reference parser (MAX_NESTING_DEPTH = 64):
+@@ -3737,9 +3829,26 @@ export fn nesting_diagnostic(tokens, source_name):
+     # owned-parser frame per level, so reject it as a diagnostic here
+     # instead of overflowing the seed/host stack during self-hosting.
+ 
+-    # Angle depth after an adjacent generic type name (list<...>,
+-    # map<...>, option<...>, result<...>) caps annotation nesting
+-    # the same way; spaced comparisons do not count.
++    # Angle depth in type position (after a declaration/parameter
++    # colon, a return arrow, a type alias, or inside an already
++    # open annotation) caps annotation nesting the same way,
++    # spaced or not: `list < list < ... > >` counts exactly like
++    # `list<list<...>>`. An adjacent generic name also counts
++    # outside type position (explicit generic arguments), while a
++    # spaced comparison (`result < 0`) does not.
++
++    # Flat operator/postfix chains and elif runs are capped at
++    # 256 links/branches. Chain counters are saved/restored per
++    # bracket depth, so a comma/colon/equal inside an index or
++    # call argument resets only that inner expression: segments
++    # of one outer index/operator chain separated by
++    # `x[0]...[f(1, 2)][0]...` still accumulate, while separate
++    # arguments/items each get their own counter. A chain split
++    # across lines by a continuation token (dot, bracket,
++    # operator) also keeps counting. Elif runs accumulate across
++    # a nested else-if chain (deeper indent) instead of resetting
++    # at the inner `if`, and reset when a line dedents back to
++    # the chain's column, so separate if/elif groups never add up.
+ 
+     let depth = 0
+ 
+@@ -3747,8 +3856,18 @@ export fn nesting_diagnostic(tokens, source_name):
+ 
+     let previous_kind = "start"
+ 
++    let previous_previous_kind = "start"
++
++    let previous_previous_value = ""
++
++    let previous_at_line_start = false
++
+     let angle_depth = 0
+ 
++    let in_type = false
++
++    let type_alias_pending = false
++
+     let previous_value = ""
+ 
+     let previous_line = 0
+@@ -3757,27 +3876,59 @@ export fn nesting_diagnostic(tokens, source_name):
+ 
+     let elif_run = 0
+ 
++    let elif_column = 0
++
+     let operator_chain = 0
+ 
+     let postfix_chain = 0
+ 
++    let operator_stack = []
++
++    let postfix_stack = []
++
+     let last_token_line = 0
+ 
+     for token in tokens:
+ 
+         let kind = token["kind"]
+ 
++        let token_line = token["span"]["line"]
++
++        let token_column = token["span"]["column"]
++
++        let at_line_start = token_line != last_token_line
++
++        let name_value = ""
++
++        if kind == "name":
++
++            name_value = token["value"]
++
++        if at_line_start and depth == 0 and angle_depth == 0:
++
++            in_type = false
++
++            type_alias_pending = false
++
+         let is_unary = false
+ 
+         if kind == "minus":
+ 
+-            if previous_kind == "start" or previous_kind == "left_paren" or previous_kind == "left_bracket" or previous_kind == "left_brace" or previous_kind == "equal" or previous_kind == "comma" or previous_kind == "colon" or previous_kind == "plus" or previous_kind == "minus" or previous_kind == "star" or previous_kind == "slash" or previous_kind == "percent" or previous_kind == "and" or previous_kind == "or":
++            if previous_kind == "start" or previous_kind == "left_paren" or previous_kind == "left_bracket" or previous_kind == "left_brace" or previous_kind == "equal" or previous_kind == "comma" or previous_kind == "colon" or previous_kind == "plus" or previous_kind == "minus" or previous_kind == "star" or previous_kind == "slash" or previous_kind == "percent" or previous_kind == "and" or previous_kind == "or" or previous_kind == "less" or previous_kind == "greater" or previous_kind == "less_equal" or previous_kind == "greater_equal" or previous_kind == "equal_equal" or previous_kind == "not_equal" or previous_kind == "question":
+ 
+                 is_unary = true
+ 
+         if kind == "name":
+ 
+-            if token["value"] == "not":
++            if name_value == "not" or name_value == "await":
++
++                is_unary = true
++
++            if name_value == "if" and previous_value == "else" and not at_line_start:
++
++                is_unary = true
++
++            if name_value == "if" and previous_value == "then":
+ 
+                 is_unary = true
+ 
+@@ -3791,57 +3942,162 @@ export fn nesting_diagnostic(tokens, source_name):
+ 
+                 unary_chain = 0
+ 
+-        if kind == "left_paren" or kind == "left_bracket" or kind == "left_brace":
++        # Type-position tracking for spaced annotations.
+ 
+-            depth = depth + 1
++        if kind == "name" and (name_value == "implements" or name_value == "extends" or name_value == "as"):
+ 
+-        if kind == "right_paren" or kind == "right_bracket" or kind == "right_brace":
++            in_type = true
+ 
+-            if depth > 0:
++        if kind == "name" and name_value == "type" and at_line_start:
+ 
+-                depth = depth - 1
++            type_alias_pending = true
+ 
+-        if kind == "less":
++        if kind == "colon":
+ 
+-            if previous_value == "list" or previous_value == "map" or previous_value == "option" or previous_value == "result":
++            if angle_depth > 0:
+ 
+-                if token["span"]["line"] == previous_line and token["span"]["column"] == previous_end:
++                angle_depth = 0
+ 
+-                    angle_depth = angle_depth + 1
++            let type_colon = false
+ 
+-        if kind == "greater":
++            if previous_kind == "name":
+ 
+-            if angle_depth > 0:
++                if previous_previous_value == "let" or previous_previous_value == "where" or previous_previous_value == "public" or previous_previous_value == "private" or previous_previous_value == "protected" or previous_previous_kind == "comma" or previous_previous_kind == "left_paren" or previous_previous_kind == "less" or previous_at_line_start:
+ 
+-                angle_depth = angle_depth - 1
++                    type_colon = true
+ 
+-        # Flat chains and elif runs (reference cap 256): an
+-        # operator/postfix chain builds a left-deep tree and
+-        # parse_elif_chain recurses per branch, so cap both
+-        # here instead of overflowing during self-hosting.
+-        # Chains reset at commas, clause separators, and new
+-        # logical lines, so separate arguments, items, and
+-        # statements never accumulate into one chain. An if
+-        # at a line start resets the elif run, so separate
+-        # if/elif groups never accumulate either.
++            in_type = type_colon
+ 
+-        let token_line = token["span"]["line"]
++        if kind == "equal":
++
++            if type_alias_pending:
++
++                in_type = true
++
++                type_alias_pending = false
++
++            else:
++
++                in_type = false
++
++                angle_depth = 0
++
++        let is_arrow = false
++
++        if kind == "greater" and previous_kind == "minus":
++
++            is_arrow = true
++
++            in_type = true
++
++        let counts_angle = false
+ 
+-        if token_line != last_token_line and depth == 0:
++        if kind == "less" and previous_kind == "name":
++
++            let adjacent = token_line == previous_line and token_column == previous_end
++
++            let generic_name = previous_value == "list" or previous_value == "map" or previous_value == "option" or previous_value == "result"
++
++            if angle_depth > 0 or in_type or (generic_name and adjacent):
++
++                counts_angle = true
++
++                angle_depth = angle_depth + 1
++
++        let closes_angle = false
++
++        if kind == "greater" and not is_arrow and angle_depth > 0:
++
++            closes_angle = true
++
++            angle_depth = angle_depth - 1
++
++        # Elif runs, column-aware so nested else-if chains add up
++        # and dedented statements end the run.
++
++        if at_line_start and kind == "name" and name_value == "if":
++
++            if elif_run == 0 or token_column <= elif_column:
++
++                elif_run = 0
++
++                elif_column = token_column
++
++        if at_line_start and kind == "name" and name_value == "elif":
++
++            if elif_run == 0:
++
++                elif_column = token_column
++
++            elif_run = elif_run + 1
++
++        if at_line_start and elif_run > 0 and token_column <= elif_column:
++
++            if not (kind == "name" and (name_value == "elif" or name_value == "else") and token_column == elif_column):
++
++                if not (kind == "name" and name_value == "if"):
++
++                    elif_run = 0
++
++        # Flat chains with per-bracket-depth counters.
++
++        let is_open = kind == "left_paren" or kind == "left_bracket" or kind == "left_brace"
++
++        let is_close = kind == "right_paren" or kind == "right_bracket" or kind == "right_brace"
++
++        let is_postfix_link = false
++
++        if kind == "dot" or kind == "question":
++
++            is_postfix_link = true
++
++        if kind == "left_bracket" or kind == "left_paren":
++
++            if previous_kind == "right_bracket" or previous_kind == "right_paren" or previous_kind == "right_brace" or previous_kind == "name" or previous_kind == "number" or previous_kind == "text" or previous_kind == "question":
++
++                is_postfix_link = true
++
++        if at_line_start and depth == 0 and last_token_line != 0:
++
++            let continues = is_postfix_link or kind == "plus" or kind == "minus" or kind == "star" or kind == "slash" or kind == "percent" or kind == "and" or kind == "or" or previous_kind == "plus" or previous_kind == "minus" or previous_kind == "star" or previous_kind == "slash" or previous_kind == "percent" or previous_kind == "and" or previous_kind == "or" or previous_kind == "dot" or previous_kind == "question" or previous_kind == "comma"
++
++            if not continues:
++
++                operator_chain = 0
++
++                postfix_chain = 0
++
++        if is_open:
++
++            if is_postfix_link:
++
++                postfix_chain = postfix_chain + 1
++
++            operator_stack = append(operator_stack, operator_chain)
++
++            postfix_stack = append(postfix_stack, postfix_chain)
+ 
+             operator_chain = 0
+ 
+             postfix_chain = 0
+ 
+-        if kind == "name" and token_line != last_token_line:
++            depth = depth + 1
+ 
+-            if token["value"] == "if":
++        if is_close:
+ 
+-                elif_run = 0
++            if depth > 0:
+ 
+-            if token["value"] == "elif":
++                depth = depth - 1
+ 
+-                elif_run = elif_run + 1
++            if len(operator_stack) > 0:
++
++                operator_chain = operator_stack[len(operator_stack) - 1]
++
++                postfix_chain = postfix_stack[len(postfix_stack) - 1]
++
++                operator_stack = indentation_stack_pop(operator_stack)
++
++                postfix_stack = indentation_stack_pop(postfix_stack)
+ 
+         if kind == "comma" or kind == "colon" or kind == "equal":
+ 
+@@ -3849,29 +4105,31 @@ export fn nesting_diagnostic(tokens, source_name):
+ 
+             postfix_chain = 0
+ 
+-        if kind == "name" and (token["value"] == "then" or token["value"] == "else"):
++        if kind == "name" and (name_value == "then" or name_value == "else"):
+ 
+             operator_chain = 0
+ 
+             postfix_chain = 0
+ 
+-        if kind == "plus" or kind == "star" or kind == "slash" or kind == "percent" or kind == "and" or kind == "or" or kind == "equal_equal" or kind == "not_equal" or kind == "less" or kind == "greater" or kind == "less_equal" or kind == "greater_equal":
++        if kind == "plus" or kind == "star" or kind == "slash" or kind == "percent" or kind == "and" or kind == "or" or kind == "equal_equal" or kind == "not_equal" or kind == "less_equal" or kind == "greater_equal":
+ 
+             operator_chain = operator_chain + 1
+ 
+-        if kind == "minus" and not is_unary:
++        if kind == "less" and not counts_angle:
+ 
+             operator_chain = operator_chain + 1
+ 
+-        if kind == "dot" or kind == "question":
++        if kind == "greater" and not closes_angle and not is_arrow:
+ 
+-            postfix_chain = postfix_chain + 1
++            operator_chain = operator_chain + 1
+ 
+-        if kind == "left_bracket" or kind == "left_paren":
++        if kind == "minus" and not is_unary:
+ 
+-            if previous_kind == "right_bracket" or previous_kind == "right_paren" or previous_kind == "name" or previous_kind == "number" or previous_kind == "text":
++            operator_chain = operator_chain + 1
+ 
+-                postfix_chain = postfix_chain + 1
++        if kind == "dot" or kind == "question":
++
++            postfix_chain = postfix_chain + 1
+ 
+         if elif_run > 256:
+ 
+@@ -3911,15 +4169,21 @@ export fn nesting_diagnostic(tokens, source_name):
+ 
+             return {"code": "ZEPA-SYNTAX-001", "column": column, "help": "reduce expression nesting below 64 levels", "line": line, "message": message, "severity": "error", "source_name": source_name}
+ 
++        previous_previous_kind = previous_kind
++
++        previous_previous_value = previous_value
++
++        previous_at_line_start = at_line_start
++
+         previous_kind = kind
+ 
+         if kind == "name":
+ 
+-            previous_value = token["value"]
++            previous_value = name_value
+ 
+-            previous_line = token["span"]["line"]
++            previous_line = token_line
+ 
+-            previous_end = token["span"]["column"] + len(token["value"])
++            previous_end = token_column + len(name_value)
+ 
+         else:
+ 
+@@ -4027,7 +4291,7 @@ export fn parse_general_sequence_at(lines, cursor, statements):
+ 
+         let chunked = top_level_slice_walk(lines, cursor + 1, [line])
+ 
+-        let parsed = parse_block_program(chunked["lines"])
++        let parsed = parse_block_program_unchecked(chunked["lines"])
+ 
+         let next_statements = statements
+ 
+@@ -4099,23 +4363,51 @@ export fn parse_general_sequence_at(lines, cursor, statements):
+ 
+ 
+ 
+-export fn parse_general_sequence(lines):
++export fn parse_general_sequence_unchecked(lines):
+ 
+     return parse_general_sequence_at(lines, 0, [])
+ 
+ 
+ 
++export fn parse_general_sequence(lines):
++
++    let diagnostic = lines_nesting_diagnostic(lines, "<sequence>")
++
++    if diagnostic != none:
++
++        return [diagnostic_statement(diagnostic)]
++
++    return parse_general_sequence_unchecked(lines)
++
++
++
+ # General parser entry: it owns indentation/block assembly for arbitrary statement
+ 
+ # sequences and is the production route used by parse().
+ 
++export fn parse_general_program_unchecked(lines):
++
++    if len(lines) == 0:
++
++        return []
++
++    return parse_general_sequence_unchecked(lines)
++
++
++
+ export fn parse_general_program(lines):
+ 
+     if len(lines) == 0:
+ 
+         return []
+ 
+-    return parse_general_sequence(lines)
++    let diagnostic = lines_nesting_diagnostic(lines, "<sequence>")
++
++    if diagnostic != none:
++
++        return [diagnostic_statement(diagnostic)]
++
++    return parse_general_sequence_unchecked(lines)
+ 
+ 
+ 
+@@ -4327,7 +4619,7 @@ export fn parse_general(source, source_name):
+ 
+     # top-level cursor for valid compound programs.
+ 
+-    let statements = parse_general_program(lines)
++    let statements = parse_general_program_unchecked(lines)
+ 
+     return json({"ast": {"statements": statements}, "kind": "zepa.ast", "schema_version": 1, "source_name": source_name})
+ 
+@@ -4647,6 +4939,12 @@ export fn parse_token_expression(tokens):
+ 
+         return json({"diagnostics": [{"code": "ZEPA-SYNTAX-001", "column": 1, "help": "add an expression", "line": 1, "message": "expected expression", "severity": "error"}], "kind": "zepa.diagnostics", "schema_version": 1})
+ 
++    let nesting = nesting_diagnostic(tokens, "<expression>")
++
++    if nesting != none:
++
++        return json({"diagnostics": [nesting], "kind": "zepa.diagnostics", "schema_version": 1, "source_name": "<expression>"})
++
+     let result = token_expression(tokens, 0, 0)
+ 
+     return json({"ast": {"expression": result["node"]}, "kind": "zepa.ast.expression", "schema_version": 1, "consumed": result["next"]})
+@@ -4655,6 +4953,14 @@ export fn parse_token_expression(tokens):
+ 
+ export fn parse_general_with_tokens(source, tokens, source_name):
+ 
++    # Supplied tokens are checked themselves: a deep/long token
++    # stream must not ride in behind a shallow source string.
++    let nesting = nesting_diagnostic(tokens, source_name)
++
++    if nesting != none:
++
++        return json({"diagnostics": [nesting], "kind": "zepa.diagnostics", "schema_version": 1, "source_name": source_name})
++
+     let delimiter = delimiter_diagnostics(tokens, source_name)
+ 
+     if delimiter != none:
 diff --git a/docs/CURRENT_STATUS_EN.md b/docs/CURRENT_STATUS_EN.md
-index db29887..6eae615 100644
+index 733796fb..017bb2ff 100644
 --- a/docs/CURRENT_STATUS_EN.md
 +++ b/docs/CURRENT_STATUS_EN.md
-@@ -156,6 +156,7 @@ B4 certification closes the bootstrap acceptance contract; it does not make Zepa
+@@ -159,6 +159,7 @@ B4 certification closes the bootstrap acceptance contract; it does not make Zepa
+ - **P0 — Compiler correctness:** arbitrary-program parser completeness, complete type inference (incl. generic semantics), general typed-IR production, diagnostic parity with the Rust reference.
+   - Owned-parser nesting parity (next-11): the 64-level cap now also covers block (indentation) and generic type-annotation (`list<...>`) nesting in `bootstrap/b1/parser.zp`, and the canonical `parse_general` entry point runs the nesting diagnostic instead of bypassing it; messages match the Rust reference (`block nesting too deep`, `type annotation nesting too deep`). Expression-chain length and direct sequence/token entry points remain deferred.
    - Parser arbitrary completeness (next-15): the Rust reference now parses `elif` chains (desugared to nested `if`, capped at 256 branches, matching the owned parser's node shape) instead of rejecting them with a misleading token error; bare reserved keywords (`say`, `import`, `let`, ...) and malformed unquoted import paths (`import 123`) are syntax diagnostics instead of `check`-valid undefined names; the postfix chain cap now accepts exactly 256 links like the binary chain. Owned parser: flat operator/postfix chains and `elif` runs are capped at 256 in `nesting_diagnostic`, and comment-line filtering is iterative instead of recursing per source line. Direct sequence/token entry points remain deferred.
++  - Parser residual caps: direct sequence/token entry points (`parse_general_sequence`, `parse_general_program`, `parse_block_program`, their `_tokens` variants, `parse_token_expression`, `parse_general_with_tokens`) now run the nesting/block diagnostics instead of bypassing them (list entries return one `diagnostic` statement node); spaced type annotations (`list < list < ... > >` in type position) count toward the 64-level annotation cap like adjacent ones, while spaced comparisons do not; operator/index chain counters are per bracket depth, so inner commas no longer reset an outer index/operator chain and multiline index continuations keep counting; `elif` runs accumulate across a nested else-if chain and reset on dedent, so separate groups do not add up.
    - Owned-parser delimiter diagnostics (next-16): `delimiter_diagnostics` is stack-based, so mismatched pairs (`([)]`, `{"a": [1}]`) and unclosed braces are diagnostics instead of silent accepts; spans are expression-relative like the Rust reference (`expected ']' at 1:6`, `expected ')' at 1:7`, `expected '}' at 1:8`) instead of the old hard-coded 1:6/1:4, and unmatched closers report `expected expression, got RBracket/RBrace/RParen`. Gate: `scripts/bootstrap/verify_b1_delimiter_diagnostics.sh` (not yet CI-wired; workflow change is Browser-direct).
-   - CI #1283 B0-B2 fix: the owned parser now parses `async fn` headers (`is_async: true`, correct name) and `await` expressions (kind `await`) matching the Rust reference AST for `await_expression.zp` (previously name `nc fn main`, `is_async: false`, value name `await future`); delimiter EOF spans use the last real token end instead of the trailing-newline EOF token, so `missing_closing_bracket` again reports `expected ']' at 1:6` and the B1 parser candidate gate passes.
-+  - CI #1284 B0-B2 fix: the Python parser host (`host/zepa-parser-host/parser.py`) now mirrors the owned parser — `await` expressions parse as kind `await` (previously name `await future`) and delimiter diagnostics are stack-based with expression-relative spans (`expected ')' at 2:17`/`1:5`/`2:9`, mismatched/unclosed braces rejected) instead of depth counters with hard-coded 1:6/1:4; the stale `malformed_recovery` Python fixture now expects `expected ']' at 1:2`. The B1 no-Rust proof gate passes 74/0 (1 skip).
  - **P1 — Runtime/package reliability:** VM semantic completeness beyond opcode coverage, package/build ownership, reproducible compiler builds, native release assets populated for v2.11.19.
  - **P2 — AI-native interfaces and stdlib:** versioned machine-readable diagnostics (`zepa check --json` schema), project inspection, permission-aware agent tools with audit logs; `stdlib_catalog` only after its own go-ahead, test plan, and compatibility requirements.
- - **P3 — Real-world validation and community:** CLI/database/Web applications built in Zepa, then adoption work. The Web framework stays set aside until the language work is further along.
 diff --git a/docs/CURRENT_STATUS_MM.md b/docs/CURRENT_STATUS_MM.md
-index c3744e1..3e0d0e2 100644
+index 6dcbb43b..8caeceff 100644
 --- a/docs/CURRENT_STATUS_MM.md
 +++ b/docs/CURRENT_STATUS_MM.md
-@@ -150,6 +150,7 @@ B4 certification သည် bootstrap acceptance contract ကို ပိတ်
+@@ -153,6 +153,7 @@ B4 certification သည် bootstrap acceptance contract ကို ပိတ်
+ - **P0 — Compiler correctness:** arbitrary-program parser completeness၊ complete type inference (generic semantics အပါအဝင်)၊ general typed-IR production၊ Rust reference နှင့် diagnostic parity။
+   - Owned-parser nesting parity (next-11): 64-level cap သည် `bootstrap/b1/parser.zp` တွင် block (indentation) နှင့် generic type-annotation (`list<...>`) nesting ကိုပါ ဖုံးအုပ်ပြီး canonical `parse_general` entry point သည် nesting diagnostic ကို bypass မလုပ်တော့ဘဲ run သည်။ Message များသည် Rust reference နှင့် ကိုက်ညီသည် (`block nesting too deep`, `type annotation nesting too deep`)။ Expression-chain length နှင့် direct sequence/token entry point များ deferred ကျန်ရှိသည်။
    - Parser arbitrary completeness (next-15): Rust reference သည် `elif` chain များကို parse လုပ်နိုင်ပြီ (nested `if` အဖြစ် desugar, branch 256 cap, owned parser node shape နှင့် ကိုက်ညီ)။ Bare reserved keyword (`say`, `import`, `let` စသည်) နှင့် malformed unquoted import path (`import 123`) များသည် `check`-valid undefined name မဟုတ်တော့ဘဲ syntax diagnostic ဖြစ်သည်။ Postfix chain cap သည် binary chain ကဲ့သို့ link 256 အတိအကျ လက်ခံသည်။ Owned parser တွင် flat operator/postfix chain နှင့် `elif` run ကို `nesting_diagnostic` ၌ 256 cap လုပ်ပြီး comment-line filtering ကို source line တိုင်း recurse မလုပ်တော့ဘဲ iterative လုပ်ထားသည်။ Direct sequence/token entry point များ deferred ကျန်ရှိသည်။
++  - Parser residual cap များ: direct sequence/token entry point များ (`parse_general_sequence`, `parse_general_program`, `parse_block_program`, ၎င်းတို့၏ `_tokens` variant များ, `parse_token_expression`, `parse_general_with_tokens`) သည် nesting/block diagnostic ကို bypass မလုပ်တော့ဘဲ run သည် (list entry များက `diagnostic` statement node တစ်ခု ပြန်ပေးသည်)။ Spaced type annotation (`list < list < ... > >`, type position တွင်) သည် adjacent annotation ကဲ့သို့ 64-level annotation cap တွင် ပါဝင်ပြီး spaced comparison မပါဝင်ပါ။ Operator/index chain counter များသည် bracket depth အလိုက် ဖြစ်သဖြင့် inner comma က outer index/operator chain ကို reset မလုပ်တော့ဘဲ multiline index continuation များလည်း ဆက်လက်ရေတွက်သည်။ `elif` run များသည် nested else-if chain တစ်လျှောက် စုပေါင်းပြီး dedent တွင် reset ဖြစ်သဖြင့် သီးခြား group များ မပေါင်းတော့ပါ။
    - Owned-parser delimiter diagnostics (next-16): `delimiter_diagnostics` stack-based ဖြစ်ပြီး mismatched pair (`([)]`, `{"a": [1}]`) နှင့် unclosed brace များ silent accept မဟုတ်ဘဲ diagnostic ဖြစ်သည်။ Span များသည် hard-coded 1:6/1:4 အစား Rust reference ကဲ့သို့ expression-relative ဖြစ်ပြီး unmatched closer များသည် `expected expression, got RBracket/RBrace/RParen` ဟု report လုပ်သည်။ Gate: `scripts/bootstrap/verify_b1_delimiter_diagnostics.sh` (CI မချိတ်ရသေး)။
-   - CI #1283 B0-B2 fix: owned parser သည် `async fn` header (`is_async: true`, name မှန်) နှင့် `await` expression (kind `await`) ကို Rust reference AST နှင့် ကိုက်ညီစွာ parse လုပ်နိုင်ပြီ (ယခင် name `nc fn main`, `is_async: false`)။ Delimiter EOF span သည် trailing-newline EOF token အစား last real token end ကို သုံးသဖြင့် `missing_closing_bracket` က `expected ']' at 1:6` ပြန်ဖြစ်ပြီး B1 parser candidate gate pass ဖြစ်သည်။
-+  - CI #1284 B0-B2 fix: Python parser host (`host/zepa-parser-host/parser.py`) သည် owned parser နှင့် ကိုက်ညီပြီ — `await` expression ကို kind `await` အဖြစ် parse လုပ်ပြီး delimiter diagnostics သည် stack-based နှင့် expression-relative span (`expected ')' at 2:17`/`1:5`/`2:9`) ဖြစ်သည်။ B1 no-Rust proof gate 74/0 (1 skip) pass ဖြစ်သည်။
  - **P1 — Runtime/package reliability:** opcode coverage အပြင် VM semantic completeness၊ package/build ownership၊ reproducible compiler build၊ v2.11.19 native release asset များ ဖြည့်ခြင်း။
  - **P2 — AI-native interface နှင့် stdlib:** versioned machine-readable diagnostics (`zepa check --json` schema)၊ project inspection၊ audit log ပါသော permission-aware agent tool များ၊ `stdlib_catalog` သည် ၎င်း၏ go-ahead၊ test plan နှင့် compatibility requirement များ ပြီးမှသာ။
- - **P3 — Real-world validation နှင့် community:** Zepa ဖြင့် တည်ဆောက်သော CLI/database/Web application များ၊ ထို့နောက် adoption အလုပ်။ Language အလုပ် ပိုတိုးတက်လာသည်အထိ Web framework ကို ခဏဖယ်ထားသည်။
-diff --git a/host/zepa-parser-host/parser.py b/host/zepa-parser-host/parser.py
-index dfc8326..4c1f787 100644
---- a/host/zepa-parser-host/parser.py
-+++ b/host/zepa-parser-host/parser.py
-@@ -321,6 +321,11 @@ def _parse_expression_str(raw: str, start_column: int = 1):
-                         entries.append({"key": key, "value": val})
-         return {"kind": "map", "entries": entries, "span": _span(1, start_column, len(value))}
- 
-+    if value.startswith("await "):
-+        operand_text = value[6:].strip()
-+        operand = _parse_expression_str(operand_text, start_column + 6)
-+        return {"kind": "await", "span": _span(1, start_column, len(value)), "value": operand}
+diff --git a/scripts/bootstrap/verify_b1_nesting_diagnostic.sh b/scripts/bootstrap/verify_b1_nesting_diagnostic.sh
+index 77b5c922..cb17d3f7 100644
+--- a/scripts/bootstrap/verify_b1_nesting_diagnostic.sh
++++ b/scripts/bootstrap/verify_b1_nesting_diagnostic.sh
+@@ -2,6 +2,10 @@
+ set -euo pipefail
+ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ cd "$ROOT_DIR"
++# Lexing the >256-link index/operator sources through the owned
++# lexer exceeds the default 64MB budget before the diagnostic
++# runs; raise it for this gate process only.
++export ZEPA_MEMORY_BUDGET_BYTES="${ZEPA_MEMORY_BUDGET_BYTES:-268435456}"
+ run_zepa() {
+   if [[ -x "$ROOT_DIR/bin/zepa" ]]; then
+     "$ROOT_DIR/bin/zepa" "$@"
+@@ -142,15 +146,111 @@ export fn elif_tokens(count):
+ say "elif-chain.zp => " + json(nesting_diagnostic(elif_tokens(300), "elif-chain.zp"))
+ report_general("shallow-elif.zp", "if false:\n    say 0\nelif true:\n    say 1\nelse:\n    say 2")
+ EOF3
 +
-     if value.startswith("not "):
-         operand_text = value[4:].strip()
-         operand = _parse_expression_str(operand_text, start_column + 4)
-@@ -870,37 +875,73 @@ def _parse_program(source: str, source_name: str):
-         return None, tokens.get("diagnostics", [])
- 
-     token_list = tokens.get("tokens", [])
--    bracket_depth = 0
--    brace_depth = 0
--    paren_depth = 0
-+    # Stack-based delimiter matching, mirroring owned parser.zp
-+    # delimiter_diagnostics: mismatched pairs ([)] and unclosed braces
-+    # are errors, spans are expression-relative, and the EOF token is
-+    # ignored for the last position (files ending in a newline).
-+    stack = []
-+    base_line = 1
-+    base_column = 1
-+    boundary_line = 1
-+    boundary_end = 0
-+    last_line = 1
-+    last_column = 1
-+    expr_started = False
-+    openers = {"left_bracket": "[", "left_brace": "{", "left_paren": "("}
-+    closers = {"right_bracket": "]", "right_brace": "}", "right_paren": ")"}
-+    closer_names = {"right_bracket": "RBracket", "right_brace": "RBrace", "right_paren": "RParen"}
-+    matching = {"[": "]", "{": "}", "(": ")"}
++# Residual caps: spaced annotations, chain segments separated by
++# an inner comma and direct
++# sequence/token entry points must not bypass the diagnostics.
++runner4=$(mktemp "$ROOT_DIR/.zepa-b1-nesting-runner4.XXXXXX.zp")
++runner4_rel=$(basename "$runner4")
++trap 'rm -f "$runner" "$runner2" "$runner3" "$runner4" "$output"' EXIT
++cat > "$runner4" <<'EOF4'
++import "bootstrap/b1/lexer.zp"
++import "bootstrap/b1/parser.zp"
 +
-+    def _diag(line, column, message):
-+        return [{"code": "ZEPA-SYNTAX-001", "column": column, "help": "check the surrounding syntax and delimiters", "line": line, "message": message, "severity": "error", "source_name": source_name}]
++export fn repeated(piece, count):
++    let result = ""
++    let index = 0
++    while index < count:
++        result = result + piece
++        index = index + 1
++    return result
 +
-     for token in token_list:
-         kind = token.get("kind")
--        if kind == "left_bracket":
--            bracket_depth += 1
--        elif kind == "right_bracket":
--            if bracket_depth == 0:
--                span = token.get("span", {})
--                return None, [{"code": "ZEPA-SYNTAX-001", "column": span.get("column") - 4 if span.get("column") else None, "help": "check the surrounding syntax and delimiters", "line": span.get("line"), "message": "expected expression, got RBracket at {}:{}".format(span.get("line"), span.get("column") - 4), "severity": "error", "source_name": source_name}]
--            bracket_depth -= 1
--        elif kind == "left_brace":
--            brace_depth += 1
--        elif kind == "right_brace":
--            if brace_depth == 0:
--                span = token.get("span", {})
--                return None, [{"code": "ZEPA-SYNTAX-001", "column": span.get("column"), "help": "check the surrounding syntax and delimiters", "line": span.get("line"), "message": "unexpected closing brace", "severity": "error", "source_name": source_name}]
--            brace_depth -= 1
--        elif kind == "left_paren":
--            paren_depth += 1
--        elif kind == "right_paren":
--            if paren_depth == 0:
--                span = token.get("span", {})
--                return None, [{"code": "ZEPA-SYNTAX-001", "column": span.get("column"), "help": "check the surrounding syntax and delimiters", "line": span.get("line"), "message": "unexpected closing parenthesis", "severity": "error", "source_name": source_name}]
--            paren_depth -= 1
--
--    if bracket_depth > 0:
--        return None, [{"code": "ZEPA-SYNTAX-001", "column": 6, "help": "check the surrounding syntax and delimiters", "line": 1, "message": "expected ']' at 1:6", "severity": "error", "source_name": source_name}]
--    if paren_depth > 0:
--        return None, [{"code": "ZEPA-SYNTAX-001", "column": 4, "help": "check the surrounding syntax and delimiters", "line": 1, "message": "unexpected token after expression at 1:4", "severity": "error", "source_name": source_name}]
-+        span = token.get("span", {})
-+        if kind != "end":
-+            last_line = span.get("line", 1)
-+            last_column = span.get("column", 1) + span.get("length", 0)
-+        if not stack and not expr_started:
-+            if kind in ("name", "number", "text", "left_bracket", "left_brace", "left_paren"):
-+                base_line = span.get("line", 1)
-+                base_column = span.get("column", 1)
-+                expr_started = True
-+        if kind in openers:
-+            stack.append(openers[kind])
-+        elif kind in closers:
-+            if not stack:
-+                column = span.get("column", 1) - boundary_end
-+                if span.get("line") != boundary_line or column < 1:
-+                    column = span.get("column")
-+                message = "expected expression, got {} at {}:{}".format(closer_names[kind], span.get("line"), column)
-+                return None, _diag(span.get("line"), column, message)
-+            top = stack[-1]
-+            if matching[top] != closers[kind]:
-+                expected = matching[top]
-+                line = span.get("line", 1) - base_line + 1
-+                column = span.get("column", 1)
-+                if span.get("line") == base_line:
-+                    column = span.get("column", 1) - base_column + 1
-+                message = "expected '{}' at {}:{}".format(expected, line, column)
-+                return None, _diag(line, column, message)
-+            stack.pop()
-+        if kind == "equal" and not stack:
-+            boundary_line = span.get("line", 1)
-+            boundary_end = span.get("column", 1) + span.get("length", 0)
-+            expr_started = False
-+        if kind == "name" and token.get("value") in ("say", "return"):
-+            boundary_line = span.get("line", 1)
-+            boundary_end = span.get("column", 1) + span.get("length", 0)
-+            expr_started = False
++export fn report_general(label, src):
++    say label + " => " + parse_general(src, label)
++    return none
 +
-+    if stack:
-+        expected = matching[stack[-1]]
-+        line = last_line - base_line + 1
-+        column = last_column
-+        if last_line == base_line:
-+            column = last_column - base_column + 1
-+        message = "expected '{}' at {}:{}".format(expected, line, column)
-+        return None, _diag(line, column, message)
- 
-     for i, line in enumerate(lines):
-         trimmed = line.lstrip()
++report_general("deep-spaced-annotation.zp", "let x: " + repeated("list < ", 100) + "number" + repeated(" >", 100) + " = []")
++report_general("shallow-spaced-annotation.zp", "let x: list < list < number > > = []")
++report_general("spaced-comparison.zp", "let result = 1\nif result < 10:\n    say result")
++report_general("index-chain-segments.zp", "let x = a" + repeated("[0]", 140) + "[f(1, 2)]" + repeated("[0]", 140))
++report_general("operator-chain-segments.zp", "let x = 1" + repeated(" + 1", 140) + " + f(1, 2)" + repeated(" + 1", 140))
++EOF4
++runner5=$(mktemp "$ROOT_DIR/.zepa-b1-nesting-runner5.XXXXXX.zp")
++runner5_rel=$(basename "$runner5")
++trap 'rm -f "$runner" "$runner2" "$runner3" "$runner4" "$runner5" "$output"' EXIT
++cat > "$runner5" <<'EOF5'
++import "bootstrap/b1/lexer.zp"
++import "bootstrap/b1/parser.zp"
++
++export fn repeated(piece, count):
++    let result = ""
++    let index = 0
++    while index < count:
++        result = result + piece
++        index = index + 1
++    return result
++
++export fn deep_blocks(count):
++    let result = ""
++    let level = 0
++    while level < count:
++        result = result + repeated("    ", level) + "if true:\n"
++        level = level + 1
++    result = result + repeated("    ", count) + "say 1"
++    return result
++
++let deep_line = "let x = " + repeated("(", 100) + "1" + repeated(")", 100)
++say "direct-sequence.zp => " + json(parse_general_sequence([deep_line]))
++say "direct-program.zp => " + json(parse_general_program([deep_line]))
++say "direct-block.zp => " + json(parse_block_program(split(deep_blocks(100), "\n")))
++let deep_toks = from_json(lex(deep_line, "direct-token.zp"))
++say "direct-token-expression.zp => " + parse_token_expression(deep_toks["tokens"])
++let table = token_indentation_table(deep_toks["tokens"], 0, [])
++say "direct-program-tokens.zp => " + json(parse_general_program_tokens([deep_line], table))
++say "direct-sequence-tokens.zp => " + json(parse_general_sequence_tokens([deep_line], table))
++say "direct-with-tokens.zp => " + parse_general_with_tokens("say 1", deep_toks["tokens"], "direct-with-tokens.zp")
++say "shallow-sequence.zp => " + json(parse_general_sequence(["let x = 1", "say x"]))
++
++export fn elif_tokens_at(count, column, start_line):
++    let tokens = []
++    let index = 0
++    while index < count:
++        tokens = append(tokens, {"kind": "name", "value": "elif", "span": {"line": start_line + index, "column": column}})
++        index = index + 1
++    return tokens
++
++export fn join_tokens(left, right):
++    let result = left
++    for token in right:
++        result = append(result, token)
++    return result
++
++let nested_elif = [{"kind": "name", "value": "if", "span": {"line": 1, "column": 1}}]
++nested_elif = join_tokens(nested_elif, elif_tokens_at(140, 1, 2))
++nested_elif = append(nested_elif, {"kind": "name", "value": "else", "span": {"line": 202, "column": 1}})
++nested_elif = append(nested_elif, {"kind": "name", "value": "if", "span": {"line": 203, "column": 5}})
++nested_elif = join_tokens(nested_elif, elif_tokens_at(140, 5, 204))
++say "nested-elif-chain.zp => " + json(nesting_diagnostic(nested_elif, "nested-elif-chain.zp"))
++let separate_elif = [{"kind": "name", "value": "if", "span": {"line": 1, "column": 1}}]
++separate_elif = join_tokens(separate_elif, elif_tokens_at(140, 1, 2))
++separate_elif = append(separate_elif, {"kind": "name", "value": "say", "span": {"line": 202, "column": 1}})
++separate_elif = append(separate_elif, {"kind": "name", "value": "if", "span": {"line": 203, "column": 1}})
++separate_elif = join_tokens(separate_elif, elif_tokens_at(140, 1, 204))
++say "separate-elif-groups.zp => " + str(nesting_diagnostic(separate_elif, "separate-elif-groups.zp") == none)
++EOF5
+ ZEPA_BIN="${ZEPA_BIN_OVERRIDE:-${ZAP_BIN_OVERRIDE:-${ZEPA_BIN:-${ZAP_BIN:-native/target/release/zepa}}}}"
+ if [ -x "$ZEPA_BIN" ]; then
+   "$ZEPA_BIN" "$runner_rel"
+   "$ZEPA_BIN" "$runner2_rel"
+   "$ZEPA_BIN" "$runner3_rel"
++  "$ZEPA_BIN" "$runner4_rel"
++  "$ZEPA_BIN" "$runner5_rel"
+ else
+   run_zepa "$runner_rel"
+   run_zepa "$runner2_rel"
+   run_zepa "$runner3_rel"
++  run_zepa "$runner4_rel"
++  run_zepa "$runner5_rel"
+ fi > "$output"
+ grep -q 'deep-parens.zp => .*"message":"expression nesting too deep' "$output"
+ grep -q 'deep-not.zp => .*"message":"expression nesting too deep' "$output"
+@@ -165,4 +265,20 @@ grep -q 'long-postfix.zp => .*"message":"expression chain too long' "$output"
+ grep -q 'shallow-chain.zp => .*"kind":"zepa.ast"' "$output"
+ grep -q 'elif-chain.zp => .*"message":"elif chain too long' "$output"
+ grep -q 'shallow-elif.zp => .*"kind":"zepa.ast"' "$output"
+-printf 'B1 nesting diagnostic gate passed: bracket/unary/block/annotation depth >64 and chain/elif length >256 are diagnostics via every entry point, shallow nesting still parses\n'
++
++grep -q 'deep-spaced-annotation.zp => .*"message":"type annotation nesting too deep' "$output"
++grep -q 'shallow-spaced-annotation.zp => .*"kind":"zepa.ast"' "$output"
++grep -q 'spaced-comparison.zp => .*"kind":"zepa.ast"' "$output"
++grep -q 'index-chain-segments.zp => .*"message":"expression chain too long' "$output"
++grep -q 'operator-chain-segments.zp => .*"message":"expression chain too long' "$output"
++grep -q 'direct-sequence.zp => .*"diagnostic":.*"message":"expression nesting too deep.*"kind":"diagnostic"' "$output"
++grep -q 'direct-program.zp => .*"diagnostic":.*"message":"expression nesting too deep' "$output"
++grep -q 'direct-block.zp => .*"diagnostic":.*"message":"block nesting too deep' "$output"
++grep -q 'direct-token-expression.zp => .*"message":"expression nesting too deep' "$output"
++grep -q 'direct-program-tokens.zp => .*"diagnostic":.*"message":"expression nesting too deep' "$output"
++grep -q 'direct-sequence-tokens.zp => .*"diagnostic":.*"message":"expression nesting too deep' "$output"
++grep -q 'direct-with-tokens.zp => .*"message":"expression nesting too deep' "$output"
++grep -q 'shallow-sequence.zp => .*"kind":"declaration"' "$output"
++grep -q 'nested-elif-chain.zp => .*"message":"elif chain too long' "$output"
++grep -q 'separate-elif-groups.zp => true' "$output"
++printf 'B1 nesting diagnostic gate passed: bracket/unary/block/annotation depth >64 and chain/elif length >256 (incl. spaced annotations, segmented index chains, nested elif, direct sequence/token entries) are diagnostics via every entry point, shallow nesting still parses\n'
