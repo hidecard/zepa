@@ -184,8 +184,8 @@ Thanks to everyone who builds Zepa:
 | Avatar | Contributor | Role |
 | --- | --- | --- |
 | <img src="https://github.com/hidecard.png?size=128" width="64" alt="hidecard"> | [hidecard](https://github.com/hidecard) | Creator and maintainer |
-| <img src="https://github.com/yhaocomputer-yit.png?size=128" width="64" alt="yhaocomputer-yit"> | [yhaocomputer-yit](https://github.com/yhaocomputer-yit) | Contributor |
-| <img src="https://github.com/AndreDisco.png?size=128" width="64" alt="AndreDisco"> | [AndreDisco](https://github.com/AndreDisco) | Contributor |
+| <img src="https://github.com/yhacomputer-yit.png?size=128" width="64" alt="yhacomputer-yit"> | [yhacomputer-yit](https://github.com/yhacomputer-yit) | Contributor |
+| <img src="https://github.com/AndrewDisco.png?size=128" width="64" alt="AndrewDisco"> | [AndrewDisco](https://github.com/AndrewDisco) | Contributor |
 | <img src="https://github.com/ARTA-MA.png?size=128" width="64" alt="ARTA-MA"> | [ARTA-MA](https://github.com/ARTA-MA) | Contributor |
 | <img src="https://github.com/manus-agent.png?size=128" width="64" alt="manus-agent"> | [manus-agent](https://github.com/manus-agent) | AI-assisted contributions |
 | <img src="https://avatars.githubusercontent.com/u/41898282?v=4&s=128" width="64" alt="github-actions[bot]"> | [github-actions[bot]](https://github.com/apps/github-actions) | Automation |
