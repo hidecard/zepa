@@ -4,14 +4,14 @@ Thank you to everyone who has contributed to Zepa. GitHub lists 8 contributors f
 
 ## Maintainer
 
-- [<img src="https://avatars.githubusercontent.com/u/1087612?v=4&s=80" width="40" height="40" alt="@hidecard" />](https://github.com/hidecard) [@hidecard](https://github.com/hidecard) (Arkar Yan) — creator and maintainer
+- [<img src="https://github.com/hidecard.png?size=128" width="40" height="40" alt="@hidecard" />](https://github.com/hidecard) [@hidecard](https://github.com/hidecard) (Arkar Yan) — creator and maintainer
 
 ## Contributors
 
-- [<img src="https://avatars.githubusercontent.com/u/193722835?v=4&s=80" width="40" height="40" alt="@yhacomputer-yit" />](https://github.com/yhacomputer-yit) [@yhacomputer-yit](https://github.com/yhacomputer-yit)
-- [<img src="https://avatars.githubusercontent.com/u/1170752?v=4&s=80" width="40" height="40" alt="@AndrewDisco" />](https://github.com/AndrewDisco) [@AndrewDisco](https://github.com/AndrewDisco)
-- [<img src="https://avatars.githubusercontent.com/u/1981823?v=4&s=80" width="40" height="40" alt="@ARTA-MA" />](https://github.com/ARTA-MA) [@ARTA-MA](https://github.com/ARTA-MA)
-- [<img src="https://avatars.githubusercontent.com/u/251309485?v=4&s=80" width="40" height="40" alt="@manus-agent" />](https://github.com/manus-agent) [@manus-agent](https://github.com/manus-agent)
+- [<img src="https://github.com/yhacomputer-yit.png?size=128" width="40" height="40" alt="@yhacomputer-yit" />](https://github.com/yhacomputer-yit) [@yhacomputer-yit](https://github.com/yhacomputer-yit)
+- [<img src="https://github.com/AndrewDisco.png?size=128" width="40" height="40" alt="@AndrewDisco" />](https://github.com/AndrewDisco) [@AndrewDisco](https://github.com/AndrewDisco)
+- [<img src="https://github.com/ARTA-MA.png?size=128" width="40" height="40" alt="@ARTA-MA" />](https://github.com/ARTA-MA) [@ARTA-MA](https://github.com/ARTA-MA)
+- [<img src="https://github.com/manus-agent.png?size=128" width="40" height="40" alt="@manus-agent" />](https://github.com/manus-agent) [@manus-agent](https://github.com/manus-agent)
 
 ## Automation and AI agents
 
