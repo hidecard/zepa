@@ -46,7 +46,7 @@ English နှင့် မြန်မာ နှစ်ဘာသာလုံး 
 
 ## Install
 
-သင့် operating system နှင့် CPU အတွက် archive ကို [v2.14.0 release](https://github.com/hidecard/zepa/releases/tag/v2.14.0) မှ download လုပ်ပြီး SHA-256 checksum နှင့် detached signature ကို release manifest နှင့် တိုက်စစ်၊ extract လုပ်၊ `zepa` ကို `PATH` ပေါ်တင်ပါ။
+Linux သို့မဟုတ် Windows archive ကို [v2.14.0 release](https://github.com/hidecard/zepa/releases/tag/v2.14.0) မှ download လုပ်ပြီး per-archive `.sha256` file နှင့် တိုက်စစ်၊ extract လုပ်၊ `zepa` ကို `PATH` ပေါ်တင်ပါ။ **macOS ကျန်သေးသည်:** v2.14.0 တွင် macOS archive, code signatures, release manifest မပါသေးပါ — signature တိုက်စစ်စရာ မရှိသေးပါ။
 
 | Platform | Archive |
 | --- | --- |

@@ -46,7 +46,7 @@ Canonical status, kept in sync in English and Burmese: [docs/CURRENT_STATUS_EN.m
 
 ## Install
 
-Download the archive for your operating system and CPU from the [v2.14.0 release](https://github.com/hidecard/zepa/releases/tag/v2.14.0), verify its SHA-256 checksum and detached signature against the release manifest, extract it, and put `zepa` on your `PATH`.
+Download the Linux or Windows archive from the [v2.14.0 release](https://github.com/hidecard/zepa/releases/tag/v2.14.0), verify it against its per-archive `.sha256` file, extract it, and put `zepa` on your `PATH`. **macOS is pending:** v2.14.0 has no macOS archive, code signatures, or release manifest yet — there is nothing to verify a signature against in this release.
 
 | Platform | Archive |
 | --- | --- |
@@ -63,12 +63,7 @@ cd zepa
 bash install.sh
 zepa --version
 
-# macOS (ARM64)
-tar -xzf zepa-2.14.0-macos-arm64.tar.gz
-cd zepa
-chmod +x install.sh
-./install.sh
-zepa --version
+# macOS (ARM64) — pending, no v2.14.0 archive yet; build from source for now.
 ```
 
 ```bat
@@ -109,7 +104,7 @@ Projects are simple and user-managed — there is no hidden registry. A typical 
 
 - **Readable syntax** — functions, classes, modules, and control flow (`if` / `elif` / `else`, loops, `try` / `except`) that read close to plain English.
 - **Static checking** — type inference and clear, actionable diagnostics from `zepa check`.
-- **Web-native** — routes, middleware, and UI support for building web apps in `.zp` files.
+- **Web-native** — routes, middleware, and UI support for building web apps in `.zp` files. Note: `http_serve` (serving HTTP from the CLI) is on `master` for v2.15 and is **not** in the v2.14.0 release.
 - **Data builtins** — capability-gated, workspace-confined SQLite builtins (`db_open` / `db_exec` / `db_query` / `db_close`) and `constant_time_equals` for safe comparisons.
 - **AI-friendly tooling** — deterministic formatting (`zepa fmt`), tests (`zepa test`), and machine-readable output for AI coding tools.
 
@@ -130,8 +125,8 @@ Projects are simple and user-managed — there is no hidden registry. A typical 
 | Show version | `zepa --version` |
 
 ## Packages and registry
-
-The package registry went live on 2026-12-26. The index is at <https://zepalang-dev.github.io/zepa-packages/index.json> and the registry repository is [ZepaLang-Dev/zepa-packages](https://github.com/ZepaLang-Dev/zepa-packages).
+The package registry is live. The index is at https://zepalang-dev.github.io/zepa-packages/index.json and the registry repository is [ZepaLang-Dev/zepa-packages](https://github.com/ZepaLang-Dev/zepa-packages).
+- **79 official packages** are registered in the live index (validate registry CI green), including `test`, `json`, `log`, `sqlite`, `jwt`, `env`, `datetime`, `csv`, `http`, `markdown`, and `web` **0.2.0** (the Zepa Web framework package).
 
 - **79 official packages** are registered in the live index (validate registry CI green), including `test`, `json`, `log`, `sqlite`, `jwt`, `env`, `datetime`, `csv`, `http`, and `markdown`. Listing does not mean every package is feature-complete; resolver/semver work remains partial and `self_hosted=false` (the native CLI is Rust-hosted, not self-hosted).
 - Packages ship as checksum-verified `.zpkg` artifacts; `zepa add json` works today.
@@ -142,12 +137,13 @@ Package guide: [docs/PACKAGE_EN.md](docs/PACKAGE_EN.md) · [docs/PACKAGE_MM.md](
 
 ## SDKs and editor
 
-The SDKs (v0.2.0) wrap the `zepa` CLI — install the CLI first; the SDKs do not bundle the binary.
-
-| Ecosystem | Install |
-| --- | --- |
+The published SDKs (v0.2.0) wrap the `zepa` CLI — install the CLI first; the SDKs do not bundle the binary. SDKs v0.3.0 are in the repo, not yet published.
 | JavaScript / TypeScript | `npm install @zepalang/sdk` |
 | Python | `pip install zepa-sdk` |
+| Rust | `cargo add zepa-sdk` |
+| Go | `go get github.com/ZepaLang-Dev/zepa-sdk-go` |
+| VS Code | ZepaLang extension — Marketplace v0.3.0 (v0.3.1 in repo, pending publish; extension ID unchanged from the Zap era) |
+| Browser | Zepa Studio — 88 mirror entries, WASM pinned to v2.14.0 |
 | Rust | `cargo add zepa-sdk` |
 | VS Code | [Zepalang extension](https://marketplace.visualstudio.com/items?itemName=Arkaryan.zaplang-support) (extension ID unchanged from the Zap era) |
 | Browser | [Zepa Studio](https://zepalang-dev.github.io/zepa-studio/) |
