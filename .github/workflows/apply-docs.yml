@@ -16,8 +16,32 @@ jobs:
         run: |
           unzip -o docs-patches-dec30.zip -d /tmp/p
           F=$(find /tmp/p -iname "*$P*" | head -1); echo $F; cat "$F"
-          if git apply --check -v "$F"; then git apply -v "$F"; else git apply --reject "$F" || true; git status --porcelain; exit 1; fi
+          if git apply --check -v "$F"; then git apply -v "$F"; else python3 - "$F" <<'PY'
+          import sys,re,pathlib
+          txt=pathlib.Path(sys.argv[1]).read_text()
+          parts=re.split(r'^--- a/(.+)\n\+\+\+ b/(.+)$',txt,flags=re.M)
+          ok=len(parts)>1
+          for i in range(1,len(parts),3):
+            path=parts[i+1].strip(); body=parts[i+2]; p=pathlib.Path(path)
+            content=p.read_text() if p.exists() else ''
+            for h in re.split(r'^@@.*@@.*$',body,flags=re.M)[1:]:
+              old=[]; new=[]
+              for line in h.splitlines():
+                if line.startswith('-'): old.append(line[1:])
+                elif line.startswith('+'): new.append(line[1:])
+                elif line.startswith(' '): old.append(line[1:]); new.append(line[1:])
+              o='\n'.join(old); n='\n'.join(new)
+              if o and o in content:
+                content=content.replace(o,n,1); print('OK',path,old[0][:70])
+              elif o and not n and (o+'\n') in content:
+                content=content.replace(o+'\n','',1); print('OKDEL',path)
+              else:
+                print('MISS',path,repr(o[:300])); ok=False
+            p.parent.mkdir(parents=True,exist_ok=True); p.write_text(content)
+          print('ALL_OK',ok); sys.exit(0 if ok else 1)
+          PY
+          fi
           rm docs-patches-dec30.zip
           git config user.name 'Arkar Yan'; git config user.email 'hidecard@users.noreply.github.com'
-          git add -A; git reset -q -- .github/workflows/apply-docs.yml
+          git add -A; git reset -q -- .github/workflows/apply-docs.yml; git status --porcelain
           git commit -m 'docs: update documentation'; git push
