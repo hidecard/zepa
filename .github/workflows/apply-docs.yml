@@ -1,0 +1,23 @@
+name: apply-docs
+on:
+  workflow_dispatch:
+    inputs:
+      patch:
+        required: true
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          P: ${{ inputs.patch }}
+        run: |
+          unzip -o docs-patches-dec30.zip -d /tmp/p
+          F=$(find /tmp/p -iname "*$P*" | head -1); echo $F; cat "$F"
+          if git apply --check -v "$F"; then git apply -v "$F"; else git apply --reject "$F" || true; git status --porcelain; exit 1; fi
+          rm docs-patches-dec30.zip
+          git config user.name 'Arkar Yan'; git config user.email 'hidecard@users.noreply.github.com'
+          git add -A; git reset -q -- .github/workflows/apply-docs.yml
+          git commit -m 'docs: update documentation'; git push
