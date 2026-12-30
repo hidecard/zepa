@@ -8,7 +8,7 @@
 
 | Audience | Start here | Continue with |
 |---|---|---|
-| New learner | [Simple examples](SIMPLE_EXAMPLES_EN.md) | [Language Guide](LEARN_ZEPA_EN.md), [Usage guide](USAGE_EN.md), [Syntax reference](SYNTAX_GUIDE_EN.md), [examples](../examples) |
+| New learner | [Simple examples](SIMPLE_EXAMPLES_EN.md) | [Language Guide](LEARN_ZEPA_EN.md), [Glossary](glossary.md), [Usage guide](USAGE_EN.md), [Syntax reference](SYNTAX_GUIDE_EN.md), [examples](../examples) |
 | Language user | [Syntax reference](SYNTAX_GUIDE_EN.md) | [Language specification](LANGUAGE_SPEC_EN.md), [type-check matrix](TYPECHECK_CONFORMANCE_MATRIX_EN.md) |
 | Package author | [Package guide](PACKAGE_EN.md) | [Stdlib index](STDLIB_INDEX_EN.md), [registry/authentication contract](REGISTRY_AUTH_EN.md) |
 | Framework contributor | [Framework guide](FRAMEWORK_EN.md) | [Zepa-first Web guide](ZEPA_WEB_NATIVE_EN.md), [Web Framework guide](WEB_FRAMEWORK_EN.md), [frontend integration guide](FRONTEND_INTEGRATION_EN.md), [production deployment](PRODUCTION_DEPLOYMENT_EN.md), [database operations](DATABASE_PRODUCTION_EN.md), [OAuth2/JWT authentication](AUTH_OAUTH2_JWT_EN.md), [load/chaos testing](LOAD_CHAOS_TESTING_EN.md), [zepa-host adapter](ZEPA_HOST_EN.md), [zepa-host quickstart](ZEPA_HOST_QUICKSTART_EN.md), [Framework starters](../frameworks), [ecosystem roadmap](ECOSYSTEM.md), [package guide](PACKAGE_EN.md) |
