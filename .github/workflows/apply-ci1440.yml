@@ -1,0 +1,64 @@
+name: apply-ci1440 (temp)
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - name: Apply-check and apply patch, skipping already-applied hunks
+        run: |
+          echo "== git apply --check (whole patch) =="
+          git apply --check .ci-staging/ci1440-fix.patch && echo "whole patch applies cleanly" || echo "whole patch does not apply cleanly; falling back to per-file/per-hunk"
+          python3 - <<'PY'
+          import subprocess, sys, re
+          patch = open('.ci-staging/ci1440-fix.patch').read()
+          sections = [s for s in re.split(r'(?m)(?=^diff --git )', patch) if s.strip()]
+          def check(p, rev=False):
+              args = ['git','apply','--check'] + (['-R'] if rev else []) + ['-']
+              return subprocess.run(args, input=p.encode()).returncode == 0
+          def apply(p):
+              subprocess.run(['git','apply','-'], input=p.encode(), check=True)
+          applied = skipped = 0
+          for sec in sections:
+              name = sec.splitlines()[0]
+              if check(sec):
+                  apply(sec); applied += 1; print('applied', name); continue
+              if check(sec, True):
+                  skipped += 1; print('already applied, skipped', name); continue
+              header, hunks, cur = [], [], None
+              for ln in sec.splitlines(True):
+                  if ln.startswith('@@ '):
+                      if cur: hunks.append(cur)
+                      cur = [ln]
+                  elif cur is None:
+                      header.append(ln)
+                  else:
+                      cur.append(ln)
+              if cur: hunks.append(cur)
+              header = [l for l in header if not l.startswith('index ')]
+              print('partial, hunk-level', name, len(hunks), 'hunks')
+              for h in hunks:
+                  mini = ''.join(header + h)
+                  if check(mini):
+                      apply(mini); applied += 1; print(' hunk applied', h[0].strip())
+                  elif check(mini, True):
+                      skipped += 1; print(' hunk already applied, skipped', h[0].strip())
+                  else:
+                      print('ERROR hunk neither applies nor reverse-applies', name, h[0]); sys.exit(1)
+          print(f'done applied={applied} skipped={skipped}')
+          PY
+          git diff --stat
+      - name: Bot commit and push to master
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- ':!.ci-staging' ':!.github/workflows/apply-ci1440.yml'
+          git diff --cached --stat
+          if git diff --cached --quiet; then echo "Nothing to commit (already applied)"; exit 0; fi
+          git commit -m "fix(ci): fmt + VSCode grammar 11 builtins (CI 1440) [skip ci]"
+          git push origin HEAD:master
