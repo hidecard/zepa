@@ -1,0 +1,44 @@
+name: apply-batch3
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - name: Apply staged batch3 patch and push
+        run: |
+          set -euo pipefail
+          echo "HEAD before: $(git rev-parse HEAD)"
+          git merge-base --is-ancestor 9e88595 HEAD
+          test -f .ci-staging/batch3-project.patch
+          sha256sum .ci-staging/batch3-project.patch
+          wc -c .ci-staging/batch3-project.patch
+          if git apply --check .ci-staging/batch3-project.patch; then
+            echo "apply mode: plain (apply-check passed)"
+            git apply .ci-staging/batch3-project.patch
+          else
+            echo "plain apply-check failed; trying 3way"
+            git apply --3way .ci-staging/batch3-project.patch
+          fi
+          if [ -n "$(git ls-files -u)" ]; then
+            echo "unmerged entries after apply:"
+            git ls-files -u
+            exit 1
+          fi
+          git status --porcelain
+          git add -A -- ':!.ci-staging' ':!.github/workflows/apply-batch3.yml'
+          git diff --cached --stat
+          if git diff --cached --quiet; then
+            echo "no changes staged; refusing empty commit"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "batch3 project core: new/init/check[dir]/build[dir]/lock/install/clean in seed (offline) [skip ci]"
+          echo "HEAD after: $(git rev-parse HEAD)"
+          git push origin HEAD:master
