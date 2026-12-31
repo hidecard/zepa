@@ -41,10 +41,16 @@ jobs:
                 return 1
               fi
             }
-            replace_exact bootstrap/b4/c_backend.zp 'Rust reference evaluator (native/src/evaluator.rs process_run):' 'Rust reference evaluator (evaluator.rs process_run):'
+            if grep -Fq 'native/src' bootstrap/b4/c_backend.zp; then
+              replace_exact bootstrap/b4/c_backend.zp 'Rust reference evaluator (native/src/evaluator.rs process_run):' 'Rust reference evaluator (evaluator.rs process_run):'
+            else
+              echo "c_backend.zp already has no native/src reference; hunk already clean on master"
+            fi
             replace_exact bootstrap/b4/seed_project.zp '# (native/src/cli.rs + native/src/project.rs + native/src/new_project.rs' '# (reference cli.rs + project.rs + new_project.rs'
             replace_exact bootstrap/b4/seed_project.zp '# Mirrors native/src/project.rs + lib.rs manifest_value exactly,' '# Mirrors reference project.rs + lib.rs manifest_value exactly,'
           fi
+          echo "Remaining native/src in patched files:"
+          grep -n 'native/src' bootstrap/b4/c_backend.zp bootstrap/b4/seed_project.zp || echo "none"
           git add -A
           git status --short
           git diff --cached
