@@ -154,7 +154,7 @@ SDKs (v0.3.0) များသည် `zepa` CLI ကို wrap လုပ်ထာ
 
 SDK source နှင့် releases: [ZepaLang-Dev/zepa-sdk](https://github.com/ZepaLang-Dev/zepa-sdk)။
 
-AI agent tooling: [ZepaLang-Dev/zepa-skills](https://github.com/ZepaLang-Dev/zepa-skills) — Claude Code, Codex, Cursor အတွက် Agent Skills + MCP server (v0.2.0)။
+AI agent tooling: [ZepaLang-Dev/zepa-skills](https://github.com/ZepaLang-Dev/zepa-skills) — Claude Code, Codex, Cursor အတွက် Agent Skills + MCP server (v0.3.0)။
 
 ## Documentation
 
