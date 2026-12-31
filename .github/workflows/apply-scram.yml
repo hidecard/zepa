@@ -12,24 +12,32 @@ jobs:
           fetch-depth: 0
       - name: Apply staged patch
         run: |
-          set -euo pipefail
+          set -uo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           echo "HEAD before: $(git rev-parse HEAD)"
-          test -f .ci-staging/scram/PATCH.diff
+          test -f .ci-staging/scram/PATCH.diff || exit 1
           wc -c .ci-staging/scram/PATCH.diff
           git apply --stat .ci-staging/scram/PATCH.diff
           files=$(git apply --numstat .ci-staging/scram/PATCH.diff | wc -l)
           echo "patch files: $files"
-          test "$files" -eq 13
+          test "$files" -eq 13 || exit 1
           if git apply --numstat .ci-staging/scram/PATCH.diff | cut -f3- | grep -q '^\.github/workflows/'; then echo 'patch touches workflows; aborting'; exit 1; fi
-          git apply --check --whitespace=nowarn .ci-staging/scram/PATCH.diff
-          echo 'apply-check ok'
-          git apply --whitespace=nowarn .ci-staging/scram/PATCH.diff
+          git apply --check --whitespace=nowarn .ci-staging/scram/PATCH.diff || echo 'plain apply-check failed as above; trying 3-way'
+          if ! git apply --3way --whitespace=nowarn .ci-staging/scram/PATCH.diff; then
+            echo '3-way apply reported conflicts:'
+            git status --short
+            git diff --name-only --diff-filter=U
+            for f in $(git diff --name-only --diff-filter=U); do echo "=== $f"; head -n 120 "$f"; done
+            exit 1
+          fi
+          echo '3-way apply ok'
+          test -z "$(git diff --name-only --diff-filter=U)" || { echo unmerged; git status --short; exit 1; }
           rm -rf .ci-staging/scram
           git add -A
           git status --short
           git diff --cached --stat
-          git commit -m "feat(crypto): binary SCRAM helpers sha256_b64/hmac/pbkdf2/xor/sha1_b64 (drivers not live) [skip ci]"
-          git push origin HEAD:master
+          git diff --cached -- CHANGELOG.md CHANGELOG.my.md
+          git commit -m "feat(crypto): binary SCRAM helpers sha256_b64/hmac/pbkdf2/xor/sha1_b64 (drivers not live) [skip ci]" || exit 1
+          git push origin HEAD:master || exit 1
           echo "HEAD after: $(git rev-parse HEAD)"
