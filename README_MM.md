@@ -149,7 +149,7 @@ SDKs (v0.3.0) များသည် `zepa` CLI ကို wrap လုပ်ထာ
 | JavaScript / TypeScript | `npm install @zepalang/sdk` |
 | Python | `pip install zepa-sdk` |
 | Rust | `cargo add zepa-sdk` |
-| VS Code | [Zepalang extension](https://marketplace.visualstudio.com/items?itemName=Arkaryan.zaplang-support) (extension ID သည် Zap ခေတ်ကအတိုင်း မပြောင်းပါ) |
+| VS Code | [Zepalang extension](https://marketplace.visualstudio.com/items?itemName=Arkaryan.zaplang-support) — Marketplace v0.3.1 live (extension ID သည် Zap ခေတ်ကအတိုင်း မပြောင်းပါ) |
 | Browser | [Zepa Studio](https://zepalang-dev.github.io/zepa-studio/) |
 
 SDK source နှင့် releases: [ZepaLang-Dev/zepa-sdk](https://github.com/ZepaLang-Dev/zepa-sdk)။
