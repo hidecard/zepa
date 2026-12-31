@@ -4489,11 +4489,7 @@ mod package_command_tests {
         )
         .is_ok());
         // Prefixed package functions are not the builtin.
-        assert!(scan_publish_capabilities(
-            "let h = web_password_hash(pw)\n",
-            &none,
-        )
-        .is_ok());
+        assert!(scan_publish_capabilities("let h = web_password_hash(pw)\n", &none,).is_ok());
         // No implication: filesystem:write does not cover read_text,
         // matching registry tools/validate.py.
         assert!(scan_publish_capabilities(
