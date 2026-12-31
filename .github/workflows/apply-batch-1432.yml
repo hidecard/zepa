@@ -1,0 +1,92 @@
+name: Apply batch 1432 (temp)
+"on": workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - name: Apply-check and apply staged patches
+        run: |
+          set -uo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo "base: $(git rev-parse HEAD)"
+          CI_PATCH=.ci-staging/ci1432/ci1432-fix.patch
+          DB_PATCH=.ci-staging/db/PATCH.diff
+          RT_PATCH=.ci-staging/runtime/PATCH.diff
+          ls -l "$CI_PATCH" "$DB_PATCH" "$RT_PATCH" || fail "staged patch missing"
+          sha256sum "$CI_PATCH" "$DB_PATCH" "$RT_PATCH"
+          echo "== apply-check ci1432 (excluding workflow file, done via web UI) =="
+          git apply --check --exclude=.github/workflows/ci.yml "$CI_PATCH" || fail "ci1432 apply-check failed"
+          echo "== apply-check db-handles =="
+          DB_MODE=full
+          if git apply --check "$DB_PATCH"; then
+            echo "db-handles full apply-check OK"
+          else
+            echo "db-handles full check failed; trying excluding CHANGELOG files (trivial context drift)"
+            git apply --check --exclude=CHANGELOG.md --exclude=CHANGELOG_EN.md --exclude=CHANGELOG_MM.md "$DB_PATCH" || fail "db-handles apply-check failed even excluding CHANGELOGs"
+            DB_MODE=exclude-changelogs
+          fi
+          echo "== apply-check runtime vs current master =="
+          if git apply --check "$RT_PATCH"; then
+            echo "runtime apply-check OK vs base"
+          else
+            echo "runtime apply-check vs base failed; will try after db-handles, then --3way"
+          fi
+          echo "== apply ci1432 (script only; ci.yml via web UI separately) =="
+          git apply --exclude=.github/workflows/ci.yml "$CI_PATCH" || fail "ci1432 apply failed"
+          echo "== apply db-handles (mode=$DB_MODE) =="
+          if [ "$DB_MODE" = full ]; then
+            git apply "$DB_PATCH" || fail "db-handles apply failed"
+          else
+            git apply --exclude=CHANGELOG.md --exclude=CHANGELOG_EN.md --exclude=CHANGELOG_MM.md "$DB_PATCH" || fail "db-handles apply (excl changelogs) failed"
+            python3 - <<'PY'
+          line = "- TCP connection handles: tcp_open/tcp_send/tcp_send_b64/tcp_recv/tcp_recv_b64/tcp_close (network capability, bounded, no TLS v1); drivers not live yet."
+          for path in ["CHANGELOG.md", "CHANGELOG_EN.md", "CHANGELOG_MM.md"]:
+              try:
+                  text = open(path, encoding="utf-8").read()
+              except FileNotFoundError:
+                  print(f"skip missing {path}")
+                  continue
+              if "tcp_open/tcp_send" in text:
+                  print(f"entry already present in {path}")
+                  continue
+              lines = text.splitlines()
+              for i, l in enumerate(lines):
+                  if "[Unreleased]" in l:
+                      lines.insert(i + 1, "")
+                      lines.insert(i + 2, line)
+                      break
+              else:
+                  lines.append("")
+                  lines.append(line)
+              open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+              print(f"appended entry under [Unreleased] in {path}")
+          PY
+          fi
+          echo "== apply runtime (after db-handles; project.rs touched by both) =="
+          if git apply --check "$RT_PATCH" && git apply "$RT_PATCH"; then
+            echo "runtime applied cleanly"
+          else
+            echo "runtime clean apply failed; trying --3way"
+            git apply --3way "$RT_PATCH" || fail "runtime --3way apply failed"
+          fi
+          UNMERGED=$(git diff --name-only --diff-filter=U)
+          [ -z "$UNMERGED" ] || fail "unmerged paths remain: $UNMERGED"
+          if grep -rn '^<<<<<<< ' native/src/project.rs native/src/registry.rs 2>/dev/null; then fail "conflict markers in runtime files"; fi
+          git rm -r --quiet .ci-staging || fail "removing staging failed"
+          git add -A
+          echo "== staged files =="
+          git diff --cached --name-only
+          if git diff --cached --name-only | grep -q '^\.github/workflows/'; then fail "workflow file in bot commit; refusing"; fi
+          git diff --cached --stat
+          git commit -m "feat: TCP connection handles + crypto permission + Windows fixpoint path fix (CI #1432)" -m "ci.yml hunk applied separately via web UI (bot cannot push workflow files). TCP drivers not live yet. [skip ci]" || fail "commit failed"
+          echo "new commit: $(git rev-parse HEAD)"
+          git push origin HEAD:master || fail "push to master failed"
+          echo "pushed: $(git rev-parse HEAD)"
