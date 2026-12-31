@@ -8,7 +8,7 @@ on:
         options: [check, apply]
 permissions:
   contents: write
-    workflows: write
+  workflows: write
 jobs:
   apply:
     runs-on: ubuntu-latest
