@@ -16,35 +16,32 @@ jobs:
           pip install -q pyyaml
           python3 - <<'PY'
           import sys
+          d = chr(36)
           p = '.github/workflows/ci.yml'
           L = open(p).read().splitlines()
           def find(sub, start=0):
               for i in range(start, len(L)):
                   if sub in L[i]: return i
               sys.exit('not found: ' + sub)
-          # tier input after include_macos default
           i = find('include_macos:')
           j = find('default: false', i)
           if 'tier:' not in '\n'.join(L[j:j+4]):
               L[j+1:j+1] = ['      tier:', '        description: "CI tier: fast (quality only), standard, full"', '        type: choice', '        options: [fast, standard, full]', '        default: standard']
-          # concurrency
-          i = find('group: ${{ github.workflow }}')
-          L[i] = '  group: ${{ github.workflow }}-${{ github.ref }}'
+          i = find('concurrency:')
+          i = find('group:', i)
+          L[i] = '  group: ' + d + '{{ github.workflow }}-' + d + '{{ github.ref }}'
           i = find('cancel-in-progress:', i)
-          L[i] = "  cancel-in-progress: ${{ github.event_name != 'schedule' }}"
-          # remove duplicate check steps
+          L[i] = '  cancel-in-progress: ' + d + "{{ github.event_name != 'schedule' }}"
           def remove_step(name):
               i = find('- name: ' + name)
               indent = L[i][:len(L[i])-len(L[i].lstrip())]
               j = i + 1
               while j < len(L):
                   s = L[j]
-                  if s.strip() and not s.startswith(indent + ' '):
-                      break
-                  if s.startswith(indent + '- name:'):
-                      break
+                  if s.strip() and not s.startswith(indent + ' '): break
+                  if s.startswith(indent + '- name:'): break
                   j += 1
-              print('removing', name, i, j, L[i:j])
+              print('removing', name, L[i:j])
               del L[i:j]
           remove_step('Check Rust workspace')
           remove_step('Check workspace tests compile')
@@ -52,37 +49,31 @@ jobs:
           i = find('- name: Clippy')
           indent = L[i][:len(L[i])-len(L[i].lstrip())]
           L[i:i] = [indent + '# Clippy --all-targets already type-checks the workspace and tests (Tier A: drop', indent + '# the duplicate cargo check steps that preceded it).']
-          # gcc assert instead of apt install
           i = find('apt-get install -y gcc')
           print('gcc line', L[i])
           L[i] = L[i].split('run:')[0] + 'run: cc --version'
-          # seed upload gate + retention 1
           i = find('- name: Upload Zepa-produced seed artifacts')
           j = find('if: always()', i)
           ind = L[j][:len(L[j])-len(L[j].lstrip())]
-          L[j:j+1] = [ind + 'if: >-', ind + "  always() &&", ind + "  (github.event_name != 'workflow_dispatch' || inputs.tier == 'full')"]
+          L[j:j+1] = [ind + 'if: >-', ind + '  always() &&', ind + "  (github.event_name != 'workflow_dispatch' || inputs.tier == 'full')"]
           j = find('if-no-files-found:', i)
           ind = L[j][:len(L[j])-len(L[j].lstrip())]
           if 'retention-days' not in L[j+1]:
               L[j+1:j+1] = [ind + 'retention-days: 1']
-          # retention 14 for other uploads lacking it
-          n = 0
-          i = 0
+          n = 0; i = 0
           while i < len(L):
               if 'if-no-files-found:' in L[i] and 'retention-days' not in L[i+1]:
                   ind = L[i][:len(L[i])-len(L[i].lstrip())]
                   L[i+1:i+1] = [ind + 'retention-days: 14']; n += 1
               i += 1
           print('retention14 inserted', n)
-          # job ifs
-          def job_if(job, cond_lines):
+          def job_if(job, cond):
               i = find('  ' + job + ':')
               j = find('    if:', i)
               k = j + 1
-              while k < len(L) and L[k].startswith('      '):
-                  k += 1
+              while k < len(L) and L[k].startswith('      '): k += 1
               print(job, 'old if', L[j:k])
-              L[j:k] = ['    if: >-'] + ['      ' + c for c in cond_lines]
+              L[j:k] = ['    if: >-'] + ['      ' + c for c in cond]
           job_if('b4-platform-evidence', ["github.event_name != 'workflow_dispatch' ||", "inputs.tier == 'full' ||", "(inputs.tier == 'standard' && inputs.include_macos)"])
           job_if('b4-c-backend-cross-platform', ["github.event_name != 'workflow_dispatch' ||", "inputs.tier != 'fast'"])
           open(p, 'w').write('\n'.join(L) + '\n')
