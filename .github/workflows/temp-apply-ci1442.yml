@@ -23,9 +23,31 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           cp .ci-staging/ci1442-production-dependency-boundary.patch /tmp/ci1442.patch
           git rm -r .ci-staging
-          git apply --3way --whitespace=fix /tmp/ci1442.patch
+          if git apply --3way --whitespace=fix /tmp/ci1442.patch; then
+            echo "git apply succeeded"
+          else
+            echo "git apply failed; applying exact replacements from patch"
+            git checkout -- bootstrap/b4/c_backend.zp bootstrap/b4/seed_project.zp || true
+            replace_exact() {
+              file="$1"; old="$2"; new="$3"
+              echo "CHECK $file old=$(grep -F -c "$old" "$file" || true) new=$(grep -F -c "$new" "$file" || true)"
+              if grep -Fq "$old" "$file"; then
+                sed -i "s|$old|$new|" "$file"
+              elif grep -Fq "$new" "$file"; then
+                echo "already applied in $file"
+              else
+                echo "NOT FOUND in $file: $old"
+                grep -nE 'evaluator[.]rs|cli[.]rs|new_project[.]rs|manifest_value|native/src' "$file" || true
+                return 1
+              fi
+            }
+            replace_exact bootstrap/b4/c_backend.zp 'Rust reference evaluator (native/src/evaluator.rs process_run):' 'Rust reference evaluator (evaluator.rs process_run):'
+            replace_exact bootstrap/b4/seed_project.zp '# (native/src/cli.rs + native/src/project.rs + native/src/new_project.rs' '# (reference cli.rs + project.rs + new_project.rs'
+            replace_exact bootstrap/b4/seed_project.zp '# Mirrors native/src/project.rs + lib.rs manifest_value exactly,' '# Mirrors reference project.rs + lib.rs manifest_value exactly,'
+          fi
           git add -A
           git status --short
+          git diff --cached
           if git diff --cached --quiet; then echo "No changes"; exit 1; fi
           git commit -m "fix: production dependency boundary (CI 1442) [skip ci]"
           git push origin HEAD:master
