@@ -72,7 +72,7 @@ jobs:
                   if 'retention-days' not in L[j+1]:
                       L[j+1:j+1] = [ind + 'retention-days: 1']; print('seed retention 1')
           n = 0; i = 0
-          while i < len(L):
+          while i < len(L) - 1:
               if 'if-no-files-found:' in L[i] and 'retention-days' not in L[i+1]:
                   ind = L[i][:len(L[i])-len(L[i].lstrip())]
                   L[i+1:i+1] = [ind + 'retention-days: 14']; n += 1
