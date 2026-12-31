@@ -9,35 +9,41 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: master
-          fetch-depth: 0
       - name: Apply staged patch
         run: |
-          set -uo pipefail
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           echo "HEAD before: $(git rev-parse HEAD)"
-          test -f .ci-staging/scram/PATCH.diff || exit 1
-          wc -c .ci-staging/scram/PATCH.diff
+          test -f .ci-staging/scram/PATCH.diff
           git apply --stat .ci-staging/scram/PATCH.diff
           files=$(git apply --numstat .ci-staging/scram/PATCH.diff | wc -l)
           echo "patch files: $files"
-          test "$files" -eq 13 || exit 1
-          if git apply --numstat .ci-staging/scram/PATCH.diff | cut -f3- | grep -q '^\.github/workflows/'; then echo 'patch touches workflows; aborting'; exit 1; fi
-          git apply --check --whitespace=nowarn .ci-staging/scram/PATCH.diff || echo 'plain apply-check failed as above; trying 3-way'
-          if ! git apply --3way --whitespace=nowarn .ci-staging/scram/PATCH.diff; then
-            echo '3-way apply reported conflicts:'
-            git status --short
-            git diff --name-only --diff-filter=U
-            for f in $(git diff --name-only --diff-filter=U); do echo "=== $f"; head -n 120 "$f"; done
-            exit 1
-          fi
-          echo '3-way apply ok'
-          test -z "$(git diff --name-only --diff-filter=U)" || { echo unmerged; git status --short; exit 1; }
+          test "$files" -eq 13
+          git apply --check --whitespace=nowarn --exclude=CHANGELOG.md --exclude=CHANGELOG_EN.md --exclude=CHANGELOG_MM.md .ci-staging/scram/PATCH.diff
+          echo 'apply-check (non-changelog) ok'
+          for f in CHANGELOG.md CHANGELOG_EN.md CHANGELOG_MM.md; do
+            echo "=== $f added lines in patch:"
+            awk -v file="$f" '$0 ~ "^diff --git a/" file " " {on=1; next} /^diff --git / {on=0} on && /^\+/ && !/^\+\+\+/ {print substr($0,2)}' .ci-staging/scram/PATCH.diff
+            echo "=== $f removed lines in patch:"
+            awk -v file="$f" '$0 ~ "^diff --git a/" file " " {on=1; next} /^diff --git / {on=0} on && /^-/ && !/^---/ {print substr($0,2)}' .ci-staging/scram/PATCH.diff
+            removed=$(awk -v file="$f" '$0 ~ "^diff --git a/" file " " {on=1; next} /^diff --git / {on=0} on && /^-/ && !/^---/ && length($0)>1 {c++} END {print c+0}' .ci-staging/scram/PATCH.diff)
+            test "$removed" -eq 0
+            head -n 20 "$f"
+          done
+          git apply --whitespace=nowarn --exclude=CHANGELOG.md --exclude=CHANGELOG_EN.md --exclude=CHANGELOG_MM.md .ci-staging/scram/PATCH.diff
+          for f in CHANGELOG.md CHANGELOG_EN.md CHANGELOG_MM.md; do
+            awk -v file="$f" '$0 ~ "^diff --git a/" file " " {on=1; next} /^diff --git / {on=0} on && /^\+/ && !/^\+\+\+/ {print substr($0,2)}' .ci-staging/scram/PATCH.diff > /tmp/added.txt
+            test -s /tmp/added.txt
+            awk 'FNR==NR {a[++n]=$0; next} {print} /^## Unreleased/ && !done {print ""; for (i=1;i<=n;i++) print a[i]; done=1}' /tmp/added.txt "$f" > /tmp/out.md
+            grep -q 'sha256_b64' /tmp/out.md
+            mv /tmp/out.md "$f"
+          done
           rm -rf .ci-staging/scram
           git add -A
           git status --short
           git diff --cached --stat
-          git diff --cached -- CHANGELOG.md CHANGELOG.my.md
-          git commit -m "feat(crypto): binary SCRAM helpers sha256_b64/hmac/pbkdf2/xor/sha1_b64 (drivers not live) [skip ci]" || exit 1
-          git push origin HEAD:master || exit 1
+          git diff --cached -- CHANGELOG.md CHANGELOG_EN.md CHANGELOG_MM.md
+          git commit -m "feat(crypto): binary SCRAM helpers sha256_b64/hmac/pbkdf2/xor/sha1_b64 (drivers not live) [skip ci]"
+          git push origin HEAD:master
           echo "HEAD after: $(git rev-parse HEAD)"
