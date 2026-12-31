@@ -22,19 +22,25 @@ jobs:
           def find(sub, start=0):
               for i in range(start, len(L)):
                   if sub in L[i]: return i
-              sys.exit('not found: ' + sub)
-          print([l.strip() for l in L if '- name:' in l and ('Check' in l or 'Clippy' in l)])
-          i = find('include_macos:')
-          j = find('default: false', i)
+              return -1
+          def req(sub, start=0):
+              i = find(sub, start)
+              if i < 0: sys.exit('not found: ' + sub)
+              return i
+          i = req('include_macos:')
+          j = req('default: false', i)
           if 'tier:' not in '\n'.join(L[j:j+4]):
               L[j+1:j+1] = ['      tier:', '        description: "CI tier: fast (quality only), standard, full"', '        type: choice', '        options: [fast, standard, full]', '        default: standard']
-          i = find('concurrency:')
-          i = find('group:', i)
+              print('tier added')
+          i = req('concurrency:')
+          i = req('group:', i)
           L[i] = '  group: zepa-ci-' + d + '{{ github.workflow }}-' + d + '{{ github.ref }}'
-          i = find('cancel-in-progress:', i)
+          i = req('cancel-in-progress:', i)
           L[i] = '  cancel-in-progress: ' + d + "{{ github.event_name != 'schedule' }}"
           def remove_by_run(cmd):
               r = find(cmd)
+              if r < 0:
+                  print('skip absent', cmd); return
               i = r
               while '- name:' not in L[i]: i -= 1
               indent = L[i][:len(L[i])-len(L[i].lstrip())]
@@ -44,26 +50,27 @@ jobs:
                   if s.strip() and not s.startswith(indent + ' '): break
                   if s.startswith(indent + '- name:'): break
                   j += 1
-              print('removing', L[i:j])
-              del L[i:j]
+              print('removing', L[i:j]); del L[i:j]
           remove_by_run('cargo check --workspace --all-targets')
           remove_by_run('cargo check --workspace --tests')
           remove_by_run('cargo check -p zepa-host')
-          i = find('Clippy')
-          while '- name:' not in L[i]: i -= 1
-          indent = L[i][:len(L[i])-len(L[i].lstrip())]
-          L[i:i] = [indent + '# Clippy --all-targets already type-checks the workspace and tests (Tier A: drop', indent + '# the duplicate cargo check steps that preceded it).']
           i = find('apt-get install -y gcc')
-          print('gcc line', L[i])
-          L[i] = L[i].split('run:')[0] + 'run: cc --version'
+          if i >= 0:
+              L[i] = L[i].split('run:')[0] + 'run: cc --version'; print('gcc assert')
+          else:
+              print('skip gcc, cc lines:', [l.strip() for l in L if 'cc --version' in l or 'gcc' in l][:10])
           i = find('Upload Zepa-produced seed artifacts')
-          j = find('if: always()', i)
-          ind = L[j][:len(L[j])-len(L[j].lstrip())]
-          L[j:j+1] = [ind + 'if: >-', ind + '  always() &&', ind + "  (github.event_name != 'workflow_dispatch' || inputs.tier == 'full')"]
-          j = find('if-no-files-found:', i)
-          ind = L[j][:len(L[j])-len(L[j].lstrip())]
-          if 'retention-days' not in L[j+1]:
-              L[j+1:j+1] = [ind + 'retention-days: 1']
+          if i >= 0:
+              j = find('if: always()', i)
+              if j >= 0 and 'inputs.tier' not in '\n'.join(L[j:j+4]):
+                  ind = L[j][:len(L[j])-len(L[j].lstrip())]
+                  L[j:j+1] = [ind + 'if: >-', ind + '  always() &&', ind + "  (github.event_name != 'workflow_dispatch' || inputs.tier == 'full')"]
+                  print('seed gate added')
+              j = find('if-no-files-found:', i)
+              if j >= 0:
+                  ind = L[j][:len(L[j])-len(L[j].lstrip())]
+                  if 'retention-days' not in L[j+1]:
+                      L[j+1:j+1] = [ind + 'retention-days: 1']; print('seed retention 1')
           n = 0; i = 0
           while i < len(L):
               if 'if-no-files-found:' in L[i] and 'retention-days' not in L[i+1]:
@@ -73,10 +80,16 @@ jobs:
           print('retention14 inserted', n)
           def job_if(job, cond):
               i = find('  ' + job + ':')
+              if i < 0:
+                  print('skip job', job); return
               j = find('    if:', i)
+              if j < 0 or j > i + 12:
+                  print('no if for', job); return
               k = j + 1
               while k < len(L) and L[k].startswith('      '): k += 1
               print(job, 'old if', L[j:k])
+              if 'inputs.tier' in '\n'.join(L[j:k]):
+                  print('tier already'); return
               L[j:k] = ['    if: >-'] + ['      ' + c for c in cond]
           job_if('b4-platform-evidence', ["github.event_name != 'workflow_dispatch' ||", "inputs.tier == 'full' ||", "(inputs.tier == 'standard' && inputs.include_macos)"])
           job_if('b4-c-backend-cross-platform', ["github.event_name != 'workflow_dispatch' ||", "inputs.tier != 'fast'"])
