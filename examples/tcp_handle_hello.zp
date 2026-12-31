@@ -1,0 +1,12 @@
+# Multi-round Redis over a TCP connection handle: AUTH first, then a
+# separate PING round on the same connection. This is the shape
+# Postgres/MySQL/MongoDB auth needs (each reply decides the next
+# send); those drivers use tcp_send_b64/tcp_recv_b64 with
+# {"expect_bytes": n} header/body framing instead of text + idle.
+# Needs a Redis on 127.0.0.1:6379 (no TLS in v1: loopback/VPC only).
+let conn = tcp_open("127.0.0.1", 6379, {"timeout_ms": 5000})
+tcp_send(conn, "*2\r\n$4\r\nAUTH\r\n$6\r\nsecret\r\n")
+say tcp_recv(conn, {"idle_timeout_ms": 100})
+tcp_send(conn, "*1\r\n$4\r\nPING\r\n")
+say tcp_recv(conn, {"idle_timeout_ms": 100})
+say tcp_close(conn)

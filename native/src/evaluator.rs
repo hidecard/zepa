@@ -3665,10 +3665,11 @@ const MAX_TCP_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
 /// keep the connection open), `expect_bytes` (0 = off), and
 /// `shutdown_write` (default false). Unknown options are errors.
 ///
-/// Honest limits: one request/response per connection, no TLS (DB
-/// connections are loopback/VPC-trusted in v1), and multi-round auth
-/// (Postgres/MySQL/MongoDB SCRAM/handshake) needs connection handles,
-/// which are a later batch — one-shot covers Redis AUTH+commands
+/// Honest limits: one request/response per connection and no TLS (DB
+/// connections are loopback/VPC-trusted in v1). Multi-round auth
+/// (Postgres/MySQL/MongoDB SCRAM/handshake) uses the connection
+/// handles in `stdlib_tcp` (`tcp_open`/`tcp_send_b64`/
+/// `tcp_recv_b64`/`tcp_close`); one-shot covers Redis AUTH+commands
 /// pipelined in a single payload. Unlike `http_request`, private and
 /// loopback destinations are allowed by design (databases live there);
 /// the network capability gate is the control, and untrusted mode
@@ -3690,88 +3691,30 @@ fn tcp_exchange_guest_mode(
             args.len()
         ));
     }
-    let Value::Text(host) = &args[0] else {
-        return Err(format!("{name} expects a text host"));
+    let host = crate::stdlib_tcp::tcp_host_arg(name, &args[0])?;
+    let port = crate::stdlib_tcp::tcp_port_arg(name, &args[1])?;
+    let payload_bytes = crate::stdlib_tcp::tcp_payload_arg(name, &args[2], binary)?;
+    let parsed = crate::stdlib_tcp::tcp_options_arg(
+        name,
+        args.get(3),
+        &[
+            "timeout_ms",
+            "max_bytes",
+            "idle_timeout_ms",
+            "expect_bytes",
+            "read_until_close",
+            "shutdown_write",
+        ],
+        true,
+    )?;
+    let options = TcpExchangeOptions {
+        timeout: parsed.timeout,
+        max_bytes: parsed.max_bytes,
+        read_until_close: parsed.read_until_close,
+        idle_timeout: parsed.idle_timeout,
+        expect_bytes: parsed.expect_bytes,
+        shutdown_write: parsed.shutdown_write,
     };
-    if host.is_empty()
-        || host.len() > 253
-        || host.chars().any(|c| {
-            c.is_whitespace() || c.is_control() || matches!(c, '/' | '\\' | '@' | '[' | ']')
-        })
-    {
-        return Err(format!(
-            "{name} expects a bare host name or IP address (no scheme, brackets, or path)"
-        ));
-    }
-    let port = match &args[1] {
-        Value::Number(value) if (1..=u16::MAX as i64).contains(value) => *value as u16,
-        _ => return Err(format!("{name} expects a numeric port from 1 to 65535")),
-    };
-    let Value::Text(payload) = &args[2] else {
-        return Err(format!("{name} expects a text payload"));
-    };
-    let payload_bytes: Vec<u8> = if binary {
-        if payload.len() > MAX_TCP_PAYLOAD_BYTES * 4 / 3 + 4 {
-            return Err(format!(
-                "{name} payload exceeds the {MAX_TCP_PAYLOAD_BYTES} byte limit"
-            ));
-        }
-        let decoded = BASE64
-            .decode(payload)
-            .map_err(|_| format!("{name} payload is not valid base64"))?;
-        // One canonical spelling, same rule as base64url_decode.
-        if BASE64.encode(&decoded) != *payload {
-            return Err(format!("{name} payload is not canonical base64"));
-        }
-        decoded
-    } else {
-        payload.as_bytes().to_vec()
-    };
-    if payload_bytes.len() > MAX_TCP_PAYLOAD_BYTES {
-        return Err(format!(
-            "{name} payload exceeds the {MAX_TCP_PAYLOAD_BYTES} byte limit"
-        ));
-    }
-    let mut options = TcpExchangeOptions::default();
-    if let Some(options_value) = args.get(3) {
-        let Value::Map(fields) = options_value else {
-            return Err(format!("{name} options must be a map"));
-        };
-        for (key, value) in fields {
-            match (key.as_str(), value) {
-                ("timeout_ms", Value::Number(ms)) if (100..=60_000).contains(ms) => {
-                    options.timeout = Duration::from_millis(*ms as u64);
-                }
-                ("max_bytes", Value::Number(limit))
-                    if (1..=MAX_TCP_PAYLOAD_BYTES as i64).contains(limit) =>
-                {
-                    options.max_bytes = *limit as usize;
-                }
-                ("idle_timeout_ms", Value::Number(0)) => options.idle_timeout = None,
-                ("idle_timeout_ms", Value::Number(ms)) if (1..=60_000).contains(ms) => {
-                    options.idle_timeout = Some(Duration::from_millis(*ms as u64));
-                }
-                ("expect_bytes", Value::Number(count))
-                    if (0..=MAX_TCP_PAYLOAD_BYTES as i64).contains(count) =>
-                {
-                    options.expect_bytes = *count as usize;
-                }
-                ("read_until_close", Value::Bool(flag)) => options.read_until_close = *flag,
-                ("shutdown_write", Value::Bool(flag)) => options.shutdown_write = *flag,
-                (
-                    "timeout_ms" | "max_bytes" | "idle_timeout_ms" | "expect_bytes"
-                    | "read_until_close" | "shutdown_write",
-                    _,
-                ) => {
-                    return Err(format!("{name} option {key} has an invalid value"));
-                }
-                _ => return Err(format!("{name} unknown option: {key}")),
-            }
-        }
-    }
-    if options.expect_bytes > options.max_bytes {
-        return Err(format!("{name} expect_bytes must not exceed max_bytes"));
-    }
     let response = tcp_exchange_bounded(host, port, &payload_bytes, options)
         .map_err(|error| error.replacen("tcp_exchange:", &format!("{name}:"), 1))?;
     if binary {
@@ -4236,6 +4179,12 @@ pub(crate) fn direct_external_builtin_with_context(
         // ZEPA_UNTRUSTED=1 and the no-host build deny it fail-closed.
         require_capability("database access")?;
         return crate::stdlib_db::direct_db_builtin(name, args, context.as_deref()).map(Some);
+    }
+    if crate::stdlib_tcp::is_tcp_handle_builtin(name) {
+        // Guest TCP connection handles are a host network capability:
+        // ZEPA_UNTRUSTED=1 and the no-host build deny them fail-closed.
+        require_capability("network access")?;
+        return crate::stdlib_tcp::direct_tcp_builtin(name, args, context.as_deref()).map(Some);
     }
     match name {
         "url_parse" => {
@@ -11106,6 +11055,43 @@ let routes = [{"method": "GET", "path": "/", "handler": "home"}, {"method": "GET
         )
         .expect_err("silent peer must hit the deadline");
         assert!(timed_out.contains("deadline"), "{timed_out}");
+        server.join().unwrap();
+    }
+
+    /// Connection handles from a guest program: AUTH round, then a
+    /// separate PING round on the same connection (the multi-round
+    /// shape one-shot tcp_exchange cannot express), then close.
+    #[test]
+    fn tcp_handles_run_from_guest_program() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 4];
+            stream.read_exact(&mut request).unwrap();
+            assert_eq!(&request, b"AUTH");
+            stream.write_all(b"+OK\r\n").unwrap();
+            stream.read_exact(&mut request).unwrap();
+            assert_eq!(&request, b"PING");
+            stream.write_all(b"+PONG\r\n").unwrap();
+        });
+        let program = parse_program(&format!(
+            "let conn = tcp_open(\"127.0.0.1\", {port})\n\
+             let sent: number = tcp_send(conn, \"AUTH\")\n\
+             let auth: text = tcp_recv(conn, {{\"idle_timeout_ms\": 50}})\n\
+             tcp_send(conn, \"PING\")\n\
+             let pong: text = tcp_recv(conn, {{\"idle_timeout_ms\": 50}})\n\
+             let closed: bool = tcp_close(conn)\n"
+        ))
+        .expect("valid tcp handle guest program");
+        let mut vars = HashMap::<String, Value>::new();
+        let mut funcs = HashMap::<String, Rc<Function>>::new();
+        execute_ast_program(&program, &mut vars, &mut funcs, Path::new("."))
+            .expect("tcp handle guest program should execute");
+        assert_eq!(vars.get("sent"), Some(&Value::Number(4)));
+        assert_eq!(vars.get("auth"), Some(&Value::Text("+OK\r\n".into())));
+        assert_eq!(vars.get("pong"), Some(&Value::Text("+PONG\r\n".into())));
+        assert_eq!(vars.get("closed"), Some(&Value::Bool(true)));
         server.join().unwrap();
     }
 

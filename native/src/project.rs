@@ -1998,6 +1998,11 @@ pub struct ManifestPermissions {
     /// Named environment variables the package may read. The names stay
     /// in the manifest; the index only records the `env` capability.
     pub env: Vec<String>,
+    /// Argon2id password hashing + CSPRNG bytes (`password_hash`,
+    /// `password_verify`, `password_needs_rehash`, `random_bytes`).
+    /// A CPU/memory + entropy surface, denied in untrusted mode;
+    /// declared so `zepa add` can surface it like network/process.
+    pub crypto: bool,
 }
 
 impl ManifestPermissions {
@@ -2024,6 +2029,9 @@ impl ManifestPermissions {
         }
         if self.stdio {
             permissions.push("stdio".to_string());
+        }
+        if self.crypto {
+            permissions.push("crypto".to_string());
         }
         permissions
     }
@@ -2081,6 +2089,9 @@ pub fn manifest_permissions(manifest: &str) -> Result<ManifestPermissions, Strin
             "stdio" => {
                 permissions.stdio = parse_permission_bool(key, value, line_number)?;
             }
+            "crypto" => {
+                permissions.crypto = parse_permission_bool(key, value, line_number)?;
+            }
             "filesystem" => {
                 permissions.filesystem = match parse_permission_string(key, value, line_number)? {
                     "none" => FilesystemPermission::None,
@@ -2098,7 +2109,7 @@ pub fn manifest_permissions(manifest: &str) -> Result<ManifestPermissions, Strin
             }
             _ => {
                 return Err(format!(
-                    "zepa.toml: unknown permissions key `{key}` at line {line_number}; known keys are network, filesystem, process, stdio, env"
+                    "zepa.toml: unknown permissions key `{key}` at line {line_number}; known keys are network, filesystem, process, stdio, env, crypto"
                 ));
             }
         }
@@ -3961,6 +3972,12 @@ pub(crate) const PUBLISH_CAPABILITY_BUILTINS: &[(&str, &[&str])] = &[
             "http_serve_options",
             "tcp_exchange",
             "tcp_exchange_b64",
+            "tcp_open",
+            "tcp_send",
+            "tcp_send_b64",
+            "tcp_recv",
+            "tcp_recv_b64",
+            "tcp_close",
         ],
     ),
     (
@@ -3988,6 +4005,15 @@ pub(crate) const PUBLISH_CAPABILITY_BUILTINS: &[(&str, &[&str])] = &[
             "stdin_read_exact",
             "stdout_write",
             "stdout_flush",
+        ],
+    ),
+    (
+        "crypto",
+        &[
+            "password_hash",
+            "password_verify",
+            "password_needs_rehash",
+            "random_bytes",
         ],
     ),
 ];
@@ -4392,6 +4418,12 @@ mod package_command_tests {
         assert!(parse_permissions_section("[permissions]\nnetwork = \"yes\"\n").is_err());
         assert!(parse_permissions_section("[permissions]\nshell = true\n").is_err());
         assert!(parse_permissions_section("[permissions]\nenv = [\"9HOME\"]\n").is_err());
+        // crypto (argon2id password_* + random_bytes) converts too.
+        assert_eq!(
+            parse_permissions_section("[permissions]\ncrypto = true\n").unwrap(),
+            vec!["crypto"]
+        );
+        assert!(parse_permissions_section("[permissions]\ncrypto = \"yes\"\n").is_err());
     }
 
     #[test]
@@ -4429,6 +4461,37 @@ mod package_command_tests {
         assert!(scan_publish_capabilities(
             "let db = db_open(\"x.db\")\n",
             &["filesystem:write".to_string()],
+        )
+        .is_ok());
+        // tcp_* ride under network; password_*/random_bytes under crypto.
+        assert!(scan_publish_capabilities(
+            "let r = tcp_exchange(\"127.0.0.1\", 6379, \"PING\")\n",
+            &none,
+        )
+        .is_err());
+        assert!(scan_publish_capabilities(
+            "let r = tcp_exchange_b64(\"h\", 1, \"AA==\")\n",
+            &["network".to_string()],
+        )
+        .is_ok());
+        let crypto_error = scan_publish_capabilities(
+            "let h = password_hash(pw)\nlet s = random_bytes(32)\n",
+            &none,
+        )
+        .unwrap_err();
+        assert!(
+            crypto_error.contains("`password_hash` needs permission `crypto`"),
+            "{crypto_error}"
+        );
+        assert!(scan_publish_capabilities(
+            "let h = password_hash(pw)\nlet v = password_verify(pw, h)\nlet n = password_needs_rehash(h)\nlet s = random_bytes(32)\n",
+            &["crypto".to_string()],
+        )
+        .is_ok());
+        // Prefixed package functions are not the builtin.
+        assert!(scan_publish_capabilities(
+            "let h = web_password_hash(pw)\n",
+            &none,
         )
         .is_ok());
         // No implication: filesystem:write does not cover read_text,

@@ -478,6 +478,12 @@ pub(crate) struct RuntimeState {
     /// receives `&ExecutionContext`; see `stdlib_db`.
     #[cfg_attr(not(feature = "host"), allow(dead_code))]
     guest_dbs: RefCell<crate::stdlib_db::GuestDbStore>,
+    /// Guest TCP connection handles (`tcp_open`/`tcp_send`/`tcp_recv`/
+    /// `tcp_close`) owned by this run. Interior mutability because
+    /// builtin dispatch receives `&ExecutionContext`; see
+    /// `stdlib_tcp`.
+    #[cfg_attr(not(feature = "host"), allow(dead_code))]
+    guest_tcp: RefCell<crate::stdlib_tcp::GuestTcpStore>,
     /// Optional capture sink for `say` output (browser/WASM embedding).
     /// None = print to stdout, the CLI behaviour.
     output_sink: Option<Rc<RefCell<String>>>,
@@ -506,6 +512,7 @@ impl RuntimeState {
             web_request_ids: AtomicU64::new(1),
             pending_raise: None,
             guest_dbs: RefCell::new(crate::stdlib_db::GuestDbStore::new()),
+            guest_tcp: RefCell::new(crate::stdlib_tcp::GuestTcpStore::new()),
             output_sink: None,
         }
     }
@@ -580,11 +587,20 @@ impl RuntimeState {
         // handle counter inside the store keeps increasing so a stale
         // handle value cannot alias a database opened by the next run.
         self.guest_dbs.borrow_mut().clear();
+        // Close guest TCP connections; the handle counter inside the
+        // store keeps increasing so a stale handle cannot alias a
+        // connection opened by the next run.
+        self.guest_tcp.borrow_mut().clear();
     }
 
     #[cfg_attr(not(feature = "host"), allow(dead_code))]
     pub(crate) fn guest_dbs(&self) -> &RefCell<crate::stdlib_db::GuestDbStore> {
         &self.guest_dbs
+    }
+
+    #[cfg_attr(not(feature = "host"), allow(dead_code))]
+    pub(crate) fn guest_tcp(&self) -> &RefCell<crate::stdlib_tcp::GuestTcpStore> {
+        &self.guest_tcp
     }
 
     pub(crate) fn set_pending_raise(&mut self, value: Value) {

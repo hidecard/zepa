@@ -19,7 +19,7 @@ Zepa ၏ standard library ကို အများပြည်သူအသု�
 | `logging` | Deterministic structured log record နှင့် JSON line များ | `log_record`, `log_json` |
 | `runtime` | Assertion၊ bounded memory diagnostics၊ lifecycle counter နှင့် capability reporting | `assert`, `memory_stats` |
 | `async` | Deterministic executor-backed task၊ cancellation၊ timeout နှင့် capability reporting | `spawn`, `task_join`, `task_is_ready`, `task_cancel`, `task_join_timeout`, `async_capabilities` |
-| `network` | URL စီမံခြင်း၊ ကန့်သတ်ထားသော HTTP request နှင့် local server | `url_parse`, `url_encode`, `url_decode`, `http_get`, `http_request`, `http_serve_once`, `web_serve`, `http_serve`, `http_serve_options`, `tcp_exchange`, `tcp_exchange_b64` |
+| `network` | URL စီမံခြင်း၊ ကန့်သတ်ထားသော HTTP request နှင့် local server | `url_parse`, `url_encode`, `url_decode`, `http_get`, `http_request`, `http_serve_once`, `web_serve`, `http_serve`, `http_serve_options`, `tcp_exchange`, `tcp_exchange_b64`, `tcp_open`, `tcp_send`, `tcp_send_b64`, `tcp_recv`, `tcp_recv_b64`, `tcp_close` |
 | `process` | Shell မသုံးသော process execution | `process_run` |
 | `crypto` | Argon2id password hashing နှင့် CSPRNG bytes | `password_hash`, `password_verify`, `password_needs_rehash`, `random_bytes` |
 
@@ -99,7 +99,23 @@ destination တွေကို တမင်ခွင့်ပြုထားပ�
 Redis က ဒီနေ့ အလုပ်လုပ်ပါတယ် (RESP က text ဖြစ်ပြီး AUTH + command
 တွေကို payload တစ်ခုတည်းမှာ pipeline လုပ်နိုင်ပါတယ်)။ ရိုးသားသော
 ကန့်သတ်ချက်များ: connection တစ်ခုမှာ request/response တစ်ကြိမ်ပဲ၊
-**v1 မှာ database connection အတွက် TLS မပါပါ** (loopback/VPC သာ)၊
-multi-round auth (Postgres/MySQL/MongoDB handshake/SCRAM) က connection
-handle လိုအပ်ပြီး နောက် batch မှာပါ — အဲဒီ driver တွေ မရသေးပါ။ Guest frame helper များ: `base64_encode_bytes([0, 0, 0, 8, ...])` က byte number တွေကနေ frame ဆောက်ပြီး `base64_decode_bytes(text)` က length/type parse လုပ်ဖို့ byte number တွေ ပြန်ပေးပါတယ်၊ နှစ်ခုလုံး canonical standard base64, 8 MiB cap အတူတူပါ။
-`examples/redis_tcp_hello.zp` ကို ကြည့်ပါ။
+**v1 မှာ database connection အတွက် TLS မပါပါ** (loopback/VPC သာ)။
+
+Multi-round protocol တွေက connection handle သုံးပါတယ်:
+`tcp_open(host, port[, options])` က opaque handle ပြန်ပေးပြီး
+`tcp_send`/`tcp_send_b64(handle, payload[, options])` က ပို့လိုက်တဲ့
+byte အရေအတွက်၊ `tcp_recv`/`tcp_recv_b64(handle[, options])` က
+framing mode တစ်ခုတည်းနဲ့ လက်ခံပါတယ် — `expect_bytes` (segment
+တွေဖြတ်ပြီး အတိအကျ၊ ကျော်မဖတ်ပါ; database header/body mode),
+`idle_timeout_ms`, `read_until_close`, ဒါမှမဟုတ် ဘာမှမသတ်မှတ်ရင်
+`max_bytes` အများဆုံး chunk တစ်ခု (ကျန်တာ socket ထဲမှာ ကျန်ပါတယ်) —
+`tcp_close(handle)` က live handle ပိတ်လိုက်သလား ပြန်ပေးပါတယ်။
+Handle တွေကို run က ပိုင်ပါတယ် (အများဆုံး 16 ခု၊ reset မှာ ပိတ်ပြီး
+ပြန်မသုံးပါ), network-access capability အတူတူလိုပြီး send/recv error
+တိုင်းက handle ကို ပိတ်ပါတယ် (stream desync ဖြစ်နိုင်လို့ပါ)။ ဒါက
+Postgres/MySQL/MongoDB handshake/SCRAM framing ကို ဖွင့်ပေးပေမယ့်
+driver တွေ မရသေးပါ: binary crypto helper (base64 ပေါ် PBKDF2/HMAC)
+နဲ့ real-server CI လိုသေးပြီး **v1 မှာ TLS မပါလို့** loopback/VPC
+သာဖြစ်ပါတယ် — package တွေက TLS လိုတဲ့ option မှာ error ပြရပါမယ်၊
+တိတ်တိတ် downgrade မလုပ်ရပါ။ Guest frame helper များ: `base64_encode_bytes([0, 0, 0, 8, ...])` က byte number တွေကနေ frame ဆောက်ပြီး `base64_decode_bytes(text)` က length/type parse လုပ်ဖို့ byte number တွေ ပြန်ပေးပါတယ်၊ နှစ်ခုလုံး canonical standard base64, 8 MiB cap အတူတူပါ။
+`examples/redis_tcp_hello.zp` နဲ့ `examples/tcp_handle_hello.zp` ကို ကြည့်ပါ။

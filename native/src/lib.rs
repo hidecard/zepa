@@ -45,6 +45,7 @@ mod runtime_state;
 mod stdlib;
 mod stdlib_catalog;
 mod stdlib_db;
+mod stdlib_tcp;
 
 use evaluator::{
     bounded_range_values, call_function_with_context, call_method_with_context,

@@ -498,6 +498,12 @@ pub(crate) const PUBLIC_BUILTINS: &[PublicBuiltin] = &[
     stable_builtin!("base64_decode_bytes", "text"),
     stable_builtin!("tcp_exchange", "network"),
     stable_builtin!("tcp_exchange_b64", "network"),
+    stable_builtin!("tcp_open", "network"),
+    stable_builtin!("tcp_send", "network"),
+    stable_builtin!("tcp_send_b64", "network"),
+    stable_builtin!("tcp_recv", "network"),
+    stable_builtin!("tcp_recv_b64", "network"),
+    stable_builtin!("tcp_close", "network"),
     stable_builtin!("password_hash", "crypto"),
     stable_builtin!(
         "password_verify",

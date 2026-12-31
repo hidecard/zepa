@@ -19,7 +19,7 @@ Zepa's standard library is organized into stable public domains. The runtime dis
 | `logging` | Deterministic structured log records and JSON lines | `log_record`, `log_json` |
 | `runtime` | Assertions, bounded memory diagnostics, lifecycle counters, and capability reporting | `assert`, `memory_stats` |
 | `async` | Deterministic executor-backed tasks, cancellation, timeout, and capability reporting | `spawn`, `task_join`, `task_is_ready`, `task_cancel`, `task_join_timeout`, `async_capabilities` |
-| `network` | URL handling, bounded HTTP requests, and a local one-request server | `url_parse`, `url_encode`, `url_decode`, `http_get`, `http_request`, `http_serve_once`, `web_serve`, `http_serve`, `http_serve_options`, `tcp_exchange`, `tcp_exchange_b64` |
+| `network` | URL handling, bounded HTTP requests, and a local one-request server | `url_parse`, `url_encode`, `url_decode`, `http_get`, `http_request`, `http_serve_once`, `web_serve`, `http_serve`, `http_serve_options`, `tcp_exchange`, `tcp_exchange_b64`, `tcp_open`, `tcp_send`, `tcp_send_b64`, `tcp_recv`, `tcp_recv_b64`, `tcp_close` |
 | `process` | Non-shell process execution | `process_run` |
 | `crypto` | Argon2id password hashing and CSPRNG bytes | `password_hash`, `password_verify`, `password_needs_rehash`, `random_bytes` |
 
@@ -94,8 +94,23 @@ this), `expect_bytes` (default 0 = off), and `shutdown_write` (default
 network-access capability is required; unlike `http_request`, loopback
 and private destinations are allowed by design because databases live
 there. Redis works today (RESP is text; AUTH + commands pipeline in one
-payload). Honest limits: one request/response per connection, **no TLS
-for database connections in v1** (loopback/VPC only), and multi-round
-auth (Postgres/MySQL/MongoDB handshake/SCRAM) needs connection handles,
-a later batch — those drivers are not live yet. Guest frame helpers: `base64_encode_bytes([0, 0, 0, 8, ...])` builds a frame from byte numbers and `base64_decode_bytes(text)` returns byte numbers for length/type parsing, both canonical standard base64 with the same 8 MiB cap. See
-`examples/redis_tcp_hello.zp`.
+payload). Honest limits: one request/response per connection and **no
+TLS for database connections in v1** (loopback/VPC only).
+
+Multi-round protocols use connection handles instead:
+`tcp_open(host, port[, options])` returns an opaque handle,
+`tcp_send`/`tcp_send_b64(handle, payload[, options])` return the byte
+count sent, `tcp_recv`/`tcp_recv_b64(handle[, options])` receive with
+exactly one framing mode per call — `expect_bytes` (exact count across
+segments, never overshoots; the database header/body mode),
+`idle_timeout_ms`, `read_until_close`, or none (one chunk of at most
+`max_bytes`, remainder stays in the socket) — and `tcp_close(handle)`
+returns whether a live handle was closed. Handles are owned by the
+run (at most 16 open, closed on reset, never reused), need the same
+network-access capability, and any send/recv error closes the handle
+because the stream may be desynced. This unblocks Postgres/MySQL/
+MongoDB handshake/SCRAM framing, but those drivers are not live yet:
+they still need binary crypto helpers (PBKDF2/HMAC over base64) and
+real-server CI, and **no TLS in v1** means loopback/VPC only —
+packages must error on TLS-requiring options, never downgrade. Guest frame helpers: `base64_encode_bytes([0, 0, 0, 8, ...])` builds a frame from byte numbers and `base64_decode_bytes(text)` returns byte numbers for length/type parsing, both canonical standard base64 with the same 8 MiB cap. See `examples/redis_tcp_hello.zp` and
+`examples/tcp_handle_hello.zp`.

@@ -33,6 +33,7 @@ pub const KNOWN_PACKAGE_PERMISSIONS: &[&str] = &[
     "filesystem:write",
     "process",
     "stdio",
+    "crypto",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
