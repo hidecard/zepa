@@ -1,0 +1,39 @@
+name: apply-ci (temp)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply ci-speed and stage result file
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git show 8602964:.ci-staging/ci-speed.patch > /tmp/raw.patch
+          sed -n '/^--- a\//,$p' /tmp/raw.patch > /tmp/ci.patch
+          git apply --stat /tmp/ci.patch
+          if git apply --check /tmp/ci.patch; then
+            git apply /tmp/ci.patch
+          else
+            echo "plain failed, 3way"
+            git apply --3way /tmp/ci.patch || true
+            echo "UNMERGED:"
+            git diff --name-only --diff-filter=U
+            if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+              git diff -- .github/workflows/ci.yml || true
+              exit 1
+            fi
+          fi
+          python3 -c "import yaml,sys; yaml.safe_load(open('.github/workflows/ci.yml')); print('yaml ok')" || pip install -q pyyaml && python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml')); print('yaml ok')"
+          git diff --stat
+          cp .github/workflows/ci.yml ci-speed-result.yml
+          git add ci-speed-result.yml
+          git commit -m "ci: stage ci-speed result for web rename [skip ci]" -- ci-speed-result.yml
+          git push origin HEAD:master
+          git log --oneline -3
