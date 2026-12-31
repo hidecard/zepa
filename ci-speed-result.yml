@@ -27,13 +27,18 @@ on:
         description: 'Include macOS runners'
         type: boolean
         default: false
+      tier:
+        description: "CI tier: fast (quality only), standard, full"
+        type: choice
+        options: [fast, standard, full]
+        default: standard
 
 permissions:
   contents: read
 
 concurrency:
-  group: zepa-ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  group: zepa-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -197,6 +202,7 @@ jobs:
           name: zepa-version-consistency-${{ github.sha }}
           path: target/version-consistency.tsv
           if-no-files-found: warn
+          retention-days: 14
 
       - name: Run version consistency regression
         run: scripts/test_validate_release_version.sh
@@ -213,6 +219,7 @@ jobs:
           name: zepa-documentation-consistency-${{ github.sha }}
           path: target/documentation-consistency.tsv
           if-no-files-found: warn
+          retention-days: 14
 
       - name: Run documentation consistency regression
         run: scripts/test_validate_documentation_consistency.sh
@@ -258,6 +265,7 @@ jobs:
           name: zepa-p001-parity-${{ github.sha }}
           path: target/p001-parity-report.tsv
           if-no-files-found: warn
+          retention-days: 14
 
       - name: Inventory tracked native/legacy fixtures
         env:
@@ -271,6 +279,7 @@ jobs:
           name: zepa-p001-parity-inventory-${{ github.sha }}
           path: target/legacy-parity-inventory.tsv
           if-no-files-found: warn
+          retention-days: 14
 
       - name: Validate P0-02 specification ownership index
         env:
@@ -284,6 +293,7 @@ jobs:
           name: zepa-p002-ownership-${{ github.sha }}
           path: target/spec-ownership-report.tsv
           if-no-files-found: warn
+          retention-days: 14
 
       - name: Validate registry deployment policy
         run: scripts/validate_registry_deployment.sh
@@ -446,6 +456,7 @@ jobs:
           name: zepa-b2-milestone-${{ github.sha }}
           path: target/b2-milestone-report.tsv
           if-no-files-found: warn
+          retention-days: 14
 
   quality-b3-b4:
     name: Quality / B3-B4 pipeline contracts
@@ -526,6 +537,7 @@ jobs:
           name: zepa-compiler-ownership-${{ github.sha }}
           path: target/compiler-ownership.tsv
           if-no-files-found: warn
+          retention-days: 14
 
       - name: Verify production dependency boundary
         env:
@@ -539,6 +551,7 @@ jobs:
           name: zepa-production-dependency-${{ github.sha }}
           path: target/production-dependency-boundary.tsv
           if-no-files-found: warn
+          retention-days: 14
 
       - name: Verify B4 user-facing command integration
         env:
@@ -552,6 +565,7 @@ jobs:
           name: zepa-b4-user-commands-${{ github.sha }}
           path: target/b4-user-commands.tsv
           if-no-files-found: warn
+          retention-days: 14
 
       - name: Verify B4 typed-IR to VM execution
         run: bash scripts/bootstrap/verify_b4_typed_ir_to_vm_27.sh
@@ -601,6 +615,7 @@ jobs:
           name: zepa-b4-rust-free-contract-${{ github.sha }}
           path: target/b4-rust-free-contract.tsv
           if-no-files-found: warn
+          retention-days: 14
 
       - name: Verify B4 byte-determinism gate
         env:
@@ -614,6 +629,7 @@ jobs:
           name: zepa-b4-byte-determinism-${{ github.sha }}
           path: target/b4-byte-determinism.tsv
           if-no-files-found: warn
+          retention-days: 14
 
       - name: Verify B4 second-stage rebuild gate
         env:
@@ -627,6 +643,7 @@ jobs:
           name: zepa-b4-second-stage-rebuild-${{ github.sha }}
           path: target/b4-second-stage-rebuild.tsv
           if-no-files-found: warn
+          retention-days: 14
 
       - name: Verify B4 clean-environment gate
         env:
@@ -640,6 +657,7 @@ jobs:
           name: zepa-b4-clean-environment-${{ github.sha }}
           path: target/b4-clean-environment.tsv
           if-no-files-found: warn
+          retention-days: 14
 
       - name: Verify B4 full acceptance matrix
         run: scripts/bootstrap/verify_b4_full_acceptance_matrix.sh
@@ -651,6 +669,7 @@ jobs:
           name: zepa-b4-full-acceptance-matrix-${{ github.sha }}
           path: target/b4-full-acceptance-matrix.tsv
           if-no-files-found: warn
+          retention-days: 14
 
   quality-seed-structure:
     name: Quality / seed structure and VM opcode
@@ -920,6 +939,7 @@ jobs:
             target/b3-unified-evidence.tsv
             target/b3-unified-evidence-*.log
           if-no-files-found: warn
+          retention-days: 14
 
       - name: Run canonical VS Code extension package contract
         run: scripts/test_vscode_extension.sh
@@ -962,6 +982,7 @@ jobs:
             benchmark-results/b2-typed-ir.summary.csv
             benchmark-results/b2-typed-ir.baseline.tsv
           if-no-files-found: warn
+          retention-days: 14
 
       - name: Run dependency-free benchmark regression gate
         env:
@@ -994,6 +1015,7 @@ jobs:
           name: zepa-framework-starters-${{ github.sha }}
           path: target/framework-starters.tsv
           if-no-files-found: warn
+          retention-days: 14
 
       - name: Upload benchmark evidence
         uses: actions/upload-artifact@v4
@@ -1001,6 +1023,7 @@ jobs:
           name: zepa-benchmark-${{ github.sha }}
           path: benchmark-results/*
           if-no-files-found: warn
+          retention-days: 14
 
       - name: Run P1-05 deterministic and replayable layer validation
         env:
@@ -1015,6 +1038,7 @@ jobs:
           name: zepa-p105-replay-${{ github.sha }}
           path: target/p105-replay.log
           if-no-files-found: warn
+          retention-days: 14
 
       - name: Run M2-VERIFY-01 bounded replay job
         env:
@@ -1036,6 +1060,7 @@ jobs:
             target/m2-verify-replay.tsv
             target/m2-verify-replay.log
           if-no-files-found: warn
+          retention-days: 14
 
   quality:
     name: Rust quality checks
@@ -1128,6 +1153,7 @@ jobs:
           name: p005c-async-${{ matrix.target }}
           path: target/p005c-async-${{ matrix.target }}.log
           if-no-files-found: warn
+          retention-days: 14
 
       - name: Verify Linux/macOS binary
         if: runner.os != 'Windows'
@@ -1207,6 +1233,7 @@ jobs:
           # missing-file message in the job summary (CI #1429/#1430).
           # The package step itself still fails the job if cp fails.
           if-no-files-found: warn
+          retention-days: 14
 
   b4-platform-evidence:
     name: B4 Platform Evidence ${{ matrix.name }} shard ${{ matrix.shard }}
@@ -1216,9 +1243,9 @@ jobs:
     # (clean-environment + byte-determinism) after Windows shard b
     # timed out at 240m in run #1376; timeout raised to 330m.
     if: >-
-      github.event_name == 'schedule' ||
-      github.event_name == 'workflow_dispatch' ||
-      startsWith(github.ref, 'refs/tags/')
+      github.event_name != 'workflow_dispatch' ||
+      inputs.tier == 'full' ||
+      (inputs.tier == 'standard' && inputs.include_macos)
     needs: [build, c-backend]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 330
@@ -1374,6 +1401,7 @@ jobs:
             target/b4-clean-environment.tsv
             target/b4-byte-determinism.tsv
           if-no-files-found: warn
+          retention-days: 14
 
   # Job-level `if` cannot reference the matrix context, so the tier
   # selection happens here: fast tier (master push / PR) emits only the
@@ -1416,7 +1444,7 @@ jobs:
 
       - name: Install Linux C compiler
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y gcc
+        run: cc --version
 
       - name: Run C backend acceptance
         shell: bash
@@ -1457,12 +1485,15 @@ jobs:
           fi
 
       - name: Upload Zepa-produced seed artifacts
-        if: always()
+        if: >-
+          always() &&
+          (github.event_name != 'workflow_dispatch' || inputs.tier == 'full')
         uses: actions/upload-artifact@v4
         with:
           name: zepa-produced-seed-${{ matrix.target }}-${{ github.sha }}
           path: target/seeds/${{ matrix.target }}
           if-no-files-found: error
+          retention-days: 1
 
       - name: Run C backend regression verifier
         shell: bash
@@ -1479,6 +1510,7 @@ jobs:
             target/c-backend-reports/*.tsv
             target/b4-evidence-report.tsv
           if-no-files-found: error
+          retention-days: 14
 
       - name: Upload C backend regression results
         if: always()
@@ -1487,6 +1519,7 @@ jobs:
           name: zepa-c-backend-regression-${{ matrix.target }}-${{ github.sha }}
           path: target/c-backend-verification.tsv
           if-no-files-found: warn
+          retention-days: 14
 
       # Seed fixpoint gate runs LAST in this job, after the B4 evidence
       # report and the C backend regression verifier: when it sat right
@@ -1576,13 +1609,13 @@ jobs:
             target/seed-fixpoint-${{ matrix.target }}/evidence.json
             target/seed-fixpoint-${{ matrix.target }}/logs/*.log
           if-no-files-found: warn
+          retention-days: 14
 
   b4-c-backend-cross-platform:
     name: B4 C Backend Cross-Platform Comparison
     if: >-
-      github.event_name == 'schedule' ||
-      github.event_name == 'workflow_dispatch' ||
-      startsWith(github.ref, 'refs/tags/')
+      github.event_name != 'workflow_dispatch' ||
+      inputs.tier != 'fast'
     needs: c-backend
     runs-on: ubuntu-latest
     timeout-minutes: 60
