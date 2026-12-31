@@ -158,7 +158,7 @@ English and Burmese documentation are kept in sync in pairs. Start from the navi
 | --- | --- | --- |
 | Learn Zepa | [docs/LEARN_ZEPA_EN.md](docs/LEARN_ZEPA_EN.md) | [docs/LEARN_ZEPA_MM.md](docs/LEARN_ZEPA_MM.md) |
 | Simple examples | [docs/SIMPLE_EXAMPLES_EN.md](docs/SIMPLE_EXAMPLES_EN.md) | [docs/SIMPLE_EXAMPLES_MM.md](docs/SIMPLE_EXAMPLES_MM.md) |
-| Glossary | [docs/glossary.md](docs/glossary.md) | — |
+| Glossary | [docs/glossary.md](docs/glossary.md) | [docs/glossary_mm.md](docs/glossary_mm.md) |
 | Usage | [docs/USAGE_EN.md](docs/USAGE_EN.md) | [docs/USAGE_MM.md](docs/USAGE_MM.md) |
 | Syntax guide | [docs/SYNTAX_GUIDE_EN.md](docs/SYNTAX_GUIDE_EN.md) | [docs/SYNTAX_GUIDE_MM.md](docs/SYNTAX_GUIDE_MM.md) |
 | Language specification | [docs/LANGUAGE_SPEC_EN.md](docs/LANGUAGE_SPEC_EN.md) | [docs/LANGUAGE_SPEC_MM.md](docs/LANGUAGE_SPEC_MM.md) |
