@@ -23,13 +23,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           python3 - <<'PY'
-          import subprocess, os, sys
+          import subprocess, os, sys, re
           def sh(*a):
-              print('+', ' '.join(a), flush=True)
-              subprocess.run(a, check=True)
+              print('+', ' '.join(a), flush=True); subprocess.run(a, check=True)
           def run(*a):
-              print('+', ' '.join(a), flush=True)
-              return subprocess.run(a).returncode
+              print('+', ' '.join(a), flush=True); return subprocess.run(a).returncode
           def out(*a):
               return subprocess.check_output(a, text=True)
           mode = os.environ['MODE']
@@ -38,7 +36,6 @@ jobs:
               ('first-batch', '.ci-staging/first-batch.patch', 'feat: F8 gate + gap TSV + docs [skip ci]'),
               ('batch2-primitives', '.ci-staging/batch2-primitives.patch', 'feat: batch2 primitives (14 builtins) [skip ci]'),
           ]
-          ci = ('ci-speed', '.ci-staging/ci-speed.patch', '')
           excl = ['--exclude=CHANGELOG.md','--exclude=CHANGELOG_EN.md','--exclude=CHANGELOG_MM.md','--exclude=.github/workflows/*']
           def sections(path):
               secs = {}; cur = None
@@ -48,19 +45,9 @@ jobs:
                   elif cur:
                       secs[cur].append(line.rstrip('\n'))
               return secs
-          def report(name, path):
-              print(f'===== {name} STAT =====')
-              print(out('git','apply','--stat',path))
-              for f, lines in sections(path).items():
-                  if 'CHANGELOG' in f or f.startswith('.github/workflows/'):
-                      print(f'--- section {f} ---')
-                      for l in lines:
-                          if l.startswith(('+','-')) and not l.startswith(('+++','---')):
-                              print(l)
           def append_changelog(path):
               for f, lines in sections(path).items():
-                  if 'CHANGELOG' not in f:
-                      continue
+                  if 'CHANGELOG' not in f: continue
                   added = [l[1:] for l in lines if l.startswith('+') and not l.startswith('+++')]
                   while added and not added[0].strip(): added.pop(0)
                   while added and not added[-1].strip(): added.pop()
@@ -68,44 +55,53 @@ jobs:
                       print('skip changelog', f); continue
                   cur = open(f, encoding='utf-8').read().splitlines()
                   idx = next((i for i,l in enumerate(cur) if '[Unreleased]' in l), None)
-                  if idx is None:
-                      sys.exit('no Unreleased in ' + f)
+                  if idx is None: sys.exit('no Unreleased in ' + f)
                   rest = cur[idx+1:]
                   while rest and not rest[0].strip(): rest.pop(0)
                   open(f,'w',encoding='utf-8').write('\n'.join(cur[:idx+1] + [''] + added + [''] + rest) + '\n')
                   print('appended', len(added), 'lines to', f)
-          for name, path, msg in patches + [ci]:
-              report(name, path)
-          print('===== CI-SPEED FULL PATCH =====')
-          print(open(ci[1], encoding='utf-8', errors='replace').read())
-          print('===== END CI-SPEED PATCH =====')
+          def resolve_theirs(f):
+              txt = open(f, encoding='utf-8').read()
+              pat = re.compile(r'<<<<<<<[^\n]*\n.*?\n=======\n(.*?)\n>>>>>>>[^\n]*\n', re.S)
+              new, n = pat.subn(lambda m: m.group(1) + '\n', txt)
+              print('resolved', n, 'conflict(s) in', f, 'keeping theirs')
+              if n == 0 or '<<<<<<<' in new: sys.exit('cannot resolve ' + f)
+              open(f,'w',encoding='utf-8').write(new)
+              sh('git','add','--',f)
           for name, path, msg in patches:
-              print(f'===== CHECK+APPLY {name} =====')
+              print(f'===== {name} =====')
+              print(out('git','apply','--stat',path))
               if run('git','apply','--check',*excl,path) == 0:
                   sh('git','apply',*excl,path)
               else:
                   print('plain apply failed, trying --3way')
-                  rc = run('git','apply','--3way',*excl,path)
-                  print('3way rc', rc)
-                  print(out('git','status','--porcelain'))
-                  unmerged = out('git','diff','--name-only','--diff-filter=U').strip()
-                  print('UNMERGED:', unmerged or '(none)')
-                  if unmerged:
-                      for f in unmerged.splitlines():
-                          print('--- conflict diff', f, '---')
-                          print(subprocess.run(['git','diff','--',f], capture_output=True, text=True).stdout)
-                      if mode == 'apply':
-                          sys.exit('unmerged conflicts in ' + name)
+                  print('3way rc', run('git','apply','--3way',*excl,path))
+                  unmerged = [l for l in out('git','diff','--name-only','--diff-filter=U').splitlines() if l]
+                  print('UNMERGED:', unmerged)
+                  for f in unmerged:
+                      if f == 'crates/zepa-seed/src/seed_entry.zp':
+                          resolve_theirs(f)
+                      else:
+                          sys.exit('unexpected conflict ' + f)
+                  print('grep env refs in seed_entry:')
+                  for i,l in enumerate(open('crates/zepa-seed/src/seed_entry.zp',encoding='utf-8'),1):
+                      if 'ZEPA_CC' in l or 'ZEPA_SQLITE' in l or 'env(' in l:
+                          print(i, l.rstrip())
               append_changelog(path)
-              print(out('git','diff','--stat'))
               print(out('git','status','--porcelain'))
               if mode == 'apply':
                   sh('git','add','-A','--','.',':!.ci-staging',':!.github/workflows/apply-batch.yml')
                   print(out('git','diff','--cached','--stat'))
                   sh('git','commit','-m',msg)
                   print('committed', out('git','rev-parse','HEAD').strip())
-          print('ci-speed plain check rc', run('git','apply','--check',*excl,ci[1]))
           if mode == 'inspect':
+              print('===== CI-SPEED 3WAY TRIAL =====')
+              print('ci plain check rc', run('git','apply','--check','.ci-staging/ci-speed.patch'))
+              print('ci 3way rc', run('git','apply','--3way','.ci-staging/ci-speed.patch'))
+              print(out('git','status','--porcelain'))
+              print('CI UNMERGED:', out('git','diff','--name-only','--diff-filter=U'))
+              print(subprocess.run(['git','diff','--stat'],capture_output=True,text=True).stdout)
+              print(subprocess.run(['git','diff','--cached','--stat'],capture_output=True,text=True).stdout)
               print('INSPECT DONE')
           elif mode == 'apply':
               sh('git','rm','-r','--quiet','.ci-staging')
