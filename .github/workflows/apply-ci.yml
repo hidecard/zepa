@@ -23,17 +23,20 @@ jobs:
               for i in range(start, len(L)):
                   if sub in L[i]: return i
               sys.exit('not found: ' + sub)
+          print([l.strip() for l in L if '- name:' in l and ('Check' in l or 'Clippy' in l)])
           i = find('include_macos:')
           j = find('default: false', i)
           if 'tier:' not in '\n'.join(L[j:j+4]):
               L[j+1:j+1] = ['      tier:', '        description: "CI tier: fast (quality only), standard, full"', '        type: choice', '        options: [fast, standard, full]', '        default: standard']
           i = find('concurrency:')
           i = find('group:', i)
-          L[i] = '  group: ' + d + '{{ github.workflow }}-' + d + '{{ github.ref }}'
+          L[i] = '  group: zepa-ci-' + d + '{{ github.workflow }}-' + d + '{{ github.ref }}'
           i = find('cancel-in-progress:', i)
           L[i] = '  cancel-in-progress: ' + d + "{{ github.event_name != 'schedule' }}"
-          def remove_step(name):
-              i = find('- name: ' + name)
+          def remove_by_run(cmd):
+              r = find(cmd)
+              i = r
+              while '- name:' not in L[i]: i -= 1
               indent = L[i][:len(L[i])-len(L[i].lstrip())]
               j = i + 1
               while j < len(L):
@@ -41,18 +44,19 @@ jobs:
                   if s.strip() and not s.startswith(indent + ' '): break
                   if s.startswith(indent + '- name:'): break
                   j += 1
-              print('removing', name, L[i:j])
+              print('removing', L[i:j])
               del L[i:j]
-          remove_step('Check Rust workspace')
-          remove_step('Check workspace tests compile')
-          remove_step('Check zepa-host compiles')
-          i = find('- name: Clippy')
+          remove_by_run('cargo check --workspace --all-targets')
+          remove_by_run('cargo check --workspace --tests')
+          remove_by_run('cargo check -p zepa-host')
+          i = find('Clippy')
+          while '- name:' not in L[i]: i -= 1
           indent = L[i][:len(L[i])-len(L[i].lstrip())]
           L[i:i] = [indent + '# Clippy --all-targets already type-checks the workspace and tests (Tier A: drop', indent + '# the duplicate cargo check steps that preceded it).']
           i = find('apt-get install -y gcc')
           print('gcc line', L[i])
           L[i] = L[i].split('run:')[0] + 'run: cc --version'
-          i = find('- name: Upload Zepa-produced seed artifacts')
+          i = find('Upload Zepa-produced seed artifacts')
           j = find('if: always()', i)
           ind = L[j][:len(L[j])-len(L[j].lstrip())]
           L[j:j+1] = [ind + 'if: >-', ind + '  always() &&', ind + "  (github.event_name != 'workflow_dispatch' || inputs.tier == 'full')"]
