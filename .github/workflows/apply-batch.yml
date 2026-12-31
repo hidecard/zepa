@@ -1,0 +1,111 @@
+name: apply-batch (temp)
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: inspect or apply
+        required: true
+        default: inspect
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Inspect or apply staged patches
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 - <<'PY'
+          import subprocess, os, sys
+          def sh(*a):
+              print('+', ' '.join(a), flush=True)
+              subprocess.run(a, check=True)
+          def out(*a):
+              return subprocess.check_output(a, text=True)
+          mode = os.environ['MODE']
+          print('MODE', mode, 'HEAD', out('git','rev-parse','HEAD').strip())
+          patches = [
+              ('first-batch', '.ci-staging/first-batch.patch', 'feat: F8 gate + gap TSV + docs [skip ci]'),
+              ('batch2-primitives', '.ci-staging/batch2-primitives.patch', 'feat: batch2 primitives (14 builtins) [skip ci]'),
+          ]
+          ci = ('ci-speed', '.ci-staging/ci-speed.patch', '')
+          excl = ['--exclude=CHANGELOG.md','--exclude=CHANGELOG_EN.md','--exclude=CHANGELOG_MM.md','--exclude=.github/workflows/*']
+          def sections(path):
+              secs = {}; cur = None
+              for line in open(path, encoding='utf-8', errors='replace'):
+                  if line.startswith('diff --git '):
+                      cur = line.split(' b/')[-1].strip(); secs[cur] = []
+                  elif cur:
+                      secs[cur].append(line.rstrip('\n'))
+              return secs
+          def report(name, path):
+              print(f'===== {name} HEAD =====')
+              print(''.join(open(path, encoding='utf-8', errors='replace').readlines()[:30]))
+              print(f'===== {name} STAT =====')
+              print(out('git','apply','--stat',path))
+              for f, lines in sections(path).items():
+                  if 'CHANGELOG' in f or f.startswith('.github/workflows/'):
+                      print(f'--- section {f} ---')
+                      for l in lines:
+                          if l.startswith(('+','-')) and not l.startswith(('+++','---')):
+                              print(l)
+          def append_changelog(path):
+              for f, lines in sections(path).items():
+                  if 'CHANGELOG' not in f:
+                      continue
+                  added = [l[1:] for l in lines if l.startswith('+') and not l.startswith('+++')]
+                  while added and not added[0].strip(): added.pop(0)
+                  while added and not added[-1].strip(): added.pop()
+                  if not added:
+                      print('no added lines for', f); continue
+                  if not os.path.exists(f):
+                      print('changelog target missing, skipping', f); continue
+                  cur = open(f, encoding='utf-8').read().splitlines()
+                  idx = next((i for i,l in enumerate(cur) if '[Unreleased]' in l), None)
+                  if idx is None:
+                      print('no Unreleased in', f); sys.exit(1)
+                  rest = cur[idx+1:]
+                  while rest and not rest[0].strip(): rest.pop(0)
+                  new = cur[:idx+1] + [''] + added + [''] + rest
+                  open(f,'w',encoding='utf-8').write('\n'.join(new) + '\n')
+                  print('appended', len(added), 'lines to', f)
+          for name, path, msg in patches + [ci]:
+              report(name, path)
+          for name, path, msg in patches:
+              print(f'===== CHECK+APPLY {name} =====')
+              sh('git','apply','--check',*excl,path)
+              sh('git','apply',*excl,path)
+              append_changelog(path)
+              print(out('git','diff','--stat'))
+              print(out('git','status','--porcelain'))
+              if mode == 'apply':
+                  sh('git','add','-A','--','.',':!.ci-staging',':!.github/workflows/apply-batch.yml')
+                  print(out('git','diff','--cached','--stat'))
+                  sh('git','commit','-m',msg)
+                  print('committed', out('git','rev-parse','HEAD').strip())
+          print('===== CI-SPEED CHECK (excl changelog/workflows for bot) =====')
+          sh('git','apply','--check',*excl,ci[1])
+          print('===== CI-SPEED FULL PATCH =====')
+          print(open(ci[1], encoding='utf-8', errors='replace').read())
+          print('===== END CI-SPEED PATCH =====')
+          if mode == 'inspect':
+              print('===== CHANGELOG DIFF (inspect) =====')
+              print(out('git','diff','--','CHANGELOG.md','CHANGELOG_EN.md','CHANGELOG_MM.md'))
+              print('INSPECT OK')
+          elif mode == 'apply':
+              sh('git','rm','-r','--quiet','.ci-staging')
+              sh('git','rm','--quiet','.github/workflows/apply-batch.yml')
+              sh('git','commit','-m','ci: remove temp apply workflow + staging [skip ci]')
+              sh('git','push','origin','HEAD:master')
+              print(out('git','log','--oneline','-6'))
+              print('APPLY OK HEAD', out('git','rev-parse','HEAD').strip())
+          else:
+              sys.exit('bad mode')
+          PY
