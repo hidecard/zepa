@@ -337,15 +337,22 @@ export fn seed_test_command(args):
 #   --emit-only                               emit only, default .c path
 #   --cc <compiler>                           single command/path token
 # Link argv mirrors host compile_c: <cc> -O0 -o <exe> <out.c>, plus
-# -lsqlite3 only when the emitted C carries the exact db marker line
-# (one retry with -l:libsqlite3.so.0 on "cannot find -lsqlite3", the
+# -lsqlite3 only when the emitted C carries the exact db marker line.
+# One retry on "cannot find -lsqlite3", platform-correct like host
+# compile_c: Windows has no libsqlite3 dev symlink, no .so, and
+# MinGW ships no winsqlite3 import library, so link the system
+# winsqlite3.dll directly (GNU ld accepts a DLL path) when it exists
+# at the fixed System32 location; elsewhere -l:libsqlite3.so.0 (the
 # Linux runtime-only fallback). -O0 because optimizer passes are
 # superlinear on the giant single-main emitted C (compile_c notes).
 #
 # Declared divergences from host find_c_compiler/compile_c, each
 # blocked on a missing seed primitive, not silently approximated:
 # - ZEPA_CC/CC env overrides cannot be read (no env builtin in the
-#   62-builtin manifest); --cc is the exact override surface.
+#   62-builtin manifest); --cc is the exact override surface. Same
+#   for ZEPA_SQLITE_LIB/SystemRoot: the winsqlite3.dll probe uses
+#   the fixed C:/Windows/System32 path, so a Windows install rooted
+#   elsewhere still fails closed on the retry instead of linking.
 # - Discovery probes known install paths with exists() (gcc, clang,
 #   cc; /usr/bin, /usr/local/bin, Homebrew, fixed MinGW dirs), then
 #   falls back to bare "cc" resolved by the OS PATH search. No
@@ -415,7 +422,10 @@ export fn seed_build_link(compiler, c_path, exe_path, need_sqlite):
             return {"error_lines": ["error: cc_timeout:" + str(start_error), "process_run caps cc at 10 seconds and this link needs longer; link externally (host compile_c) until the deadline is configurable"], "exit_code": 1, "ok": false}
         return {"error_lines": ["error: cc_start_failed:" + str(start_error), "no C compiler could be started as " + compiler + "; pass --cc <compiler> (single command/path, no shell) or use --emit-c for the external link step"], "exit_code": 1, "ok": false}
     if result["status"] != 0 and need_sqlite and contains(result["stderr"], "cannot find -lsqlite3"):
-        let retry_args = ["-O0", "-o", exe_path, c_path, "-l:libsqlite3.so.0"]
+        let sqlite_lib = "-l:libsqlite3.so.0"
+        if exists("C:/Windows/System32/winsqlite3.dll"):
+            sqlite_lib = "C:/Windows/System32/winsqlite3.dll"
+        let retry_args = ["-O0", "-o", exe_path, c_path, sqlite_lib]
         let retry_error = none
         try:
             result = process_run(compiler, retry_args, 120000)

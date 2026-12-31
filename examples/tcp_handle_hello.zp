@@ -4,9 +4,18 @@
 # send); those drivers use tcp_send_b64/tcp_recv_b64 with
 # {"expect_bytes": n} header/body framing instead of text + idle.
 # Needs a Redis on 127.0.0.1:6379 (no TLS in v1: loopback/VPC only).
-let conn = tcp_open("127.0.0.1", 6379, {"timeout_ms": 5000})
-tcp_send(conn, "*2\r\n$4\r\nAUTH\r\n$6\r\nsecret\r\n")
-say tcp_recv(conn, {"idle_timeout_ms": 100})
-tcp_send(conn, "*1\r\n$4\r\nPING\r\n")
-say tcp_recv(conn, {"idle_timeout_ms": 100})
-say tcp_close(conn)
+#
+# CI runs every examples/*.zp, so the Redis part is opt-in (same
+# convention as redis_tcp_hello.zp): without ZEPA_TCP_HELLO=1 this
+# prints how to enable it and exits successfully.
+#
+#   ZEPA_TCP_HELLO=1 zepa examples/tcp_handle_hello.zp
+if env_get("ZEPA_TCP_HELLO", "") == "1":
+    let conn = tcp_open("127.0.0.1", 6379, {"timeout_ms": 5000})
+    tcp_send(conn, "*2\r\n$4\r\nAUTH\r\n$6\r\nsecret\r\n")
+    say tcp_recv(conn, {"idle_timeout_ms": 100})
+    tcp_send(conn, "*1\r\n$4\r\nPING\r\n")
+    say tcp_recv(conn, {"idle_timeout_ms": 100})
+    say tcp_close(conn)
+else:
+    say "Set ZEPA_TCP_HELLO=1 with a Redis on 127.0.0.1:6379 to run the TCP handle AUTH/PING rounds."
