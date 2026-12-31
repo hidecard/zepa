@@ -1,10 +1,9 @@
 # Zepa-owned seed registry, full self-host batch 4 (local pre-do).
 #
 # Ports the registry surface of the Rust reference CLI
-# (native/src/cli.rs + native/src/registry.rs +
-# native/src/registry_index.rs + the package commands in
-# native/src/project.rs + registry templates in
-# native/src/new_project.rs, at the audited base) into the seed
+# (its cli, registry and registry_index modules, the package
+# commands in its project module, and the registry templates in
+# its new_project module, at the audited base) into the seed
 # subject, on the batch2 primitives (env, read_bytes, write_bytes,
 # sha256_bytes, sha256_file, make_dir, remove_file, remove_dir,
 # rename_path) and the batch3 project core (seed_project.zp):
