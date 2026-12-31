@@ -1,0 +1,31 @@
+# Rust CLI commands with no seed-subject implementation.
+# Ratchet: verify_b4_seed2_repo_gates.sh probes each row against the
+# seed2 binary; a row must still exit 2 unknown_command. When a command
+# lands in seed dispatch with parity tests, delete its row in the same
+# batch. Rows only shrink. self_hosted stays false while any row remains
+# (unless the command is removed from the shipped surface with owner
+# approval and docs/help updated in the same batch).
+# command	area	batch
+lock	project	3
+lock-migrate	project	3
+add	registry	4
+remove	registry	4
+clean	project	3
+publish	registry	4
+install	project	3
+update	project	3
+search	registry	4
+info	registry	4
+registry	registry	4
+new	project	3
+init	project	3
+dev	web	6
+web	web	6
+explain	web	6
+db	web	6
+inspect	tooling	5
+lsp	tooling	5
+async-check	tooling	5
+driver	tooling	5
+bootstrap	tooling	5
+conformance	tooling	5
