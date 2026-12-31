@@ -1494,9 +1494,7 @@ fn bytes_from_value(name: &str, value: &Value) -> Result<Vec<u8>, String> {
         return Err(format!("{name} expects a list of byte values"));
     };
     if items.len() > MAX_FILE_BYTES as usize {
-        return Err(format!(
-            "{name} exceeds the {MAX_FILE_BYTES} byte limit"
-        ));
+        return Err(format!("{name} exceeds the {MAX_FILE_BYTES} byte limit"));
     }
     let mut bytes = Vec::with_capacity(items.len());
     for item in items {
@@ -1713,10 +1711,7 @@ fn direct_io_builtin_with_context(
         }
         "read_bytes" => {
             if args.len() != 1 {
-                return Err(format!(
-                    "read_bytes expects 1 argument, got {}",
-                    args.len()
-                ));
+                return Err(format!("read_bytes expects 1 argument, got {}", args.len()));
             }
             let Value::Text(path) = &args[0] else {
                 return Err("read_bytes expects a text path".into());

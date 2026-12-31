@@ -3982,7 +3982,14 @@ pub(crate) const PUBLISH_CAPABILITY_BUILTINS: &[(&str, &[&str])] = &[
     ),
     (
         "filesystem:read",
-        &["read_text", "exists", "file_metadata", "list_dir", "read_bytes", "sha256_file"],
+        &[
+            "read_text",
+            "exists",
+            "file_metadata",
+            "list_dir",
+            "read_bytes",
+            "sha256_file",
+        ],
     ),
     (
         "filesystem:write",

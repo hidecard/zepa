@@ -588,7 +588,9 @@ mod tests {
             | "sha1_b64"
             | "xor_bytes_b64" => DeterminismClass::InputDeterministic,
             "env" | "has_env" | "env_get" | "config_dir" | "config_path" | "stdin_read_line"
-            | "stdin_read_exact" | "stdout_write" | "stdout_flush" | "stderr_write" => DeterminismClass::ExternalIo,
+            | "stdin_read_exact" | "stdout_write" | "stdout_flush" | "stderr_write" => {
+                DeterminismClass::ExternalIo
+            }
             _ => expected_determinism(domain),
         }
     }
