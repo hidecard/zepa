@@ -1,7 +1,7 @@
 # Zepa-owned seed project core, full self-host batch 3 (local pre-do).
 #
 # Ports the offline project surface of the Rust reference CLI
-# (native/src/cli.rs + native/src/project.rs + native/src/new_project.rs
+# (reference cli.rs + project.rs + new_project.rs
 # at the audited base) into the seed subject, on the batch2 primitives
 # (env, make_dir, remove_file, remove_dir, rename_path, read_bytes,
 # write_bytes, sha256_file) plus the b3 package helpers (semver):
@@ -384,7 +384,7 @@ export fn proj_safe_relative(path):
     return path != "" and not proj_is_absolute(path) and not proj_has_parent_component(path)
 
 # ---- manifest (zepa.toml) -------------------------------------------
-# Mirrors native/src/project.rs + lib.rs manifest_value exactly,
+# Mirrors reference project.rs + lib.rs manifest_value exactly,
 # including quirks (manifest_value scans every section, first match).
 
 export fn proj_manifest_value(text, key):
