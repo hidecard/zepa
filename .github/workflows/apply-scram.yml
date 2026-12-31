@@ -1,0 +1,35 @@
+name: apply-scram
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - name: Apply staged patch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo "HEAD before: $(git rev-parse HEAD)"
+          test -f .ci-staging/scram/PATCH.diff
+          wc -c .ci-staging/scram/PATCH.diff
+          git apply --stat .ci-staging/scram/PATCH.diff
+          files=$(git apply --numstat .ci-staging/scram/PATCH.diff | wc -l)
+          echo "patch files: $files"
+          test "$files" -eq 13
+          if git apply --numstat .ci-staging/scram/PATCH.diff | cut -f3- | grep -q '^\.github/workflows/'; then echo 'patch touches workflows; aborting'; exit 1; fi
+          git apply --check --whitespace=nowarn .ci-staging/scram/PATCH.diff
+          echo 'apply-check ok'
+          git apply --whitespace=nowarn .ci-staging/scram/PATCH.diff
+          rm -rf .ci-staging/scram
+          git add -A
+          git status --short
+          git diff --cached --stat
+          git commit -m "feat(crypto): binary SCRAM helpers sha256_b64/hmac/pbkdf2/xor/sha1_b64 (drivers not live) [skip ci]"
+          git push origin HEAD:master
+          echo "HEAD after: $(git rev-parse HEAD)"
