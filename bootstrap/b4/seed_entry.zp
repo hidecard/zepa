@@ -474,7 +474,7 @@ export fn seed_build_link(compiler, c_path, exe_path, need_sqlite):
         start_error = host_error
     if start_error != none:
         if contains(str(start_error), "second limit"):
-            return {"error_lines": ["error: cc_timeout:" + str(start_error), "the cc deadline (ZEPA_CC_TIMEOUT_MS, default 120s) was exceeded and this link needs longer; raise ZEPA_CC_TIMEOUT_MS or link externally (host compile_c)"], "exit_code": 1, "ok": false}
+            return {"error_lines": ["error: cc_timeout:" + str(start_error), "the cc deadline (ZEPA_PROCESS_TIMEOUT_MS, default 120s) was exceeded and this link needs longer; raise ZEPA_PROCESS_TIMEOUT_MS or link externally (host compile_c)"], "exit_code": 1, "ok": false}
         return {"error_lines": ["error: cc_start_failed:" + str(start_error), "no C compiler could be started as " + compiler + "; pass --cc <compiler> (single command/path, no shell) or use --emit-c for the external link step"], "exit_code": 1, "ok": false}
     if result["status"] != 0 and need_sqlite and contains(result["stderr"], "cannot find -lsqlite3"):
         let sqlite_lib = "-l:libsqlite3.so.0"
