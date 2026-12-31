@@ -31,7 +31,14 @@
 #  scripts/bootstrap/verify_b4_c_backend_process_run.sh), so a
 #  seed-built binary can invoke `cc`, and list_dir(path) sorted
 #  entry names in the Rust host + seed VM + both C emitters
-#  (manifest 63, scripts/bootstrap/verify_b4_c_backend_list_dir.sh),
+#  (manifest 63 then, scripts/bootstrap/verify_b4_c_backend_list_dir.sh),
+#  and batch2 primitives env/has_env/env_get/stderr_write/platform/
+#  exe_suffix/read_bytes/write_bytes/sha256_bytes/sha256_file/
+#  make_dir/remove_file/remove_dir/rename_path in the Rust host +
+#  seed VM + both C emitters (manifest 77,
+#  scripts/bootstrap/verify_b4_c_backend_primitives.sh), so seed
+#  build reads ZEPA_CC/CC, defaults the .exe suffix on Windows and
+#  routes error lines to stderr.
 #  so `zepa test <dir>` discovers *_test.zp files. Remaining
 #  blockers are the permanent-until-proven ones below (deadline,
 #  seed2 acceptance, seed3 fixpoint).
@@ -92,6 +99,14 @@ check_missing "list_dir in owned C manifest" \
     '"list_dir"' bootstrap/b4/c_backend.zp
 check_missing "list_dir in Python C specs" \
     '"list_dir":' host/zepa-bootstrap/c_backend.py
+check_missing "batch2 primitives in seed VM" \
+    'name == "sha256_file"' bootstrap/b3/vm.zp
+check_missing "batch2 primitives in owned C manifest" \
+    '"rename_path"' bootstrap/b4/c_backend.zp
+check_missing "batch2 primitives in Python C specs" \
+    '"rename_path":' host/zepa-bootstrap/c_backend.py
+check_missing "batch2 primitives in Rust host" \
+    '"stderr_write" =>' native/src/evaluator.rs
 check_missing "assert in owned C manifest" \
     '"assert"' bootstrap/b4/c_backend.zp
 check_missing "assert in Python C specs" \

@@ -222,6 +222,16 @@ export fn c_backend_emit_header():
     lines = append(lines, "#include <stdbool.h>")
     lines = append(lines, "#include <string.h>")
     lines = append(lines, "#include <setjmp.h>")
+    lines = append(lines, "#if defined(_WIN32)")
+    lines = append(lines, "#ifndef WIN32_LEAN_AND_MEAN")
+    lines = append(lines, "#define WIN32_LEAN_AND_MEAN")
+    lines = append(lines, "#endif")
+    lines = append(lines, "#include <windows.h>")
+    lines = append(lines, "#include <direct.h>")
+    lines = append(lines, "#else")
+    lines = append(lines, "#include <sys/stat.h>")
+    lines = append(lines, "#include <unistd.h>")
+    lines = append(lines, "#endif")
     lines = append(lines, "")
     lines = append(lines, "static void zepa_fail(const char *message); static int zepa_is_map(long handle); static long zepa_map_get(long handle, long key); static void zepa_map_set(long handle, long key, long value);")
     lines = append(lines, "static int zepa_sort_compare(long left, long right);")
@@ -455,6 +465,68 @@ export fn c_backend_emit_header():
     lines = append(lines, "static long zepa_from_json(long value) { zepa_json_cursor = zepa_text(value); long out = zepa_json_any(); zepa_json_space(); return out; }")
     lines = append(lines, "static long zepa_read_text(long path) { return zepa_read_file(path); }")
     lines = append(lines, "static long zepa_write_text(long path, long content) { if (!zepa_write_file(path, content)) zepa_fail(\"write_text failed\"); return 0; }")
+    # Batch2 primitives (full self-host plan): env/stderr/platform/
+    # binary IO/sha256-bytes+file/dir ops. Semantics mirror the Rust
+    # evaluator + Python C backend: env() is "" when unset (has_env
+    # distinguishes), stderr_write returns bytes written, bytes are a
+    # list of ints 0-255 (no bytes type in the value model) capped at
+    # 8 MiB like MAX_FILE_BYTES, read_bytes/sha256_file failures are
+    # error values (guest checks is_error, like read_file/list_dir),
+    # dir ops return 1/0, make_dir is true when the dir exists after.
+    # sha256_file reads the whole file (one-shot zepa_sha256); the
+    # Rust host streams -- same digest, different memory profile.
+    # No workspace confinement / capability gate in the C seed, same
+    # declared divergence as read_file/list_dir/process_run.
+    lines = append(lines, "static long zepa_env_builtin(long name) { if (!zepa_is_string(name)) zepa_fail(\"env expects a text key\"); const char *value = getenv(zepa_string_get(name)); return zepa_string_new(value ? value : \"\"); }")
+    lines = append(lines, "static long zepa_has_env_builtin(long name) { if (!zepa_is_string(name)) zepa_fail(\"has_env expects a text key\"); return getenv(zepa_string_get(name)) != NULL; }")
+    lines = append(lines, "static long zepa_env_get_builtin(long name, long fallback) { if (!zepa_is_string(name) || !zepa_is_string(fallback)) zepa_fail(\"env_get expects two text arguments\"); const char *value = getenv(zepa_string_get(name)); return zepa_string_new(value ? value : zepa_string_get(fallback)); }")
+    lines = append(lines, "static long zepa_stderr_write(long value) { if (!zepa_is_string(value)) zepa_fail(\"stderr_write expects text\"); const char *text = zepa_string_get(value); size_t len = strlen(text); if (len > 8388608) zepa_fail(\"stderr_write exceeds the 8388608 byte limit\"); if (len > 0 && fwrite(text, 1, len, stderr) != len) zepa_fail(\"stderr_write failed\"); fflush(stderr); return (long)len; }")
+    lines = append(lines, "static long zepa_platform_builtin(void) {")
+    lines = append(lines, "#if defined(_WIN32)")
+    lines = append(lines, "  return zepa_string_new(\"windows\");")
+    lines = append(lines, "#elif defined(__APPLE__)")
+    lines = append(lines, "  return zepa_string_new(\"macos\");")
+    lines = append(lines, "#elif defined(__linux__)")
+    lines = append(lines, "  return zepa_string_new(\"linux\");")
+    lines = append(lines, "#else")
+    lines = append(lines, "  return zepa_string_new(\"unknown\");")
+    lines = append(lines, "#endif")
+    lines = append(lines, "}")
+    lines = append(lines, "static long zepa_exe_suffix_builtin(void) {")
+    lines = append(lines, "#if defined(_WIN32)")
+    lines = append(lines, "  return zepa_string_new(\".exe\");")
+    lines = append(lines, "#else")
+    lines = append(lines, "  return zepa_string_new(\"\");")
+    lines = append(lines, "#endif")
+    lines = append(lines, "}")
+    lines = append(lines, "static unsigned char *zepa_bytes_from_list(long handle, const char *name, size_t *out_len) { if (!zepa_is_list(handle)) { char buffer[128]; snprintf(buffer, sizeof(buffer), \"%s expects a list of byte values\", name); zepa_fail(buffer); } int list = zepa_list_index(handle); int count = zepa_list_lengths[list]; if (count > 8388608) { char buffer[128]; snprintf(buffer, sizeof(buffer), \"%s exceeds the 8388608 byte limit\", name); zepa_fail(buffer); } unsigned char *bytes = (unsigned char *)zepa_xrealloc(NULL, count > 0 ? (size_t)count : 1); int i; for (i = 0; i < count; ++i) { long item = zepa_lists[list][i]; if (item < 0 || item > 255) { char buffer[128]; snprintf(buffer, sizeof(buffer), \"%s expects byte values 0-255\", name); free(bytes); zepa_fail(buffer); } bytes[i] = (unsigned char)item; } *out_len = (size_t)count; return bytes; }")
+    lines = append(lines, "static long zepa_read_bytes(long path) { if (!zepa_is_string(path)) zepa_fail(\"read_bytes expects a text path\"); FILE *fh = fopen(zepa_string_get(path), \"rb\"); if (fh == NULL) return zepa_error_new(zepa_string_new(\"read_bytes_failed\")); long out = zepa_list_new(); unsigned char chunk[8192]; size_t got; size_t total = 0; while ((got = fread(chunk, 1, sizeof(chunk), fh)) > 0) { total += got; if (total > 8388608) { fclose(fh); return zepa_error_new(zepa_string_new(\"read_bytes_failed\")); } size_t i; for (i = 0; i < got; ++i) zepa_list_append(out, (long)chunk[i]); } int failed = ferror(fh); fclose(fh); if (failed) return zepa_error_new(zepa_string_new(\"read_bytes_failed\")); return out; }")
+    lines = append(lines, "static long zepa_write_bytes(long path, long content) { if (!zepa_is_string(path)) zepa_fail(\"write_bytes expects a text path\"); size_t len = 0; unsigned char *bytes = zepa_bytes_from_list(content, \"write_bytes\", &len); FILE *fh = fopen(zepa_string_get(path), \"wb\"); if (fh == NULL) { free(bytes); return 0; } int ok = len == 0 || fwrite(bytes, 1, len, fh) == len; if (fclose(fh) != 0) ok = 0; free(bytes); return ok; }")
+    lines = append(lines, "static long zepa_sha256_bytes_builtin(long value) { size_t len = 0; unsigned char *bytes = zepa_bytes_from_list(value, \"sha256_bytes\", &len); unsigned char digest[32]; char hex[65]; zepa_sha256(bytes, len, digest); free(bytes); zepa_hex_encode(digest, 32, hex); return zepa_string_new(hex); }")
+    lines = append(lines, "static long zepa_sha256_file_builtin(long path) { if (!zepa_is_string(path)) zepa_fail(\"sha256_file expects a text path\"); FILE *fh = fopen(zepa_string_get(path), \"rb\"); if (fh == NULL) return zepa_error_new(zepa_string_new(\"sha256_file_failed\")); zepa_buf buf = {NULL, 0, 0}; char chunk[8192]; size_t got; while ((got = fread(chunk, 1, sizeof(chunk), fh)) > 0) zepa_buf_add_len(&buf, chunk, got); int failed = ferror(fh); fclose(fh); if (failed) { free(buf.data); return zepa_error_new(zepa_string_new(\"sha256_file_failed\")); } unsigned char digest[32]; char hex[65]; zepa_sha256((const unsigned char *)(buf.data ? buf.data : \"\"), buf.len, digest); free(buf.data); zepa_hex_encode(digest, 32, hex); return zepa_string_new(hex); }")
+    lines = append(lines, "static int zepa_path_is_dir(const char *name) {")
+    lines = append(lines, "#if defined(_WIN32)")
+    lines = append(lines, "  DWORD attrs = GetFileAttributesA(name); return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;")
+    lines = append(lines, "#else")
+    lines = append(lines, "  struct stat st; return stat(name, &st) == 0 && S_ISDIR(st.st_mode);")
+    lines = append(lines, "#endif")
+    lines = append(lines, "}")
+    lines = append(lines, "static long zepa_make_dir(long path) { if (!zepa_is_string(path)) zepa_fail(\"make_dir expects a text path\"); const char *name = zepa_string_get(path); if (name[0] == 0) return 0;")
+    lines = append(lines, "#if defined(_WIN32)")
+    lines = append(lines, "  if (_mkdir(name) == 0) return 1;")
+    lines = append(lines, "#else")
+    lines = append(lines, "  if (mkdir(name, 0777) == 0) return 1;")
+    lines = append(lines, "#endif")
+    lines = append(lines, "  return zepa_path_is_dir(name); }")
+    lines = append(lines, "static long zepa_remove_file(long path) { if (!zepa_is_string(path)) zepa_fail(\"remove_file expects a text path\"); const char *name = zepa_string_get(path); if (name[0] == 0 || zepa_path_is_dir(name)) return 0; return remove(name) == 0; }")
+    lines = append(lines, "static long zepa_remove_dir(long path) { if (!zepa_is_string(path)) zepa_fail(\"remove_dir expects a text path\"); const char *name = zepa_string_get(path); if (name[0] == 0) return 0;")
+    lines = append(lines, "#if defined(_WIN32)")
+    lines = append(lines, "  return _rmdir(name) == 0;")
+    lines = append(lines, "#else")
+    lines = append(lines, "  return rmdir(name) == 0;")
+    lines = append(lines, "#endif")
+    lines = append(lines, "}")
+    lines = append(lines, "static long zepa_rename_path(long from, long to) { if (!zepa_is_string(from) || !zepa_is_string(to)) zepa_fail(\"rename_path expects two text paths\"); const char *src = zepa_string_get(from); const char *dst = zepa_string_get(to); if (src[0] == 0 || dst[0] == 0) return 0; return rename(src, dst) == 0; }")
     lines = append(lines, "static int g_argc = 0;")
     lines = append(lines, "static long g_argv_list = 0;")
     lines = append(lines, "static void init_argv(int argc, char **argv) {")
@@ -1218,10 +1290,10 @@ export fn c_backend_emit_process_header():
     return lines
 
 export fn c_backend_builtin_manifest():
-    return ["abs", "argc", "assert", "argv", "async", "await", "char_at", "contains", "diagnostic", "ends_with", "equal", "error", "exit", "error_message", "exists", "from_json", "has_key", "identity", "is_error", "is_none", "is_some", "join", "json", "keys", "len", "len_str", "list_dir", "map_get", "map_set", "none", "option_is_none", "option_is_some", "option_unwrap_or", "push", "range", "read_file", "read_text", "replace", "reverse", "some", "sort", "split", "starts_with", "str", "int", "substring", "trim", "type", "unwrap", "values", "write_file", "write_text", "sha256", "hmac_sha256", "hmac_sha256_base64url", "base64url_encode", "base64url_decode", "constant_time_equals", "db_open", "db_exec", "db_query", "db_close", "process_run"]
+    return ["abs", "argc", "assert", "argv", "async", "await", "char_at", "contains", "diagnostic", "ends_with", "equal", "error", "exit", "error_message", "exists", "from_json", "has_key", "identity", "is_error", "is_none", "is_some", "join", "json", "keys", "len", "len_str", "list_dir", "map_get", "map_set", "none", "option_is_none", "option_is_some", "option_unwrap_or", "push", "range", "read_file", "read_text", "replace", "reverse", "some", "sort", "split", "starts_with", "str", "int", "substring", "trim", "type", "unwrap", "values", "write_file", "write_text", "sha256", "hmac_sha256", "hmac_sha256_base64url", "base64url_encode", "base64url_decode", "constant_time_equals", "db_open", "db_exec", "db_query", "db_close", "process_run", "env", "has_env", "env_get", "stderr_write", "platform", "exe_suffix", "read_bytes", "write_bytes", "sha256_bytes", "sha256_file", "make_dir", "remove_file", "remove_dir", "rename_path"]
 
 export fn c_backend_builtin_arity(name):
-    if name == "argc" or name == "argv" or name == "none":
+    if name == "argc" or name == "argv" or name == "none" or name == "platform" or name == "exe_suffix":
         return 0
     if name == "replace" or name == "substring" or name == "map_set" or name == "db_exec" or name == "db_query":
         return 3
@@ -1229,9 +1301,9 @@ export fn c_backend_builtin_arity(name):
         return 2
     if name == "assert" or name == "sha256" or name == "base64url_encode" or name == "base64url_decode":
         return 1
-    if name == "char_at" or name == "contains" or name == "ends_with" or name == "equal" or name == "has_key" or name == "join" or name == "option_unwrap_or" or name == "push" or name == "range" or name == "split" or name == "starts_with" or name == "write_file" or name == "write_text" or name == "diagnostic" or name == "map_get" or name == "process_run":
+    if name == "char_at" or name == "contains" or name == "ends_with" or name == "equal" or name == "has_key" or name == "join" or name == "option_unwrap_or" or name == "push" or name == "range" or name == "split" or name == "starts_with" or name == "write_file" or name == "write_text" or name == "diagnostic" or name == "map_get" or name == "process_run" or name == "env_get" or name == "write_bytes" or name == "rename_path":
         return 2
-    if name == "async" or name == "await" or name == "error" or name == "error_message" or name == "is_error" or name == "is_none" or name == "is_some" or name == "keys" or name == "len_str" or name == "option_is_none" or name == "option_is_some" or name == "reverse" or name == "some" or name == "str" or name == "int" or name == "unwrap" or name == "values" or name == "json" or name == "read_file" or name == "read_text" or name == "exists" or name == "list_dir" or name == "exit" or name == "from_json" or name == "sort" or name == "trim" or name == "type" or name == "abs" or name == "identity" or name == "len" or name == "db_open" or name == "db_close":
+    if name == "async" or name == "await" or name == "error" or name == "error_message" or name == "is_error" or name == "is_none" or name == "is_some" or name == "keys" or name == "len_str" or name == "option_is_none" or name == "option_is_some" or name == "reverse" or name == "some" or name == "str" or name == "int" or name == "unwrap" or name == "values" or name == "json" or name == "read_file" or name == "read_text" or name == "exists" or name == "list_dir" or name == "exit" or name == "from_json" or name == "sort" or name == "trim" or name == "type" or name == "abs" or name == "identity" or name == "len" or name == "db_open" or name == "db_close" or name == "env" or name == "has_env" or name == "stderr_write" or name == "read_bytes" or name == "sha256_bytes" or name == "sha256_file" or name == "make_dir" or name == "remove_file" or name == "remove_dir":
         return 1
     return 0 - 1
 
@@ -1374,6 +1446,34 @@ export fn c_backend_emit_builtin_call(name, argc):
         return ["{ long zepa_db_params = zepa_pop(); long zepa_db_sql = zepa_pop(); long zepa_db_handle = zepa_pop(); zepa_push(zepa_db_exec(zepa_db_handle, zepa_db_sql, zepa_db_params)); }"]
     if name == "db_query":
         return ["{ long zepa_db_params = zepa_pop(); long zepa_db_sql = zepa_pop(); long zepa_db_handle = zepa_pop(); zepa_push(zepa_db_query(zepa_db_handle, zepa_db_sql, zepa_db_params)); }"]
+    if name == "env":
+        return ["zepa_push(zepa_env_builtin(zepa_pop()));"]
+    if name == "has_env":
+        return ["zepa_push(zepa_has_env_builtin(zepa_pop()));"]
+    if name == "env_get":
+        return ["{ long fallback = zepa_pop(); long key = zepa_pop(); zepa_push(zepa_env_get_builtin(key, fallback)); }"]
+    if name == "stderr_write":
+        return ["zepa_push(zepa_stderr_write(zepa_pop()));"]
+    if name == "platform":
+        return ["zepa_push(zepa_platform_builtin());"]
+    if name == "exe_suffix":
+        return ["zepa_push(zepa_exe_suffix_builtin());"]
+    if name == "read_bytes":
+        return ["zepa_push(zepa_read_bytes(zepa_pop()));"]
+    if name == "write_bytes":
+        return ["{ long content = zepa_pop(); long path = zepa_pop(); zepa_push(zepa_write_bytes(path, content)); }"]
+    if name == "sha256_bytes":
+        return ["zepa_push(zepa_sha256_bytes_builtin(zepa_pop()));"]
+    if name == "sha256_file":
+        return ["zepa_push(zepa_sha256_file_builtin(zepa_pop()));"]
+    if name == "make_dir":
+        return ["zepa_push(zepa_make_dir(zepa_pop()));"]
+    if name == "remove_file":
+        return ["zepa_push(zepa_remove_file(zepa_pop()));"]
+    if name == "remove_dir":
+        return ["zepa_push(zepa_remove_dir(zepa_pop()));"]
+    if name == "rename_path":
+        return ["{ long to = zepa_pop(); long from = zepa_pop(); zepa_push(zepa_rename_path(from, to)); }"]
     if name == "process_run":
         if argc == 3:
             return ["{ long zepa_process_timeout = zepa_pop(); long zepa_process_args = zepa_pop(); long zepa_process_command = zepa_pop(); zepa_push(zepa_process_run(zepa_process_command, zepa_process_args, zepa_process_timeout, 1)); }"]

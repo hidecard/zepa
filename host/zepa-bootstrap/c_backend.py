@@ -169,8 +169,30 @@ _BUILTIN_SPECS = {
     "process_run": (2, "process_run_builtin(bi_args[0], bi_args[1], NULL)"),
     # list_dir (M5 slice): manifest parity 63.
     "list_dir": (1, "list_dir_value(bi_args[0]->str ? bi_args[0]->str : \"\")"),
+    # Batch2 primitives (full self-host plan): env/stderr/platform/
+    # binary IO/sha256-bytes+file/dir ops; manifest parity 77.
+    # Semantics mirror the Rust evaluator + owned C backend
+    # (bootstrap/b4/c_backend.zp): env() "" when unset, bytes are a
+    # list of ints 0-255 capped at 8 MiB, read_bytes/sha256_file
+    # failures are error values, dir ops return bool, make_dir is
+    # true when the directory exists afterwards. No workspace
+    # confinement / capability gate in either C seed (declared
+    # divergence, same as read_file/list_dir).
+    "env": (1, "env_builtin(bi_args[0])"),
+    "has_env": (1, "has_env_builtin(bi_args[0])"),
+    "env_get": (2, "env_get_builtin(bi_args[0], bi_args[1])"),
+    "stderr_write": (1, "stderr_write_builtin(bi_args[0])"),
+    "platform": (0, "platform_builtin()"),
+    "exe_suffix": (0, "exe_suffix_builtin()"),
+    "read_bytes": (1, "read_bytes_builtin(bi_args[0])"),
+    "write_bytes": (2, "write_bytes_builtin(bi_args[0], bi_args[1])"),
+    "sha256_bytes": (1, "sha256_bytes_builtin(bi_args[0])"),
+    "sha256_file": (1, "sha256_file_builtin(bi_args[0])"),
+    "make_dir": (1, "make_dir_builtin(bi_args[0])"),
+    "remove_file": (1, "remove_file_builtin(bi_args[0])"),
+    "remove_dir": (1, "remove_dir_builtin(bi_args[0])"),
+    "rename_path": (2, "rename_path_builtin(bi_args[0], bi_args[1])"),
 }
-
 
 def _is_windows_host():
     system = platform.system().lower()
@@ -1137,6 +1159,16 @@ def emit_c(program, out_path):
     lines.append("#include <stdint.h>")
     lines.append("#include <stdbool.h>")
     lines.append("#include <setjmp.h>")
+    lines.append("#if defined(_WIN32)")
+    lines.append("#ifndef WIN32_LEAN_AND_MEAN")
+    lines.append("#define WIN32_LEAN_AND_MEAN")
+    lines.append("#endif")
+    lines.append("#include <windows.h>")
+    lines.append("#include <direct.h>")
+    lines.append("#else")
+    lines.append("#include <sys/stat.h>")
+    lines.append("#include <unistd.h>")
+    lines.append("#endif")
     lines.append("")
     lines.append("typedef struct value value;")
     lines.append("typedef struct frame frame;")
@@ -2188,6 +2220,58 @@ def emit_c(program, out_path):
     lines.append("  fclose(fh);")
     lines.append("  return vbool(1);")
     lines.append("}")
+    lines.append("")
+    lines.append("/* Batch2 primitives: see _BUILTIN_SPECS note. */")
+    lines.append("static value *env_builtin(value *name) { if (name->kind != VK_STR) zepa_fail(\"env expects a text key\"); const char *v = getenv(name->str ? name->str : \"\"); return vstr(v ? v : \"\"); }")
+    lines.append("static value *has_env_builtin(value *name) { if (name->kind != VK_STR) zepa_fail(\"has_env expects a text key\"); return vbool(getenv(name->str ? name->str : \"\") != NULL); }")
+    lines.append("static value *env_get_builtin(value *name, value *fallback) { if (name->kind != VK_STR || fallback->kind != VK_STR) zepa_fail(\"env_get expects two text arguments\"); const char *v = getenv(name->str ? name->str : \"\"); return vstr(v ? v : (fallback->str ? fallback->str : \"\")); }")
+    lines.append("static value *stderr_write_builtin(value *v) { if (v->kind != VK_STR) zepa_fail(\"stderr_write expects text\"); const char *text = v->str ? v->str : \"\"; size_t len = strlen(text); if (len > 8388608) zepa_fail(\"stderr_write exceeds the 8388608 byte limit\"); if (len > 0 && fwrite(text, 1, len, stderr) != len) zepa_fail(\"stderr_write failed\"); fflush(stderr); return vnum(from_int((int32_t)len)); }")
+    lines.append("static value *platform_builtin(void) {")
+    lines.append("#if defined(_WIN32)")
+    lines.append("  return vstr(\"windows\");")
+    lines.append("#elif defined(__APPLE__)")
+    lines.append("  return vstr(\"macos\");")
+    lines.append("#elif defined(__linux__)")
+    lines.append("  return vstr(\"linux\");")
+    lines.append("#else")
+    lines.append("  return vstr(\"unknown\");")
+    lines.append("#endif")
+    lines.append("}")
+    lines.append("static value *exe_suffix_builtin(void) {")
+    lines.append("#if defined(_WIN32)")
+    lines.append("  return vstr(\".exe\");")
+    lines.append("#else")
+    lines.append("  return vstr(\"\");")
+    lines.append("#endif")
+    lines.append("}")
+    lines.append("static unsigned char *bytes_from_list(value *v, const char *name, size_t *out_len) { char buffer[128]; if (v->kind != VK_LIST) { snprintf(buffer, sizeof(buffer), \"%s expects a list of byte values\", name); zepa_fail(buffer); } if (v->count > 8388608) { snprintf(buffer, sizeof(buffer), \"%s exceeds the 8388608 byte limit\", name); zepa_fail(buffer); } unsigned char *bytes = (unsigned char *)malloc(v->count > 0 ? (size_t)v->count : 1); if (bytes == NULL) zepa_fail(\"out of memory\"); int i; for (i = 0; i < v->count; ++i) { value *item = v->items[i]; char *end = NULL; long n = item->kind == VK_NUM && item->str ? strtol(item->str, &end, 10) : -1; if (end == NULL || *end != 0 || n < 0 || n > 255) { snprintf(buffer, sizeof(buffer), \"%s expects byte values 0-255\", name); free(bytes); zepa_fail(buffer); } bytes[i] = (unsigned char)n; } *out_len = (size_t)v->count; return bytes; }")
+    lines.append("static value *read_bytes_builtin(value *path) { if (path->kind != VK_STR) zepa_fail(\"read_bytes expects a text path\"); FILE *fh = fopen(path->str ? path->str : \"\", \"rb\"); if (fh == NULL) return verr(\"read_bytes_failed\"); value *out = vlist(); unsigned char chunk[8192]; size_t got; size_t total = 0; while ((got = fread(chunk, 1, sizeof(chunk), fh)) > 0) { total += got; if (total > 8388608) { fclose(fh); return verr(\"read_bytes_failed\"); } size_t i; for (i = 0; i < got; ++i) list_append_value(out, vnum(from_int((int32_t)chunk[i]))); } int failed = ferror(fh); fclose(fh); if (failed) return verr(\"read_bytes_failed\"); return out; }")
+    lines.append("static value *write_bytes_builtin(value *path, value *content) { if (path->kind != VK_STR) zepa_fail(\"write_bytes expects a text path\"); size_t len = 0; unsigned char *bytes = bytes_from_list(content, \"write_bytes\", &len); FILE *fh = fopen(path->str ? path->str : \"\", \"wb\"); if (fh == NULL) { free(bytes); return vbool(0); } int ok = len == 0 || fwrite(bytes, 1, len, fh) == len; if (fclose(fh) != 0) ok = 0; free(bytes); return vbool(ok); }")
+    lines.append("static value *sha256_bytes_builtin(value *v) { size_t len = 0; unsigned char *bytes = bytes_from_list(v, \"sha256_bytes\", &len); unsigned char digest[32]; char hex[65]; zepa_sha256(bytes, len, digest); free(bytes); zepa_hex_encode(digest, 32, hex); return vstr(hex); }")
+    lines.append("static value *sha256_file_builtin(value *path) { if (path->kind != VK_STR) zepa_fail(\"sha256_file expects a text path\"); FILE *fh = fopen(path->str ? path->str : \"\", \"rb\"); if (fh == NULL) return verr(\"sha256_file_failed\"); size_t cap = 65536; size_t len = 0; unsigned char *buf = (unsigned char *)malloc(cap); if (buf == NULL) { fclose(fh); zepa_fail(\"out of memory\"); } size_t got; while ((got = fread(buf + len, 1, cap - len, fh)) > 0) { len += got; if (len == cap) { cap *= 2; buf = (unsigned char *)realloc(buf, cap); if (buf == NULL) { fclose(fh); zepa_fail(\"out of memory\"); } } } int failed = ferror(fh); fclose(fh); if (failed) { free(buf); return verr(\"sha256_file_failed\"); } unsigned char digest[32]; char hex[65]; zepa_sha256(buf, len, digest); free(buf); zepa_hex_encode(digest, 32, hex); return vstr(hex); }")
+    lines.append("static int path_is_dir(const char *name) {")
+    lines.append("#if defined(_WIN32)")
+    lines.append("  DWORD attrs = GetFileAttributesA(name); return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;")
+    lines.append("#else")
+    lines.append("  struct stat st; return stat(name, &st) == 0 && S_ISDIR(st.st_mode);")
+    lines.append("#endif")
+    lines.append("}")
+    lines.append("static value *make_dir_builtin(value *path) { if (path->kind != VK_STR) zepa_fail(\"make_dir expects a text path\"); const char *name = path->str ? path->str : \"\"; if (name[0] == 0) return vbool(0);")
+    lines.append("#if defined(_WIN32)")
+    lines.append("  if (_mkdir(name) == 0) return vbool(1);")
+    lines.append("#else")
+    lines.append("  if (mkdir(name, 0777) == 0) return vbool(1);")
+    lines.append("#endif")
+    lines.append("  return vbool(path_is_dir(name)); }")
+    lines.append("static value *remove_file_builtin(value *path) { if (path->kind != VK_STR) zepa_fail(\"remove_file expects a text path\"); const char *name = path->str ? path->str : \"\"; if (name[0] == 0 || path_is_dir(name)) return vbool(0); return vbool(remove(name) == 0); }")
+    lines.append("static value *remove_dir_builtin(value *path) { if (path->kind != VK_STR) zepa_fail(\"remove_dir expects a text path\"); const char *name = path->str ? path->str : \"\"; if (name[0] == 0) return vbool(0);")
+    lines.append("#if defined(_WIN32)")
+    lines.append("  return vbool(_rmdir(name) == 0);")
+    lines.append("#else")
+    lines.append("  return vbool(rmdir(name) == 0);")
+    lines.append("#endif")
+    lines.append("}")
+    lines.append("static value *rename_path_builtin(value *from, value *to) { if (from->kind != VK_STR || to->kind != VK_STR) zepa_fail(\"rename_path expects two text paths\"); const char *src = from->str ? from->str : \"\"; const char *dst = to->str ? to->str : \"\"; if (src[0] == 0 || dst[0] == 0) return vbool(0); return vbool(rename(src, dst) == 0); }")
     lines.append("")
     lines.append("static value *string_length(value *v) {")
     lines.append("  const char *s = (v != NULL && v->str != NULL) ? v->str : \"\";")

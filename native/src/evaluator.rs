@@ -1470,6 +1470,64 @@ fn stdin_read_exact_from<R: Read>(reader: &mut R, count: usize) -> Result<Option
         .map_err(|_| "stdin_read_exact input is not valid UTF-8".to_string())
 }
 
+/// Batch2 primitives (full self-host plan): binary IO + sha256 of
+/// bytes/files + directory ops. The value model has no bytes type,
+/// so bytes cross the builtin boundary as a list of ints 0-255,
+/// capped at MAX_FILE_BYTES (8 MiB) like read_text/write_text.
+/// sha256_file streams (no cap) so cache/archive hashing is not
+/// limited by the list representation; both C backends read the
+/// whole file and produce the same digest. read_bytes/sha256_file
+/// failures surface as Err here; the seed VM converts them to the
+/// error values read_bytes_failed/sha256_file_failed, matching
+/// both C backends (guest checks is_error).
+fn byte_list_value(bytes: &[u8]) -> Value {
+    Value::List(
+        bytes
+            .iter()
+            .map(|byte| Value::Number(i64::from(*byte)))
+            .collect(),
+    )
+}
+
+fn bytes_from_value(name: &str, value: &Value) -> Result<Vec<u8>, String> {
+    let Value::List(items) = value else {
+        return Err(format!("{name} expects a list of byte values"));
+    };
+    if items.len() > MAX_FILE_BYTES as usize {
+        return Err(format!(
+            "{name} exceeds the {MAX_FILE_BYTES} byte limit"
+        ));
+    }
+    let mut bytes = Vec::with_capacity(items.len());
+    for item in items {
+        let Value::Number(number) = item else {
+            return Err(format!("{name} expects byte values 0-255"));
+        };
+        if !(0..=255).contains(number) {
+            return Err(format!("{name} expects byte values 0-255"));
+        }
+        bytes.push(*number as u8);
+    }
+    Ok(bytes)
+}
+
+fn sha256_file_hex(path: &Path) -> Result<String, String> {
+    let mut file = fs::File::open(path)
+        .map_err(|error| format!("sha256_file failed: {}: {error}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 8192];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|error| format!("sha256_file failed: {}: {error}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hex_encode(&hasher.finalize()))
+}
+
 fn direct_io_builtin_with_context(
     name: &str,
     args: &[Value],
@@ -1484,6 +1542,13 @@ fn direct_io_builtin_with_context(
             | "file_metadata"
             | "atomic_write"
             | "list_dir"
+            | "read_bytes"
+            | "write_bytes"
+            | "sha256_file"
+            | "make_dir"
+            | "remove_file"
+            | "remove_dir"
+            | "rename_path"
             | "web_static"
             | "web_static_spa"
     ) {
@@ -1491,7 +1556,7 @@ fn direct_io_builtin_with_context(
     }
     if matches!(
         name,
-        "stdin_read_line" | "stdin_read_exact" | "stdout_write" | "stdout_flush"
+        "stdin_read_line" | "stdin_read_exact" | "stdout_write" | "stdout_flush" | "stderr_write"
     ) {
         require_capability("stdio access")?;
     }
@@ -1622,6 +1687,128 @@ fn direct_io_builtin_with_context(
                 "list_dir",
                 context.as_deref(),
             )?)?))
+        }
+        "stderr_write" => {
+            if args.len() != 1 {
+                return Err(format!(
+                    "stderr_write expects 1 argument, got {}",
+                    args.len()
+                ));
+            }
+            let Value::Text(text) = &args[0] else {
+                return Err("stderr_write expects text".into());
+            };
+            if text.len() > MAX_STDIO_BYTES {
+                return Err(format!(
+                    "stderr_write exceeds the {MAX_STDIO_BYTES} byte limit"
+                ));
+            }
+            let stderr = std::io::stderr();
+            let mut lock = stderr.lock();
+            lock.write_all(text.as_bytes())
+                .map_err(|error| format!("stderr_write failed: {error}"))?;
+            lock.flush()
+                .map_err(|error| format!("stderr_write failed: {error}"))?;
+            Ok(Some(Value::Number(text.len() as i64)))
+        }
+        "read_bytes" => {
+            if args.len() != 1 {
+                return Err(format!(
+                    "read_bytes expects 1 argument, got {}",
+                    args.len()
+                ));
+            }
+            let Value::Text(path) = &args[0] else {
+                return Err("read_bytes expects a text path".into());
+            };
+            let confined = confined_path(Path::new(path), "read_bytes", context.as_deref())?;
+            let metadata = fs::metadata(&confined)
+                .map_err(|error| format!("read_bytes failed: {}: {error}", confined.display()))?;
+            if metadata.len() > MAX_FILE_BYTES {
+                return Err(format!(
+                    "read_bytes failed: {} exceeds the {MAX_FILE_BYTES} byte limit",
+                    confined.display()
+                ));
+            }
+            let bytes = fs::read(&confined)
+                .map_err(|error| format!("read_bytes failed: {}: {error}", confined.display()))?;
+            Ok(Some(byte_list_value(&bytes)))
+        }
+        "write_bytes" => {
+            if args.len() != 2 {
+                return Err(format!(
+                    "write_bytes expects 2 arguments, got {}",
+                    args.len()
+                ));
+            }
+            let Value::Text(path) = &args[0] else {
+                return Err("write_bytes expects a text path".into());
+            };
+            let bytes = bytes_from_value("write_bytes", &args[1])?;
+            let confined = confined_path(Path::new(path), "write_bytes", context.as_deref())?;
+            Ok(Some(Value::Bool(fs::write(&confined, &bytes).is_ok())))
+        }
+        "sha256_file" => {
+            if args.len() != 1 {
+                return Err(format!(
+                    "sha256_file expects 1 argument, got {}",
+                    args.len()
+                ));
+            }
+            let Value::Text(path) = &args[0] else {
+                return Err("sha256_file expects a text path".into());
+            };
+            let confined = confined_path(Path::new(path), "sha256_file", context.as_deref())?;
+            Ok(Some(Value::Text(sha256_file_hex(&confined)?)))
+        }
+        "make_dir" | "remove_file" | "remove_dir" => {
+            if args.len() != 1 {
+                return Err(format!("{name} expects 1 argument, got {}", args.len()));
+            }
+            let Value::Text(path) = &args[0] else {
+                return Err(format!("{name} expects a text path"));
+            };
+            if path.is_empty() {
+                return Ok(Some(Value::Bool(false)));
+            }
+            let confined = confined_path(Path::new(path), name, context.as_deref())?;
+            let ok = match name {
+                "make_dir" => {
+                    fs::create_dir(&confined).is_ok()
+                        || confined
+                            .metadata()
+                            .map(|metadata| metadata.is_dir())
+                            .unwrap_or(false)
+                }
+                "remove_file" => {
+                    !confined
+                        .metadata()
+                        .map(|metadata| metadata.is_dir())
+                        .unwrap_or(false)
+                        && fs::remove_file(&confined).is_ok()
+                }
+                _ => fs::remove_dir(&confined).is_ok(),
+            };
+            Ok(Some(Value::Bool(ok)))
+        }
+        "rename_path" => {
+            if args.len() != 2 {
+                return Err(format!(
+                    "rename_path expects 2 arguments, got {}",
+                    args.len()
+                ));
+            }
+            let (Value::Text(from), Value::Text(to)) = (&args[0], &args[1]) else {
+                return Err("rename_path expects two text paths".into());
+            };
+            if from.is_empty() || to.is_empty() {
+                return Ok(Some(Value::Bool(false)));
+            }
+            let confined_from = confined_path(Path::new(from), "rename_path", context.as_deref())?;
+            let confined_to = confined_path(Path::new(to), "rename_path", context.as_deref())?;
+            Ok(Some(Value::Bool(
+                fs::rename(&confined_from, &confined_to).is_ok(),
+            )))
         }
         "read_text" => {
             if args.len() != 1 {
@@ -1759,6 +1946,29 @@ fn direct_system_builtin_with_context(
             #[cfg(feature = "host")]
             std::thread::sleep(std::time::Duration::from_millis(milliseconds as u64));
             Ok(Some(Value::None))
+        }
+        "platform" | "exe_suffix" => {
+            if !args.is_empty() {
+                return Err(format!("{name} expects 0 arguments, got {}", args.len()));
+            }
+            // Batch2 platform primitive: compile-time target of the
+            // running binary, matching both C backends' #if chains.
+            let value = if name == "exe_suffix" {
+                if cfg!(windows) {
+                    ".exe"
+                } else {
+                    ""
+                }
+            } else if cfg!(windows) {
+                "windows"
+            } else if cfg!(target_os = "macos") {
+                "macos"
+            } else if cfg!(target_os = "linux") {
+                "linux"
+            } else {
+                "unknown"
+            };
+            Ok(Some(Value::Text(value.to_string())))
         }
         "env" | "has_env" => {
             if args.len() != 1 {
@@ -4473,6 +4683,16 @@ pub(crate) fn direct_external_builtin_with_context(
                 return Err("sha256 expects text".into());
             };
             Ok(Some(Value::Text(sha256_hex(value)?)))
+        }
+        "sha256_bytes" => {
+            if args.len() != 1 {
+                return Err(format!(
+                    "sha256_bytes expects 1 argument, got {}",
+                    args.len()
+                ));
+            }
+            let bytes = bytes_from_value("sha256_bytes", &args[0])?;
+            Ok(Some(Value::Text(hex_encode(&Sha256::digest(&bytes)))))
         }
         "hmac_sha256" => {
             if args.len() != 2 {

@@ -1578,6 +1578,13 @@ export fn vm_step(state, instruction):
                 list_value = list_dir(vm_to_text(arguments["values"][0]))
             catch host_error:
                 return vm_push(arguments["state"], vm_error_value("list_dir_failed"))
+            let list_host_failed = false
+            try:
+                list_host_failed = is_error(list_value)
+            catch probe_error:
+                list_host_failed = false
+            if list_host_failed:
+                return vm_push(arguments["state"], vm_error_value("list_dir_failed"))
             return vm_push(arguments["state"], list_value)
         if name == "write_file":
             if instruction["argc"] != 2:
@@ -1785,6 +1792,145 @@ export fn vm_step(state, instruction):
             catch host_error:
                 return vm_fail(arguments["state"], host_error)
             return vm_push(arguments["state"], vm_from_json_value(process_result))
+        if name == "env" or name == "has_env":
+            # Batch2 primitives: delegate to the host (Rust evaluator
+            # owns the environment capability gate; both C backends
+            # implement the same contract without a gate, declared).
+            if instruction["argc"] != 1:
+                return vm_fail(arguments["state"], "arity_error:" + name)
+            if type(arguments["values"][0]) != "text":
+                return vm_fail(arguments["state"], name + " expects a text key")
+            let env_value = none
+            try:
+                if name == "env":
+                    env_value = env(arguments["values"][0])
+                else:
+                    env_value = has_env(arguments["values"][0])
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            if name == "has_env":
+                if env_value:
+                    return vm_push(arguments["state"], "true")
+                return vm_push(arguments["state"], "false")
+            return vm_push(arguments["state"], env_value)
+        if name == "env_get":
+            if instruction["argc"] != 2:
+                return vm_fail(arguments["state"], "arity_error:env_get")
+            if type(arguments["values"][0]) != "text" or type(arguments["values"][1]) != "text":
+                return vm_fail(arguments["state"], "env_get expects two text arguments")
+            let env_get_value = none
+            try:
+                env_get_value = env_get(arguments["values"][0], arguments["values"][1])
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], env_get_value)
+        if name == "stderr_write":
+            if instruction["argc"] != 1:
+                return vm_fail(arguments["state"], "arity_error:stderr_write")
+            if type(arguments["values"][0]) != "text":
+                return vm_fail(arguments["state"], "stderr_write expects text")
+            let stderr_written = none
+            try:
+                stderr_written = stderr_write(arguments["values"][0])
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], stderr_written)
+        if name == "platform" or name == "exe_suffix":
+            if instruction["argc"] != 0:
+                return vm_fail(arguments["state"], "arity_error:" + name)
+            let platform_value = none
+            try:
+                if name == "platform":
+                    platform_value = platform()
+                else:
+                    platform_value = exe_suffix()
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], platform_value)
+        if name == "read_bytes" or name == "sha256_file":
+            # Host failure becomes the error value, mirroring
+            # read_file/list_dir and both C backends.
+            if instruction["argc"] != 1:
+                return vm_fail(arguments["state"], "arity_error:" + name)
+            if type(arguments["values"][0]) != "text":
+                return vm_fail(arguments["state"], name + " expects a text path")
+            let bytes_value = none
+            try:
+                if name == "read_bytes":
+                    bytes_value = read_bytes(arguments["values"][0])
+                else:
+                    bytes_value = sha256_file(arguments["values"][0])
+            catch host_error:
+                return vm_push(arguments["state"], vm_error_value(name + "_failed"))
+            # C-seed host returns an error value instead of throwing
+            # (Rust host throws, caught above); is_error exists only
+            # in the C backends, hence the guarded probe.
+            let host_failed = false
+            try:
+                host_failed = is_error(bytes_value)
+            catch probe_error:
+                host_failed = false
+            if host_failed:
+                return vm_push(arguments["state"], vm_error_value(name + "_failed"))
+            return vm_push(arguments["state"], vm_from_json_value(bytes_value))
+        if name == "write_bytes":
+            if instruction["argc"] != 2:
+                return vm_fail(arguments["state"], "arity_error:write_bytes")
+            if type(arguments["values"][0]) != "text":
+                return vm_fail(arguments["state"], "write_bytes expects a text path")
+            if not vm_is_list(arguments["values"][1]):
+                return vm_fail(arguments["state"], "write_bytes expects a list of byte values")
+            let write_bytes_value = false
+            try:
+                write_bytes_value = write_bytes(arguments["values"][0], vm_to_host_value(arguments["values"][1]))
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            if write_bytes_value:
+                return vm_push(arguments["state"], "true")
+            return vm_push(arguments["state"], "false")
+        if name == "sha256_bytes":
+            if instruction["argc"] != 1:
+                return vm_fail(arguments["state"], "arity_error:sha256_bytes")
+            if not vm_is_list(arguments["values"][0]):
+                return vm_fail(arguments["state"], "sha256_bytes expects a list of byte values")
+            let sha_bytes_value = none
+            try:
+                sha_bytes_value = sha256_bytes(vm_to_host_value(arguments["values"][0]))
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], sha_bytes_value)
+        if name == "make_dir" or name == "remove_file" or name == "remove_dir":
+            if instruction["argc"] != 1:
+                return vm_fail(arguments["state"], "arity_error:" + name)
+            if type(arguments["values"][0]) != "text":
+                return vm_fail(arguments["state"], name + " expects a text path")
+            let dir_op_value = false
+            try:
+                if name == "make_dir":
+                    dir_op_value = make_dir(arguments["values"][0])
+                else:
+                    if name == "remove_file":
+                        dir_op_value = remove_file(arguments["values"][0])
+                    else:
+                        dir_op_value = remove_dir(arguments["values"][0])
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            if dir_op_value:
+                return vm_push(arguments["state"], "true")
+            return vm_push(arguments["state"], "false")
+        if name == "rename_path":
+            if instruction["argc"] != 2:
+                return vm_fail(arguments["state"], "arity_error:rename_path")
+            if type(arguments["values"][0]) != "text" or type(arguments["values"][1]) != "text":
+                return vm_fail(arguments["state"], "rename_path expects two text paths")
+            let rename_value = false
+            try:
+                rename_value = rename_path(arguments["values"][0], arguments["values"][1])
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            if rename_value:
+                return vm_push(arguments["state"], "true")
+            return vm_push(arguments["state"], "false")
         if name == "exit":
             if instruction["argc"] != 1:
                 return vm_fail(arguments["state"], "arity_error:exit")

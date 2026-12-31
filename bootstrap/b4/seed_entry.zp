@@ -45,7 +45,9 @@ export fn seed_tail(args, index, result):
 # *_test.zp entries are discovered with the list_dir primitive
 # (M5 slice; sorted names, non-recursive); guest assert() is the
 # seed VM builtin.
-# Output is stdout-only (no stderr builtin in the seed slice).
+# seed_main routes lines starting "error: " to stderr via the
+# batch2 stderr_write primitive; seed_dispatch stays pure (lines +
+# exit_code) so gate tests of dispatch output are unchanged.
 
 export fn seed_json_escape(text):
     let escaped = ""
@@ -348,11 +350,8 @@ export fn seed_test_command(args):
 #
 # Declared divergences from host find_c_compiler/compile_c, each
 # blocked on a missing seed primitive, not silently approximated:
-# - ZEPA_CC/CC env overrides cannot be read (no env builtin in the
-#   62-builtin manifest); --cc is the exact override surface. Same
-#   for ZEPA_SQLITE_LIB/SystemRoot: the winsqlite3.dll probe uses
-#   the fixed C:/Windows/System32 path, so a Windows install rooted
-#   elsewhere still fails closed on the retry instead of linking.
+# - Compiler choice: --cc wins, then ZEPA_CC, then CC (batch2 env
+#   primitive), then the exists() probe below.
 # - Discovery probes known install paths with exists() (gcc, clang,
 #   cc; /usr/bin, /usr/local/bin, Homebrew, fixed MinGW dirs), then
 #   falls back to bare "cc" resolved by the OS PATH search. No
@@ -361,17 +360,17 @@ export fn seed_test_command(args):
 #   flags and PE timestamp normalization. Use gcc/clang (incl.
 #   MinGW) via --cc, or the external host compile_c contract.
 # - No reproducibility normalization (Linux build-id strip, Mach-O
-#   LC_UUID rewrite, PE checksum): seed file IO is text-only, so
-#   byte-identical fixpoint evidence still needs compile_c or a
-#   future binary-IO surface. Linked output is not claimed
-#   byte-reproducible.
+#   LC_UUID rewrite, PE checksum) yet: batch2 binary IO
+#   (read_bytes/write_bytes/sha256_file) unblocks it, but the
+#   normalization itself is not implemented. Linked output is not
+#   claimed byte-reproducible; emitted-C identity is the criterion.
 # - process_run caps the link at 10 seconds. Small programs link
 #   well inside it; cc on the seed subject's own C measured ~13s at
 #   -O0 in compile_c notes, so stage2 self-link will hit the cap
 #   until the deadline becomes configurable. The failure is
 #   reported, never hidden.
-# - Default exe path has no .exe suffix (no platform builtin); on
-#   Windows gcc appends .exe itself, so pass -o for an exact path.
+# - Default exe path gains exe_suffix() (batch2 platform
+#   primitive): ".exe" on Windows, "" elsewhere.
 # cc start failure (missing compiler, ZEPA_UNTRUSTED) is caught and
 # reported as cc_start_failed; a nonzero cc status propagates as
 # the build exit code with cc stderr lines forwarded (owned-backend
@@ -394,7 +393,31 @@ export fn seed_cc_is_msvc(compiler):
         i = i + 1
     return base == "cl" or base == "cl.exe" or base == "CL" or base == "CL.EXE"
 
+export fn seed_env_or_empty(name):
+    # Older host binaries interpreting this subject may lack a batch2
+    # builtin; degrade to "" instead of failing the build.
+    let value = ""
+    try:
+        value = env(name)
+    catch host_error:
+        value = ""
+    return value
+
+export fn seed_exe_suffix():
+    let suffix = ""
+    try:
+        suffix = exe_suffix()
+    catch host_error:
+        suffix = ""
+    return suffix
+
 export fn seed_find_c_compiler():
+    let from_env = seed_env_or_empty("ZEPA_CC")
+    if from_env != "":
+        return from_env
+    from_env = seed_env_or_empty("CC")
+    if from_env != "":
+        return from_env
     let candidates = ["/usr/bin/gcc", "/usr/bin/clang", "/usr/bin/cc", "/usr/local/bin/gcc", "/usr/local/bin/clang", "/usr/local/bin/cc", "/opt/homebrew/bin/gcc", "/opt/homebrew/bin/clang", "/opt/homebrew/bin/cc", "C:/msys64/mingw64/bin/gcc.exe", "C:/msys64/ucrt64/bin/gcc.exe", "C:/TDM-GCC-64/bin/gcc.exe"]
     for candidate in candidates:
         if exists(candidate):
@@ -510,7 +533,7 @@ export fn seed_build_command(args):
         if exe_path != none or compiler != none or not named_c:
             link = true
     if link and exe_path == none:
-        exe_path = seed_build_strip_zp(path)
+        exe_path = seed_build_strip_zp(path) + seed_exe_suffix()
     if link and compiler == none:
         compiler = seed_find_c_compiler()
     if link and seed_cc_is_msvc(compiler):
@@ -531,7 +554,7 @@ export fn seed_build_command(args):
         let hint_exe = out_path
         if ends_with(out_path, ".c"):
             hint_exe = substring(out_path, 0, len(out_path) - 2)
-        lines = append(lines, "native link skipped (emit-only): cc -O0 " + out_path + " -o " + hint_exe)
+        lines = append(lines, "native link skipped (emit-only): cc -O0 " + out_path + " -o " + hint_exe + seed_exe_suffix())
         return seed_result(lines, 0)
     let linked = seed_build_link(compiler, out_path, exe_path, seed_c_lines_need_sqlite(generated["lines"]))
     if not linked["ok"]:
@@ -592,7 +615,14 @@ export fn seed_dispatch(args):
 export fn seed_main():
     let result = seed_dispatch(argv())
     for line in result["lines"]:
-        say line
+        if starts_with(line, "error: "):
+            let written = 0
+            try:
+                written = stderr_write(line + "\n")
+            catch host_error:
+                say line
+        else:
+            say line
     return result["exit_code"]
 
 export fn seed_entry_ownership():

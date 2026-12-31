@@ -3982,7 +3982,7 @@ pub(crate) const PUBLISH_CAPABILITY_BUILTINS: &[(&str, &[&str])] = &[
     ),
     (
         "filesystem:read",
-        &["read_text", "exists", "file_metadata", "list_dir"],
+        &["read_text", "exists", "file_metadata", "list_dir", "read_bytes", "sha256_file"],
     ),
     (
         "filesystem:write",
@@ -3991,6 +3991,10 @@ pub(crate) const PUBLISH_CAPABILITY_BUILTINS: &[(&str, &[&str])] = &[
             "append_text",
             "delete_file",
             "make_dir",
+            "write_bytes",
+            "remove_file",
+            "remove_dir",
+            "rename_path",
             "db_open",
             "db_exec",
             "db_query",
@@ -4015,6 +4019,7 @@ pub(crate) const PUBLISH_CAPABILITY_BUILTINS: &[(&str, &[&str])] = &[
             "stdin_read_exact",
             "stdout_write",
             "stdout_flush",
+            "stderr_write",
         ],
     ),
     (

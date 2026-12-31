@@ -326,6 +326,9 @@ macro_rules! stable_builtin {
     ("stdout_flush", "system") => {
         stable_builtin!("stdout_flush", "system", DeterminismClass::ExternalIo)
     };
+    ("stderr_write", "system") => {
+        stable_builtin!("stderr_write", "system", DeterminismClass::ExternalIo)
+    };
     ("basename", "system") => {
         stable_builtin!("basename", "system", DeterminismClass::Pure)
     };
@@ -449,6 +452,13 @@ pub(crate) const PUBLIC_BUILTINS: &[PublicBuiltin] = &[
     stable_builtin!("read_lines", "filesystem"),
     stable_builtin!("write_lines", "filesystem"),
     stable_builtin!("list_dir", "filesystem"),
+    stable_builtin!("read_bytes", "filesystem"),
+    stable_builtin!("write_bytes", "filesystem"),
+    stable_builtin!("sha256_file", "filesystem"),
+    stable_builtin!("make_dir", "filesystem"),
+    stable_builtin!("remove_file", "filesystem"),
+    stable_builtin!("remove_dir", "filesystem"),
+    stable_builtin!("rename_path", "filesystem"),
     stable_builtin!("file_metadata", "filesystem"),
     stable_builtin!("atomic_write", "filesystem"),
     stable_builtin!("web_static", "filesystem"),
@@ -483,6 +493,9 @@ pub(crate) const PUBLIC_BUILTINS: &[PublicBuiltin] = &[
     stable_builtin!("stdin_read_exact", "system"),
     stable_builtin!("stdout_write", "system"),
     stable_builtin!("stdout_flush", "system"),
+    stable_builtin!("stderr_write", "system"),
+    stable_builtin!("platform", "system"),
+    stable_builtin!("exe_suffix", "system"),
     stable_builtin!("basename", "system"),
     stable_builtin!("dirname", "system"),
     stable_builtin!("url_parse", "network"),
@@ -575,7 +588,7 @@ mod tests {
             | "sha1_b64"
             | "xor_bytes_b64" => DeterminismClass::InputDeterministic,
             "env" | "has_env" | "env_get" | "config_dir" | "config_path" | "stdin_read_line"
-            | "stdin_read_exact" | "stdout_write" | "stdout_flush" => DeterminismClass::ExternalIo,
+            | "stdin_read_exact" | "stdout_write" | "stdout_flush" | "stderr_write" => DeterminismClass::ExternalIo,
             _ => expected_determinism(domain),
         }
     }
