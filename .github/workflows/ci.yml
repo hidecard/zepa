@@ -1201,7 +1201,12 @@ jobs:
         with:
           name: zepa-platform-seed-${{ matrix.target }}-${{ github.sha }}
           path: target/platform-seed/${{ matrix.target }}
-          if-no-files-found: error
+          # warn, not error: this upload runs if: always(), so when an
+          # earlier step (build/test/smoke) fails and the package step
+          # is skipped, an error here replaces the real failure with a
+          # missing-file message in the job summary (CI #1429/#1430).
+          # The package step itself still fails the job if cp fails.
+          if-no-files-found: warn
 
   b4-platform-evidence:
     name: B4 Platform Evidence ${{ matrix.name }} shard ${{ matrix.shard }}
@@ -1437,37 +1442,6 @@ jobs:
         shell: bash
         run: python3 host/zepa-bootstrap/produce_zepa_seed.py bootstrap/b4/seed_main.zp target/seeds/${{ matrix.target }}
 
-      - name: Provision MinGW C compiler for seed fixpoint (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          choco install mingw -y --no-progress
-          $gcc = Get-ChildItem C:\tools\mingw64\bin\gcc.exe -ErrorAction SilentlyContinue
-          if (-not $gcc) { $gcc = Get-Command gcc -ErrorAction SilentlyContinue }
-          if (-not $gcc) { Write-Error "no MinGW gcc after choco install"; exit 1 }
-          "ZEPA_CC=$($gcc.Source -replace '\\','/')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-
-      - name: Run seed fixpoint gate (seed1 -> seed2 -> seed3)
-        shell: bash
-        env:
-          ZEPA_FIXPOINT_OUT: target/seed-fixpoint-${{ matrix.target }}
-        run: |
-          seed_path="target/seeds/${{ matrix.target }}/zepa"
-          if [[ "${{ runner.os }}" == "Windows" ]]; then
-            seed_path="target/seeds/${{ matrix.target }}/zepa.exe"
-          fi
-          test -x "$seed_path"
-          ZEPA_SEED1_BIN="$GITHUB_WORKSPACE/$seed_path" \
-            bash scripts/bootstrap/verify_b4_seed_fixpoint.sh
-
-      - name: Upload seed fixpoint evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: zepa-seed-fixpoint-${{ matrix.target }}-${{ github.sha }}
-          path: target/seed-fixpoint-${{ matrix.target }}/evidence.json
-          if-no-files-found: warn
-
       - name: Generate B4 evidence report with Zepa-produced seed
         shell: bash
         run: |
@@ -1512,6 +1486,78 @@ jobs:
         with:
           name: zepa-c-backend-regression-${{ matrix.target }}-${{ github.sha }}
           path: target/c-backend-verification.tsv
+          if-no-files-found: warn
+
+      # Seed fixpoint gate runs LAST in this job, after the B4 evidence
+      # report and the C backend regression verifier: when it sat right
+      # after "Produce Zepa-produced seed binary", its failure skipped
+      # those steps, so c-backend-verification.tsv and the fixpoint
+      # evidence were both missing and the real failure was masked
+      # (CI #1429/#1430, Windows). The gate is still fail-closed: a
+      # fixpoint failure still fails the job, it just cannot take the
+      # B4 evidence down with it.
+      - name: Provision MinGW C compiler for seed fixpoint (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Discover an existing gcc first (the runner image ships
+          # MinGW/MSYS2); choco is only a fallback. The choco mingw
+          # package does NOT install to C:\tools\mingw64 -- it extracts
+          # under C:\ProgramData\chocolatey\lib\mingw\tools\install\
+          # mingw64 -- and Get-ChildItem returns FileInfo (.FullName),
+          # not the CommandInfo (.Source) Get-Command returns; the old
+          # step mixed those up and could write an empty ZEPA_CC.
+          function Find-Gcc {
+            $candidates = @(
+              'C:\mingw64\bin\gcc.exe',
+              'C:\msys64\mingw64\bin\gcc.exe',
+              'C:\msys64\ucrt64\bin\gcc.exe',
+              'C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin\gcc.exe',
+              'C:\tools\mingw64\bin\gcc.exe',
+              'C:\TDM-GCC-64\bin\gcc.exe'
+            )
+            foreach ($candidate in $candidates) {
+              if (Test-Path $candidate) { return $candidate }
+            }
+            $cmd = Get-Command gcc -ErrorAction SilentlyContinue
+            if ($cmd) { return $cmd.Source }
+            return $null
+          }
+          $gcc = Find-Gcc
+          if (-not $gcc) {
+            choco install mingw -y --no-progress
+            Write-Host "choco install mingw exit code: $LASTEXITCODE"
+            $gcc = Find-Gcc
+          }
+          if (-not $gcc) { Write-Error "no MinGW gcc found (discovery + choco install)"; exit 1 }
+          & $gcc --version
+          if ($LASTEXITCODE -ne 0) { Write-Error "gcc at $gcc does not run"; exit 1 }
+          "ZEPA_CC=$($gcc -replace '\\','/')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "ZEPA_CC=$($gcc -replace '\\','/')"
+          exit 0
+
+      - name: Run seed fixpoint gate (seed1 -> seed2 -> seed3)
+        shell: bash
+        env:
+          ZEPA_FIXPOINT_OUT: target/seed-fixpoint-${{ matrix.target }}
+        run: |
+          seed_path="target/seeds/${{ matrix.target }}/zepa"
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            seed_path="target/seeds/${{ matrix.target }}/zepa.exe"
+          fi
+          echo "seed1: $seed_path (ZEPA_CC=${ZEPA_CC:-<unset, script defaults to cc>})"
+          test -x "$seed_path"
+          ZEPA_SEED1_BIN="$GITHUB_WORKSPACE/$seed_path" \
+            bash scripts/bootstrap/verify_b4_seed_fixpoint.sh
+
+      - name: Upload seed fixpoint evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-seed-fixpoint-${{ matrix.target }}-${{ github.sha }}
+          path: |
+            target/seed-fixpoint-${{ matrix.target }}/evidence.json
+            target/seed-fixpoint-${{ matrix.target }}/logs/*.log
           if-no-files-found: warn
 
   b4-c-backend-cross-platform:
