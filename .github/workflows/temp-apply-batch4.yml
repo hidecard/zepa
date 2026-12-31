@@ -1,0 +1,31 @@
+name: Temp apply batch4
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply staged batch4 patch and push to master
+        run: |
+          set -euxo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          patch=.ci-staging/batch4-registry.patch
+          test -f "$patch"
+          git apply --stat "$patch" | tail -n 60
+          git apply --whitespace=nowarn --3way "$patch"
+          rm "$patch"
+          rmdir .ci-staging 2>/dev/null || true
+          git add -A
+          git status --short
+          git diff --cached --stat | tail -n 60
+          git commit -m "feat: apply batch4 registry patch"
+          git push origin HEAD:master
