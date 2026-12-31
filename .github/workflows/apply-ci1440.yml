@@ -10,92 +10,44 @@ jobs:
         with:
           ref: master
           fetch-depth: 0
-      - name: Apply-check and apply patch, excluding already-applied hunks
+      - name: Fix grammar builtins pattern (11 builtins)
         run: |
-          echo "== git apply --check (whole patch) =="
-          git apply --check .ci-staging/ci1440-fix.patch && echo "whole patch applies cleanly" || echo "whole patch does not apply cleanly; per-file/per-hunk fallback"
           python3 - <<'PY'
-          import subprocess, sys, re
-          patch = open('.ci-staging/ci1440-fix.patch').read()
-          sections = [s for s in re.split(r'(?m)(?=^diff --git )', patch) if s.strip()]
-          def run_apply(p, extra):
-              return subprocess.run(['git','apply']+extra+['-'], input=p.encode(), capture_output=True)
-          def check(p, extra=[]):
-              return run_apply(p, ['--check']+extra).returncode == 0
-          def do_apply(p, extra=[]):
-              r = run_apply(p, extra)
-              if r.returncode != 0:
-                  print(r.stderr.decode()); raise SystemExit(1)
-          applied = skipped = 0; errors = []
-          for sec in sections:
-              name = sec.splitlines()[0]
-              path = name.split(' b/')[-1]
-              if check(sec):
-                  do_apply(sec); applied += 1; print('applied', name); continue
-              if check(sec, ['-R']):
-                  skipped += 1; print('already applied, excluded', name); continue
-              header, hunks, cur = [], [], None
-              for ln in sec.splitlines(True):
-                  if ln.startswith('@@ '):
-                      if cur: hunks.append(cur)
-                      cur = [ln]
-                  elif cur is None: header.append(ln)
-                  else: cur.append(ln)
-              if cur: hunks.append(cur)
-              header = [l for l in header if not l.startswith('index ')]
-              print('partial/drifted, hunk-level', name, len(hunks), 'hunks')
-              for h in hunks:
-                  mini = ''.join(header + h)
-                  minus = [l[1:] for l in h[1:] if l.startswith('-')]
-                  plus = [l[1:] for l in h[1:] if l.startswith('+')]
-                  done = False
-                  for extra in ([], ['-C1'], ['-C0'], ['--ignore-whitespace','-C1']):
-                      if check(mini, extra):
-                          do_apply(mini, extra); applied += 1; print(' hunk applied', extra, h[0].strip()); done = True; break
-                  if done: continue
-                  if check(mini, ['-R']) or check(mini, ['-R','-C1']) or check(mini, ['-R','-C0']):
-                      skipped += 1; print(' hunk already applied, excluded', h[0].strip()); continue
-                  text = open(path).read()
-                  plus_present = all(p.strip() in text for p in plus if p.strip())
-                  minus_present = [m for m in minus if m.strip() and m in text]
-                  if plus_present and not minus_present:
-                      skipped += 1; print(' hunk already applied in substance, excluded', h[0].strip()); continue
-                  old_block = ''.join(minus); new_block = ''.join(plus)
-                  if old_block and text.count(old_block) == 1:
-                      open(path,'w').write(text.replace(old_block, new_block))
-                      applied += 1; print(' hunk applied via exact block replace', h[0].strip()); continue
-                  if path.endswith('zepa.tmLanguage.json'):
-                      added = ''.join(plus)
-                      m = re.search(r'\(\?:([a-z0-9_|]+)\)', added)
-                      names = m.group(1).split('|') if m else []
-                      cur_m = re.search(r'\(\?:([a-z0-9_|]+)\)', text)
-                      cur_names = cur_m.group(1).split('|') if cur_m else []
-                      missing = [n for n in names if n not in cur_names]
-                      print(' grammar union: missing', missing)
-                      if cur_m and missing:
-                          merged = cur_names + [n for n in missing if n not in cur_names]
-                          # keep process_run last-ish: move it to end if present
-                          if 'process_run' in merged:
-                              merged.remove('process_run'); merged.append('process_run')
-                          text = text[:cur_m.start(1)] + '|'.join(merged) + text[cur_m.end(1):]
-                          open(path,'w').write(text)
-                          applied += 1; print(' grammar hunk applied via union of', missing); continue
-                      if cur_m and not missing:
-                          skipped += 1; print(' grammar already has all builtins, excluded'); continue
-                  errors.append(name + ' ' + h[0].strip())
-                  print('ERROR unresolved hunk', name, h[0].strip())
-                  print(' plus_present', plus_present, 'minus_present', minus_present)
-          print(f'done applied={applied} skipped={skipped} errors={errors}')
-          if errors: sys.exit(1)
+          import re, json, sys
+          eleven = ['list_dir','read_bytes','write_bytes','sha256_file','make_dir','remove_file','remove_dir','rename_path','stderr_write','platform','exe_suffix']
+          keywords = 'let|fn|async|await|if|else|for|while|class|module|import|return|true|false|none|and|or'
+          for path in ['editors/vscode/syntaxes/zepa.tmLanguage.json','vscode-extension/syntaxes/zepa.tmLanguage.json']:
+              lines = open(path).read().splitlines(True)
+              out = []
+              for ln in lines:
+                  if 'keyword.control.zepa' in ln:
+                      ln = re.sub(r'\(\?:[a-z0-9_|]+\)', '(?:' + keywords + ')', ln, count=1)
+                      print(path, 'keywords restored')
+                  if 'support.function.builtin' in ln:
+                      m = re.search(r'\(\?:([a-z0-9_|]+)\)', ln)
+                      cur = m.group(1).split('|')
+                      missing = [n for n in eleven if n not in cur]
+                      print(path, 'builtins missing before:', missing)
+                      merged = cur + missing
+                      if 'process_run' in merged:
+                          merged.remove('process_run'); merged.append('process_run')
+                      ln = ln[:m.start(1)] + '|'.join(merged) + ln[m.end(1):]
+                      for n in eleven:
+                          assert n in merged, (path, n)
+                  out.append(ln)
+              text = ''.join(out)
+              json.loads(text)
+              open(path,'w').write(text)
+              print(path, 'json ok, all 11 present in builtins pattern')
           PY
           git diff --stat
-          git diff
+          git diff | head -c 4000; echo
       - name: Bot commit and push to master
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A -- ':!.ci-staging' ':!.github/workflows/apply-ci1440.yml'
+          git add editors/vscode/syntaxes/zepa.tmLanguage.json vscode-extension/syntaxes/zepa.tmLanguage.json
           git diff --cached --stat
-          if git diff --cached --quiet; then echo "Nothing to commit (already applied)"; exit 0; fi
-          git commit -m "fix(ci): fmt + VSCode grammar 11 builtins (CI 1440) [skip ci]"
+          if git diff --cached --quiet; then echo "Nothing to commit"; exit 0; fi
+          git commit -m "fix(editors): VSCode grammar 11 builtins in builtins pattern (CI 1440) [skip ci]"
           git push origin HEAD:master
