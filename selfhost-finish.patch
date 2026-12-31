@@ -1,0 +1,417 @@
+diff --git a/docs/SELF_HOSTING_FIXPOINT_EN.md b/docs/SELF_HOSTING_FIXPOINT_EN.md
+new file mode 100644
+index 00000000..ae69ea89
+--- /dev/null
++++ b/docs/SELF_HOSTING_FIXPOINT_EN.md
+@@ -0,0 +1,87 @@
++# Self-Hosting Fixpoint — Evidence and Flip Criteria
++
++**Status: `self_hosted=false`.** This page records exactly what is
++proven, what is not, and the only conditions under which the flag
++flips. It does not flip anything by itself.
++
++## What "self-hosted" must mean here
++
++Two different claims are often conflated:
++
++1. **Seed compiler rebuilds itself** — the Zepa-owned seed chain
++   (`bootstrap/b4/seed_main.zp` → `seed_entry.zp` →
++   `seed_lowering.zp` + `c_backend.zp` + seed VM) compiles its own
++   source to C and links it, and the resulting binary does the same
++   again with byte-identical emitted C (seed2.c == seed3.c).
++2. **Shipped CLI is Zepa-owned** — the released `zepa` binary's full
++   surface (project/registry/LSP/`new`/`add`/`publish`/
++   `http_serve`, package resolution, diagnostics parity) is owned
++   by Zepa code, not the Rust reference.
++
++Claim 1 is the M5 fixpoint. Claim 2 is false today: seed `doctor`
++itself reports `scope: seed_frontend` and "Rust reference owns
++project/registry/lsp", and the seed dispatch covers only
++`run/build/check/fmt/lint/test/doctor/--help/--version`.
++`self_hosted=true` without scoping would assert claim 2, so the
++flip requires either claim 2 or an explicit, documented narrowing
++of what the flag means (owner decision, recorded in
++`bootstrap/contracts/VERSIONS.toml` next to the flag).
++
++## Evidence that exists
++
++- M5 landed on master (`5ecd317`, 2026-12-29): dynamic owned C
++  runtime, `list_dir` (manifest 63), seed `build` invoking `cc` via
++  `process_run(..., 120000)`, lowering class/fall-off (opcode 77),
++  configurable `process_run` deadline. Partial B4 (Linux+Windows,
++  macOS excluded, no budget to top up) passed 22/22 in CI on the
++  v2.14.0 line; that is B4 evidence, not fixpoint evidence.
++- Pre-landing local Linux fixpoint (2026-12-29, integrated tree
++  `44cd91b9`): seed2 acceptance failures=0, seed3 acceptance
++  failures=0, seed2.c == seed3.c byte-identical
++  (sha256 `b9b2877e…`, 3,494,358 bytes), seed2/seed3 binaries also
++  byte-identical on that machine. Harness verdict was
++  `INCOMPLETE F8`: repo M2–M4/B4 gates were not run against
++  seed2/seed3, and it was one Linux machine, pre-landing tree.
++
++## Evidence still owed (exact gaps)
++
++1. Fixpoint executed **in CI on current master** — no CI job runs
++   seed1→seed2→seed3 today; `seed_self_build_gate.sh` was a static
++   grep gate that always exited BLOCKED.
++2. **Windows** fixpoint (seed build `--cc` MinGW path, `.exe`
++   handling, `process_run` deadline on the seed subject) and
++   **macOS** fixpoint when a runner/budget exists. Until then any
++   wording must say Linux+Windows partial, like partial B4.
++3. Repo gates (M2–M4 seed CLI, B4 evidence) run **against seed2**
++   (the self-built binary), not only the Python-produced seed1.
++4. Shipped-CLI ownership scope decision (claim 2 above), plus
++   declared seed divergences: no reproducibility normalization
++   (binary byte-identity is platform-dependent evidence, emitted-C
++   identity is the criterion), no MSVC discovery, no env builtin
++   (`--cc` is the override surface).
++5. Docs flip in the same batch as the flag: README/README_MM,
++   CURRENT_STATUS_EN/MM, FAQ_EN/MM, `VERSIONS.toml`, seed `doctor`
++   output, org docs/profile — every surface, EN+MM.
++
++## The gate
++
++```bash
++ZEPA_RUN_FIXPOINT=1 bash scripts/bootstrap/seed_self_build_gate.sh
++# or directly, with an existing seed1:
++ZEPA_SEED1_BIN=/path/to/seed1 bash scripts/bootstrap/verify_b4_seed_fixpoint.sh
++```
++
++Exit 0 = seed2.c == seed3.c byte-identical and seed2/seed3 pass
++the direct acceptance smoke; 1 = regression/mismatch; 3 = blocked
++(no seed/cc, or fixpoint not executed). The gate writes
++`evidence.json` (hashes, platform, seed1 provenance). Seed1
++provenance is recorded honestly: a Python-host-produced seed1 is
++bootstrap input, not self-host proof — proof starts at seed2.
++
++## Flip rule
++
++Flip `self_hosted` only in a batch that contains: CI fixpoint
++evidence on that master (Linux+Windows minimum, macOS stated
++honestly), seed2 repo-gate results, the scope decision, and the
++full EN+MM docs sweep. A local pass, a B4 pass, or a release date
++is not a flip condition.
+diff --git a/docs/SELF_HOSTING_FIXPOINT_MM.md b/docs/SELF_HOSTING_FIXPOINT_MM.md
+new file mode 100644
+index 00000000..5d2404c1
+--- /dev/null
++++ b/docs/SELF_HOSTING_FIXPOINT_MM.md
+@@ -0,0 +1,97 @@
++# Self-Hosting Fixpoint — သက်သေနှင့် Flip စံနှုန်းများ
++
++**အခြေအနေ: `self_hosted=false`။** ဤစာမျက်နှာသည် ဘာကို
++သက်သေပြပြီးပြီ၊ ဘာကို မပြရသေးဘူး၊ flag ကို ဘယ်အခြေအနေတွင်သာ
++ပြောင်းရမည်ကို တိတိကျကျ မှတ်တမ်းတင်သည်။ ၎င်းကိုယ်တိုင်
++ဘာကိုမျှ မပြောင်းပါ။
++
++## "Self-hosted" ဆိုသည်မှာ ဤနေရာတွင် ဘာကို ဆိုလိုရမည်
++
++မတူညီသော ဆိုချက်နှစ်ခု ရောထွေးလေ့ရှိသည်:
++
++1. **Seed compiler က မိမိကိုယ်ကို ပြန်ဆောက်သည်** — Zepa-owned
++   seed chain (`bootstrap/b4/seed_main.zp` → `seed_entry.zp` →
++   `seed_lowering.zp` + `c_backend.zp` + seed VM) က မိမိ source ကို
++   C သို့ compile လုပ်ပြီး link လုပ်သည်၊ ရလာသော binary က
++   ထိုအလုပ်ကိုပင် ထပ်လုပ်ပြီး emitted C byte-identical ဖြစ်သည်
++   (seed2.c == seed3.c)။
++2. **Shipped CLI သည် Zepa-owned ဖြစ်သည်** — ထုတ်ဝေထားသော
++   `zepa` binary ၏ surface အပြည့်အစုံ (project/registry/LSP/
++   `new`/`add`/`publish`/`http_serve`, package resolution,
++   diagnostics parity) ကို Rust reference မဟုတ်ဘဲ Zepa code က
++   ပိုင်သည်။
++
++ဆိုချက် ၁ သည် M5 fixpoint ဖြစ်သည်။ ဆိုချက် ၂ သည် ယနေ့
++မမှန်သေးပါ: seed `doctor` ကိုယ်တိုင်က `scope: seed_frontend` နှင့်
++"Rust reference owns project/registry/lsp" ဟု report လုပ်ပြီး
++seed dispatch သည် `run/build/check/fmt/lint/test/doctor/
++--help/--version` သာ ကာမိသည်။ Scope မသတ်မှတ်ဘဲ
++`self_hosted=true` ဟု ပြောင်းခြင်းသည် ဆိုချက် ၂ ကို
++အတည်ပြုရာရောက်သောကြောင့် flip အတွက် ဆိုချက် ၂ ပြည့်စုံရန်
++သို့မဟုတ် flag ၏ အဓိပ္ပာယ်ကို ရှင်းလင်းစွာ ကျဉ်းမြောင်းသတ်မှတ်ရန်
++(ပိုင်ရှင် ဆုံးဖြတ်ချက်၊ `bootstrap/contracts/VERSIONS.toml` တွင်
++flag နှင့်အတူ မှတ်တမ်းတင်ရန်) လိုအပ်သည်။
++
++## ရှိပြီးသား သက်သေ
++
++- M5 master ပေါ် ရောက်ပြီး (`5ecd317`, 2026-12-29): dynamic owned
++  C runtime, `list_dir` (manifest 63), seed `build` က
++  `process_run(..., 120000)` ဖြင့် `cc` ကို ခေါ်သည်၊ lowering
++  class/fall-off (opcode 77), configurable `process_run` deadline။
++  Partial B4 (Linux+Windows, macOS မပါ, budget ထပ်ဖြည့်ရန် မရှိ)
++  သည် v2.14.0 line တွင် CI 22/22 အောင်ခဲ့သည်; ၎င်းသည် B4
++  သက်သေဖြစ်ပြီး fixpoint သက်သေ မဟုတ်ပါ။
++- Landing မတိုင်မီ local Linux fixpoint (2026-12-29, integrated
++  tree `44cd91b9`): seed2 acceptance failures=0, seed3 acceptance
++  failures=0, seed2.c == seed3.c byte-identical
++  (sha256 `b9b2877e…`, 3,494,358 bytes), ထိုစက်ပေါ်တွင်
++  seed2/seed3 binary များလည်း byte-identical။ Harness verdict
++  သည် `INCOMPLETE F8`: repo M2–M4/B4 gate များကို seed2/seed3
++  နှင့် မစမ်းရသေးဘဲ Linux စက်တစ်လုံးတည်း၊ landing မတိုင်မီ
++  tree ပေါ်တွင်သာ ဖြစ်သည်။
++
++## လိုအပ်နေသေးသော သက်သေ (အတိအကျ ကွာဟချက်များ)
++
++1. **Current master ပေါ် CI တွင်** fixpoint run ရန် — ယနေ့ CI job
++   မည်သည်မျှ seed1→seed2→seed3 ကို မစမ်းပါ;
++   `seed_self_build_gate.sh` သည် အမြဲ BLOCKED ထွက်သော static
++   grep gate သာ ဖြစ်ခဲ့သည်။
++2. **Windows** fixpoint (seed build `--cc` MinGW လမ်းကြောင်း,
++   `.exe` handling, seed subject ပေါ် `process_run` deadline) နှင့်
++   runner/budget ရှိလာသောအခါ **macOS** fixpoint။ ထိုအချိန်အထိ
++   စကားလုံးတိုင်းတွင် partial B4 ကဲ့သို့ Linux+Windows partial ဟု
++   ပြောရမည်။
++3. Repo gate များ (M2–M4 seed CLI, B4 evidence) ကို Python-produced
++   seed1 နှင့်သာမက **seed2** (self-built binary) နှင့် စမ်းရန်။
++4. Shipped-CLI ownership scope ဆုံးဖြတ်ချက် (အထက်ဆိုချက် ၂) နှင့်
++   ကြေညာထားသော seed divergence များ: reproducibility
++   normalization မရှိ (binary byte-identity သည် platform အပေါ်
++   မူတည်သော သက်သေ၊ emitted-C identity သည် စံနှုန်း), MSVC
++   discovery မရှိ, env builtin မရှိ (`--cc` သည် override surface)။
++5. Flag နှင့် batch တစ်ခုတည်းတွင် docs flip: README/README_MM,
++   CURRENT_STATUS_EN/MM, FAQ_EN/MM, `VERSIONS.toml`, seed `doctor`
++   output, org docs/profile — surface တိုင်း၊ EN+MM။
++
++## Gate
++
++```bash
++ZEPA_RUN_FIXPOINT=1 bash scripts/bootstrap/seed_self_build_gate.sh
++# သို့မဟုတ် ရှိပြီးသား seed1 ဖြင့် တိုက်ရိုက်:
++ZEPA_SEED1_BIN=/path/to/seed1 bash scripts/bootstrap/verify_b4_seed_fixpoint.sh
++```
++
++Exit 0 = seed2.c == seed3.c byte-identical နှင့် seed2/seed3 က
++direct acceptance smoke အောင်သည်; 1 = regression/mismatch;
++3 = blocked (seed/cc မရှိ, သို့မဟုတ် fixpoint မrun ရသေး)။
++Gate သည် `evidence.json` (hash များ, platform, seed1 provenance)
++ကို ရေးသည်။ Seed1 provenance ကို ရိုးသားစွာ မှတ်တမ်းတင်သည်:
++Python-host-produced seed1 သည် bootstrap input ဖြစ်ပြီး
++self-host သက်သေ မဟုတ်ပါ — သက်သေသည် seed2 မှ စတင်သည်။
++
++## Flip စည်းမျဉ်း
++
++`self_hosted` ကို အောက်ပါတို့ ပါဝင်သော batch တွင်သာ ပြောင်းပါ:
++ထို master ပေါ် CI fixpoint သက်သေ (အနည်းဆုံး Linux+Windows,
++macOS ကို ရိုးသားစွာ ဖော်ပြရန်), seed2 repo-gate ရလဒ်များ,
++scope ဆုံးဖြတ်ချက်, EN+MM docs sweep အပြည့်အစုံ။ Local pass,
++B4 pass, သို့မဟုတ် release ရက်စွဲသည် flip အခြေအနေ မဟုတ်ပါ။
+diff --git a/scripts/bootstrap/seed_self_build_gate.sh b/scripts/bootstrap/seed_self_build_gate.sh
+index 26fa68b9..6f8e9940 100755
+--- a/scripts/bootstrap/seed_self_build_gate.sh
++++ b/scripts/bootstrap/seed_self_build_gate.sh
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env bash
+-# Self-host roadmap M5: seed self-build gate (PREPARED, NOT PASSING).
++# Self-host roadmap M5: seed self-build gate (prerequisites + fixpoint delegate).
+ #
+ # The real self-hosting test is: the seed binary compiles the seed
+ # program (bootstrap/b4/seed_main.zp import chain) to C, invokes a C
+@@ -11,7 +11,15 @@
+ # green on 3 platforms. Not CI-wired; exit 3 = blocked (distinct
+ # from 1 = regression) so a future wiring cannot silently pass.
+ #
+-# Integrated M5 A+B+C+D (2026-12-29): dynamic runtime, list_dir manifest63, seed build cc, lowering class/falloff opcode77. Remaining: process_run deadline, seed2 acceptance, seed3 fixpoint, 3-platform. self_hosted=false.
++# Integrated M5 A+B+C+D (2026-12-29, landed master 5ecd317): dynamic
++# runtime, list_dir manifest63, seed build cc, lowering opcode77,
++# configurable process_run deadline. Local Linux fixpoint evidence
++# exists pre-landing (seed2.c == seed3.c byte-identical, direct
++# acceptance 0 failures; repo gates not run, F8 incomplete).
++# Remaining for self_hosted=true: this gate green in CI on current
++# master (Linux+Windows; macOS when runners/budget allow), repo
++# M2-M4/B4 gates against seed2/seed3, shipped-CLI ownership scope
++# decision, docs flip. See docs/SELF_HOSTING_FIXPOINT_EN.md.
+ #  Done since mega-9: C db_* sqlite linkage (mega-10 gate 38),
+ #  guest assert(cond[, message]) in both C emitters (mega-12,
+ #  scripts/bootstrap/verify_b4_c_backend_assert.sh), and
+@@ -68,8 +76,8 @@ check_missing "c_backend.zp imported by seed chain" \
+     'import "bootstrap/b4/c_backend.zp"' bootstrap/b4/seed_entry.zp
+ check_missing "seed build command in dispatch" \
+     'command == "build"' bootstrap/b4/seed_entry.zp
+-check_missing "seed build invokes cc via process_run" \
+-    'process_run(compiler, cc_args)' bootstrap/b4/seed_entry.zp
++check_missing "seed build invokes cc via process_run (120s deadline)" \
++    'process_run(compiler, cc_args, 120000)' bootstrap/b4/seed_entry.zp
+ check_missing "process_run builtin in seed VM" \
+     'name == "process_run"' bootstrap/b3/vm.zp
+ check_missing "process_run in owned C manifest" \
+@@ -100,16 +108,19 @@ check_missing "fall-off epilogue in seed lowering" \
+     'Fall-off epilogue' bootstrap/b4/seed_lowering.zp
+ check_missing "fall-off epilogue in host lowering" \
+     'Fall-off epilogue' host/zepa-bootstrap/compile.py
+-# Permanent-until-proven blockers (no grep can prove these):
+ echo "READY:   dynamic owned C runtime (A: growable, handle stride 2^28; gate verify_b4_dynamic_runtime.sh)"
+-echo "BLOCKED: stage2 seed2 acceptance + process_run deadline for cc link (integration pending proof)"
+-echo "BLOCKED: reproducibility normalization + MSVC/env compiler discovery (external compile_c contract until binary-IO/env)"
+-echo "BLOCKED: stage3 fixpoint byte-identical + 3-platform evidence"
+-blocked=1
++echo "NOTE:    no reproducibility normalization / MSVC discovery (declared in seed_entry.zp); emitted-C identity is the fixpoint criterion, binary identity is reported evidence only"
+ 
+ if [ "$blocked" -ne 0 ]; then
+-    echo "RESULT: BLOCKED (exit 3) -- seed cannot rebuild itself yet; see header for landing sequence"
++    echo "RESULT: BLOCKED (exit 3) -- prerequisites missing above"
+     exit 3
+ fi
+-echo "RESULT: prerequisites present -- implement steps a-c in the header, then make this gate execute them"
++# Prerequisites present: proof is execution, not grep. Run the real
++# seed1 -> seed2 -> seed3 fixpoint when asked; otherwise stay
++# honestly BLOCKED instead of passing on static checks alone.
++if [ "${ZEPA_RUN_FIXPOINT:-0}" = "1" ] || [ -n "${ZEPA_SEED1_BIN:-}" ]; then
++    exec bash scripts/bootstrap/verify_b4_seed_fixpoint.sh
++fi
++echo "BLOCKED: fixpoint not executed here; run ZEPA_RUN_FIXPOINT=1 bash scripts/bootstrap/seed_self_build_gate.sh (or set ZEPA_SEED1_BIN)"
++echo "RESULT: BLOCKED (exit 3) -- prerequisites READY, fixpoint evidence still owed on this tree/platform"
+ exit 3
+diff --git a/scripts/bootstrap/verify_b4_seed_fixpoint.sh b/scripts/bootstrap/verify_b4_seed_fixpoint.sh
+new file mode 100755
+index 00000000..21c5e5c9
+--- /dev/null
++++ b/scripts/bootstrap/verify_b4_seed_fixpoint.sh
+@@ -0,0 +1,149 @@
++#!/usr/bin/env bash
++# M5 seed fixpoint gate: compiler-builds-itself equivalence evidence.
++#
++#   seed1  = Zepa-produced seed binary (ZEPA_SEED1_BIN, else produced
++#            here by host/zepa-bootstrap/produce_zepa_seed.py, which
++#            is Python-host bootstrap -- seed1 provenance is recorded
++#            in the evidence file and is NOT itself self-host proof)
++#   seed2  = seed1 build bootstrap/b4/seed_main.zp  (owned lowering
++#            + owned c_backend.zp emit + process_run cc link; no
++#            Python, no Rust in this step)
++#   seed3  = seed2 build bootstrap/b4/seed_main.zp  (same, seed2 only)
++#   PASS   = seed2.c and seed3.c byte-identical AND seed2/seed3 both
++#            pass the direct acceptance smoke below.
++#
++# Binary byte-identity is reported but NOT required: seed build has
++# no reproducibility normalization (build-id / LC_UUID / PE checksum,
++# declared in seed_entry.zp), so emitted-C identity is the fixpoint
++# criterion and binary identity is platform-dependent evidence.
++#
++# Scope honesty: this proves the seed compiler chain rebuilds
++# itself. It does not prove the shipped Rust CLI (project/registry/
++# LSP/new/add/publish/http_serve) is Zepa-owned, so a PASS here is
++# necessary but not sufficient for self_hosted=true; see
++# docs/SELF_HOSTING_FIXPOINT_EN.md for the full flip criteria.
++#
++# Exit: 0 pass, 1 regression/mismatch, 3 blocked (missing seed/cc).
++# Env: ZEPA_SEED1_BIN, ZEPA_CC, ZEPA_FIXPOINT_OUT (evidence dir,
++# default mktemp), ZEPA_FIXPOINT_KEEP=1 to keep a mktemp dir.
++set -uo pipefail
++ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
++cd "$ROOT_DIR"
++export ZEPA_PROCESS_TIMEOUT_MS="${ZEPA_PROCESS_TIMEOUT_MS:-120000}"
++
++OUT="${ZEPA_FIXPOINT_OUT:-}"
++if [ -z "$OUT" ]; then
++    OUT=$(mktemp -d "${TMPDIR:-/tmp}/zepa-seed-fixpoint.XXXXXX") || exit 3
++fi
++mkdir -p "$OUT/fixtures" "$OUT/logs" || exit 3
++EVIDENCE="$OUT/evidence.json"
++EXE=""
++case "$(uname -s 2>/dev/null || echo unknown)" in
++    MINGW*|MSYS*|CYGWIN*) EXE=".exe" ;;
++esac
++
++fail() { echo "FAIL: $1"; echo "evidence dir: $OUT"; exit 1; }
++blocked() { echo "BLOCKED: $1"; echo "evidence dir: $OUT"; exit 3; }
++sha256_of() {
++    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1;
++    elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1;
++    else echo "unavailable"; fi
++}
++run_logged() { # $1 label, rest: command; returns command rc
++    local label="$1"; shift
++    echo "+ $label: $*"
++    "$@" >"$OUT/logs/$label.log" 2>&1
++    local rc=$?
++    echo "  rc=$rc log=$OUT/logs/$label.log"
++    return $rc
++}
++
++CC_BIN="${ZEPA_CC:-cc}"
++command -v "$CC_BIN" >/dev/null 2>&1 || [ -x "$CC_BIN" ] \
++    || blocked "no C compiler '$CC_BIN' (set ZEPA_CC)"
++
++SEED1="${ZEPA_SEED1_BIN:-}"
++SEED1_PROVENANCE="env:ZEPA_SEED1_BIN"
++if [ -z "$SEED1" ]; then
++    command -v python3 >/dev/null 2>&1 \
++        || blocked "no ZEPA_SEED1_BIN and no python3 to produce seed1"
++    run_logged produce-seed1 python3 host/zepa-bootstrap/produce_zepa_seed.py \
++        bootstrap/b4/seed_main.zp "$OUT/seed1" \
++        || fail "produce_zepa_seed.py failed (see log)"
++    # produce script lays out <out>/zepa[.exe] or <out> itself; find it.
++    for cand in "$OUT/seed1/zepa$EXE" "$OUT/seed1/zepa" "$OUT/seed1$EXE" "$OUT/seed1"; do
++        if [ -f "$cand" ] && [ -x "$cand" ]; then SEED1="$cand"; break; fi
++    done
++    SEED1_PROVENANCE="python-host:produce_zepa_seed.py"
++fi
++[ -n "$SEED1" ] && [ -x "$SEED1" ] || blocked "seed1 binary not executable: '${SEED1:-none}'"
++case "$SEED1" in /*) ;; *) SEED1="$ROOT_DIR/$SEED1" ;; esac
++
++run_logged seed1-version "$SEED1" --version || fail "seed1 --version"
++run_logged seed1-doctor "$SEED1" doctor || fail "seed1 doctor"
++
++# Acceptance smoke run identically on seed2 and seed3.
++printf 'say 6 * 7\n' > "$OUT/fixtures/hello.zp"
++printf 'fn broken(:\n' > "$OUT/fixtures/bad.zp"
++printf 'say 1\nassert(1 == 1)\n' > "$OUT/fixtures/pass_test.zp"
++acceptance() { # $1 label, $2 binary
++    local label="$1" bin="$2" rc
++    run_logged "$label-help" "$bin" --help || return 1
++    grep -Fq "zepa build" "$OUT/logs/$label-help.log" || return 1
++    run_logged "$label-version" "$bin" --version || return 1
++    run_logged "$label-doctor" "$bin" doctor || return 1
++    run_logged "$label-check-good" "$bin" check "$OUT/fixtures/hello.zp" || return 1
++    run_logged "$label-check-bad" "$bin" check "$OUT/fixtures/bad.zp"; rc=$?
++    [ "$rc" -ne 0 ] || return 1
++    run_logged "$label-run-hello" "$bin" run "$OUT/fixtures/hello.zp" || return 1
++    grep -Fxq "42" "$OUT/logs/$label-run-hello.log" || return 1
++    run_logged "$label-test" "$bin" test "$OUT/fixtures/pass_test.zp" || return 1
++    run_logged "$label-check-seed-main" "$bin" check bootstrap/b4/seed_main.zp || return 1
++    return 0
++}
++
++build_seed() { # $1 label, $2 builder binary, $3 out.c, $4 out exe
++    run_logged "$1" "$2" build bootstrap/b4/seed_main.zp \
++        --emit-c "$3" -o "$4" --cc "$CC_BIN"
++}
++
++build_seed emit-seed2 "$SEED1" "$OUT/seed2.c" "$OUT/seed2$EXE" \
++    || fail "seed1 build seed_main.zp (stage2)"
++[ -s "$OUT/seed2.c" ] && [ -x "$OUT/seed2$EXE" ] || fail "seed2 artifacts missing"
++acceptance seed2 "$OUT/seed2$EXE" || fail "seed2 acceptance smoke"
++
++build_seed emit-seed3 "$OUT/seed2$EXE" "$OUT/seed3.c" "$OUT/seed3$EXE" \
++    || fail "seed2 build seed_main.zp (stage3)"
++[ -s "$OUT/seed3.c" ] && [ -x "$OUT/seed3$EXE" ] || fail "seed3 artifacts missing"
++acceptance seed3 "$OUT/seed3$EXE" || fail "seed3 acceptance smoke"
++
++C_IDENTICAL=false
++if cmp -s "$OUT/seed2.c" "$OUT/seed3.c"; then C_IDENTICAL=true; fi
++BIN_IDENTICAL=false
++if cmp -s "$OUT/seed2$EXE" "$OUT/seed3$EXE"; then BIN_IDENTICAL=true; fi
++GIT_HEAD=$(git rev-parse HEAD 2>/dev/null || echo unknown)
++cat > "$EVIDENCE" <<EOF
++{
++  "schema": "zepa.seed_fixpoint_evidence",
++  "schema_version": 1,
++  "git_head": "$GIT_HEAD",
++  "platform": "$(uname -s 2>/dev/null || echo unknown)-$(uname -m 2>/dev/null || echo unknown)",
++  "cc": "$CC_BIN",
++  "seed1_provenance": "$SEED1_PROVENANCE",
++  "seed1_sha256": "$(sha256_of "$SEED1")",
++  "seed2_c_sha256": "$(sha256_of "$OUT/seed2.c")",
++  "seed3_c_sha256": "$(sha256_of "$OUT/seed3.c")",
++  "seed2_bin_sha256": "$(sha256_of "$OUT/seed2$EXE")",
++  "seed3_bin_sha256": "$(sha256_of "$OUT/seed3$EXE")",
++  "emitted_c_byte_identical": $C_IDENTICAL,
++  "binary_byte_identical": $BIN_IDENTICAL,
++  "acceptance": "seed2+seed3 direct smoke (help/version/doctor/check/run/test/check seed_main)",
++  "scope": "seed compiler chain rebuilds itself; shipped Rust CLI ownership not proven",
++  "self_hosted_flip": false
++}
++EOF
++cat "$EVIDENCE"
++[ "$C_IDENTICAL" = true ] || fail "seed2.c != seed3.c (no emitted-C fixpoint)"
++echo "PASS: seed fixpoint (seed2.c == seed3.c byte-identical; binary identical: $BIN_IDENTICAL)"
++echo "evidence: $EVIDENCE"
++exit 0

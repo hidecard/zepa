@@ -1,0 +1,1509 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 4e2df126..bd3ae0c4 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,10 @@ Zepa ၏ version အလိုက် ပြောင်းလဲမှုမျ
+ 
+ ## [Unreleased]
+ 
++### Argon2id + TCP exchange builtins (local prep)
++- `password_hash`/`password_verify`/`password_needs_rehash` (RustCrypto `argon2 = "=0.5.3"`, pure Rust, host feature; PHC `$argon2id$v=19$m=19456,t=2,p=1$...` OWASP minimum, verify-side param caps) + `random_bytes(n)` base64url CSPRNG; crypto-access capability, untrusted/WASM fail closed.
++- `tcp_exchange`/`tcp_exchange_b64` guest builtins (std-only bounded socket, network capability, timeout/max-bytes/idle/expect framing; base64 = binary convention for Postgres/MySQL/MongoDB frames). Redis RESP live via one-shot pipeline; DB TLS မပါသေး (v1 loopback/VPC), multi-round DB auth က connection handle နောက် batch။
++
+ ### Self-hosting M5 list_dir slice (local)
+ - `list_dir(path)` sorted directory entry names ကို Rust host (capability-gated, workspace-confined, cap 4096), seed VM (failure တွင် error value `list_dir_failed`), C backend နှစ်ခုလုံး (builtin manifest parity 63, exec slice 62 အပေါ်တွင်; owned cap 64) တွင် ထည့်ပြီး seed `test <dir>` က `*_test.zp` များကို discover လုပ်နိုင်ပြီ။ Gate `scripts/bootstrap/verify_b4_c_backend_list_dir.sh`။ M5 self-build BLOCKED ဆက် (owned C runtime capacity, stage2/stage3 evidence)၊ `self_hosted=false`။
+ 
+diff --git a/CHANGELOG_EN.md b/CHANGELOG_EN.md
+index 7c56416e..ac565994 100644
+--- a/CHANGELOG_EN.md
++++ b/CHANGELOG_EN.md
+@@ -4,6 +4,10 @@
+ 
+ ## [Unreleased]
+ 
++### Argon2id + TCP exchange builtins (local prep)
++- `password_hash`/`password_verify`/`password_needs_rehash` (RustCrypto `argon2 = "=0.5.3"`, pure Rust, host feature; PHC `$argon2id$v=19$m=19456,t=2,p=1$...` OWASP minimum, verify-side param caps) + `random_bytes(n)` base64url CSPRNG; crypto-access capability, untrusted/WASM fail closed.
++- `tcp_exchange`/`tcp_exchange_b64` guest builtins (std-only bounded socket, network capability, timeout/max-bytes/idle/expect framing; base64 is the binary convention for Postgres/MySQL/MongoDB frames). Redis RESP works via one-shot pipeline; no DB TLS in v1 (loopback/VPC), multi-round DB auth needs connection handles in a later batch.
++
+ ### Self-hosting M5 list_dir slice (local)
+ - `list_dir(path)` returns sorted directory entry names in the Rust host (capability-gated, workspace-confined, cap 4096), the seed VM (error value `list_dir_failed` on failure), and both C backends (builtin manifest parity 63, on top of the exec slice's 62; owned cap 64); seed `test <dir>` now discovers `*_test.zp` files. Gate `scripts/bootstrap/verify_b4_c_backend_list_dir.sh`. M5 self-build remains BLOCKED (owned C runtime capacity, stage2/stage3 evidence); `self_hosted=false`.
+ 
+diff --git a/CHANGELOG_MM.md b/CHANGELOG_MM.md
+index f011ef38..c2f61052 100644
+--- a/CHANGELOG_MM.md
++++ b/CHANGELOG_MM.md
+@@ -10,6 +10,10 @@
+ 
+ ## [Unreleased]
+ 
++### Argon2id + TCP exchange builtin များ (local prep)
++- `password_hash`/`password_verify`/`password_needs_rehash` (RustCrypto `argon2 = "=0.5.3"`, pure Rust, host feature; PHC `$argon2id$v=19$m=19456,t=2,p=1$...` OWASP minimum, verify-side param cap များ) + `random_bytes(n)` base64url CSPRNG; crypto-access capability, untrusted/WASM fail closed။
++- `tcp_exchange`/`tcp_exchange_b64` guest builtin များ (std-only bounded socket, network capability, timeout/max-bytes/idle/expect framing; base64 က Postgres/MySQL/MongoDB frame အတွက် binary convention)။ Redis RESP က one-shot pipeline နဲ့ အလုပ်လုပ်ပါတယ်; v1 မှာ DB TLS မပါပါ (loopback/VPC), multi-round DB auth က နောက် batch မှာ connection handle လိုပါတယ်။
++
+ ### Self-hosting M5 list_dir slice (local)
+ - `list_dir(path)` sorted directory entry names ကို Rust host (capability-gated, workspace-confined, cap 4096), seed VM (failure တွင် error value `list_dir_failed`), C backend နှစ်ခုလုံး (builtin manifest parity 63, exec slice 62 အပေါ်တွင်; owned cap 64) တွင် ထည့်ပြီး seed `test <dir>` က `*_test.zp` များကို discover လုပ်နိုင်ပြီ။ Gate `scripts/bootstrap/verify_b4_c_backend_list_dir.sh`။ M5 self-build BLOCKED ဆက် (owned C runtime capacity, stage2/stage3 evidence)၊ `self_hosted=false`။
+ 
+diff --git a/docs/SECURITY_PERMISSIONS_EN.md b/docs/SECURITY_PERMISSIONS_EN.md
+index 6fd08f72..ac4215f7 100644
+--- a/docs/SECURITY_PERMISSIONS_EN.md
++++ b/docs/SECURITY_PERMISSIONS_EN.md
+@@ -14,7 +14,8 @@ denies, by default:
+ | environment access | `env_get` | `environment access is disabled in untrusted mode…` |
+ | stdio access | `stdin_read_line`, `stdin_read_exact`, `stdout_write`, `stdout_flush` | `stdio access is disabled in untrusted mode…` |
+ | process execution | `process_run` | `process execution is disabled in untrusted mode…` |
+-| network access | `http_get`, `http_request`, `http_serve_once`, `web_serve`, `http_serve`, `http_serve_options` | `network access is disabled in untrusted mode…` |
++| network access | `http_get`, `http_request`, `http_serve_once`, `web_serve`, `http_serve`, `http_serve_options`, `tcp_exchange`, `tcp_exchange_b64` |
++| crypto access | `password_hash`, `password_verify`, `password_needs_rehash`, `random_bytes` | `crypto access is disabled in untrusted mode…` | `network access is disabled in untrusted mode…` |
+ | local registry source | `file://` index on install | `local registry sources are disabled in untrusted mode…` |
+ 
+ Pure computation (arithmetic, collections, JSON, sorting) stays
+diff --git a/docs/SECURITY_PERMISSIONS_MM.md b/docs/SECURITY_PERMISSIONS_MM.md
+index 531eeb63..b685785a 100644
+--- a/docs/SECURITY_PERMISSIONS_MM.md
++++ b/docs/SECURITY_PERMISSIONS_MM.md
+@@ -14,7 +14,8 @@ runtime က default အားဖြင့် ပိတ်ထားသည်:
+ | environment access | `env_get` | `environment access is disabled in untrusted mode…` |
+ | stdio access | `stdin_read_line`, `stdin_read_exact`, `stdout_write`, `stdout_flush` | `stdio access is disabled in untrusted mode…` |
+ | process execution | `process_run` | `process execution is disabled in untrusted mode…` |
+-| network access | `http_get`, `http_request`, `http_serve_once`, `web_serve`, `http_serve`, `http_serve_options` | `network access is disabled in untrusted mode…` |
++| network access | `http_get`, `http_request`, `http_serve_once`, `web_serve`, `http_serve`, `http_serve_options`, `tcp_exchange`, `tcp_exchange_b64` | `network access is disabled in untrusted mode…` |
++| crypto access | `password_hash`, `password_verify`, `password_needs_rehash`, `random_bytes` | `crypto access is disabled in untrusted mode…` |
+ | local registry source | install မှာ `file://` index | `local registry sources are disabled in untrusted mode…` |
+ 
+ Pure computation (arithmetic, collections, JSON, sorting) က ဆက်သုံးလို့
+diff --git a/docs/STDLIB_INDEX_EN.md b/docs/STDLIB_INDEX_EN.md
+index ab54595f..d752958e 100644
+--- a/docs/STDLIB_INDEX_EN.md
++++ b/docs/STDLIB_INDEX_EN.md
+@@ -19,8 +19,9 @@ Zepa's standard library is organized into stable public domains. The runtime dis
+ | `logging` | Deterministic structured log records and JSON lines | `log_record`, `log_json` |
+ | `runtime` | Assertions, bounded memory diagnostics, lifecycle counters, and capability reporting | `assert`, `memory_stats` |
+ | `async` | Deterministic executor-backed tasks, cancellation, timeout, and capability reporting | `spawn`, `task_join`, `task_is_ready`, `task_cancel`, `task_join_timeout`, `async_capabilities` |
+-| `network` | URL handling, bounded HTTP requests, and a local one-request server | `url_parse`, `url_encode`, `url_decode`, `http_get`, `http_request`, `http_serve_once`, `web_serve`, `http_serve`, `http_serve_options` |
++| `network` | URL handling, bounded HTTP requests, and a local one-request server | `url_parse`, `url_encode`, `url_decode`, `http_get`, `http_request`, `http_serve_once`, `web_serve`, `http_serve`, `http_serve_options`, `tcp_exchange`, `tcp_exchange_b64` |
+ | `process` | Non-shell process execution | `process_run` |
++| `crypto` | Argon2id password hashing and CSPRNG bytes | `password_hash`, `password_verify`, `password_needs_rehash`, `random_bytes` |
+ 
+ All public builtins use explicit argument validation and return structured runtime errors rather than silently accepting invalid input. The `runtime` domain exposes `assert(condition, message)` for fail-fast validation and `memory_stats()` with live-object, object allocation/deallocation, validation/cleanup lifecycle, logical budget, value-size-limit, and deferred-capability fields, including `cycle_policy=explicit_clear_object_fields`. Logical budget failures use stable `ZEPA-MEMORY-001` diagnostics. Public weak references are reported as unsupported and tracing collection as not implemented. Public builtin boundaries reject oversized or excessively deep/cyclic value graphs deterministically. Filesystem, JSON, and HTTP response operations use documented 8 MiB safety limits. `web_static` confines a requested asset to a declared root, returns text assets directly, and returns supported binary assets through a bounded base64 response boundary. `web_static_spa(asset, root, fallback)` serves the requested asset when present and otherwise serves the validated fallback document, making client-side React/Vue/Svelte routes explicit without running a JavaScript toolchain. `web_validate_request(body, schema)` accepts a bounded JSON object or map, limits schemas to 64 fields, checks declared primitive types, rejects unknown or missing fields, and returns `ResultOk` or a bounded `ResultErr` map for request errors. The native Web server centrally maps safe Result errors to JSON responses while preserving direct response-map compatibility. URL inputs are limited to 8 KiB. `process_run` invokes a program directly without shell interpretation, accepts only a text command and list of text arguments, captures UTF-8 stdout/stderr, and rejects output larger than 1 MiB. Its deadline is configurable: `process_run(command, args, timeout_ms)` takes an optional positive integer millisecond deadline (cap 3600000) which wins over the `ZEPA_PROCESS_TIMEOUT_MS` environment variable (legacy `ZAP_PROCESS_TIMEOUT_MS`); with neither, the deadline is 10000 ms, and expiry fails with `process_run exceeded the N second limit` (or `millisecond` for non-whole-second deadlines). HTTP requests accept only `http` and `https` URLs and use bounded connect, read, and write timeouts. `http_serve_once` binds to `127.0.0.1`, serves exactly one HTTP request, and enforces a 64 KiB request limit, an 8 MiB response limit, and a 10-second wait limit. The stdio primitives support protocol servers: `stdin_read_line()` returns one line without its newline (or `none` at end of input), `stdin_read_exact(n)` returns exactly `n` UTF-8 bytes (the LSP Content-Length unit; `none` at clean end of input, an error on a partial read), `stdout_write(text)` writes raw bytes with no added newline and returns the byte count, and `stdout_flush()` flushes. Each call is bounded to 8 MiB and all four are disabled in untrusted mode. `env_get` provides a deterministic text fallback without mutating the process environment. `config_dir` resolves the platform configuration directory using XDG configuration rules on Unix-like systems, `Application Support` on macOS, and `APPDATA`/`LOCALAPPDATA` on Windows. `config_path` accepts only one relative file name and rejects path separators and traversal components. The `time` APIs use UTC and integer millisecond precision: `utc_now()` returns `unix_seconds` and `unix_millis`; `duration_parts(milliseconds)` returns signed `days`, `hours`, `minutes`, `seconds`, `millis`, and `milliseconds`; and `duration_between(end_millis, start_millis)` decomposes the checked difference `end_millis - start_millis`. Overflow is reported as a runtime error rather than wrapping. The `logging` APIs are pure record builders: `log_record(level, message, fields)` returns a map with `level`, `message`, and `fields`, while `log_json(level, message, fields)` returns one canonical JSON line with alphabetically ordered field names. Levels are limited to `trace`, `debug`, `info`, `warn`, and `error`; messages are limited to 8 KiB, fields to 64 entries, field names to 256 bytes, and encoded output to 64 KiB. These APIs do not write to process streams, which keeps output deterministic and lets applications choose their own sink.
+ 
+@@ -59,3 +60,42 @@ The current release line exposes these APIs as direct builtins. Every listed dom
+ The request map is `{method, path, query, query_params, query_string, headers, body, params, user, request_id, remote_addr, scheme}`: `path` excludes the query string, `query`/`query_params` are the parsed map (same semantics as the web package `web_parse_query`: raw keys, percent-decoded values, `+` literal, last value wins), `query_string` is the raw string, headers are lower-cased, `scheme` is `"http"`. The response map is `{status, body, headers}` (or `body_base64` instead of `body`); the host recomputes `content-length` and sends `connection: close`.
+ 
+ Limits: header block 64 KiB, at most 100 headers, body 1 MiB by default (option range 1 KiB–8 MiB, over-limit answers `413`), read/write timeout 10 s by default (100 ms–60 s), malformed or transfer-encoded requests answer `400`, and a handler error answers `500 {"error":"handler_error"}` without leaking the error text while the server stays up. A non-loopback `host` prints a development-server warning. Honest limits: no TLS, no concurrency (one request at a time), no keep-alive, no chunked request bodies, no graceful Ctrl-C shutdown yet — put a reverse proxy in front for production. See `examples/http_serve_hello.zp`.
++
++## Password hashing and random bytes (`password_*`, `random_bytes`)
++
++`password_hash(password)` returns an argon2id PHC string
++(`$argon2id$v=19$m=19456,t=2,p=1$...`, OWASP minimum: 19 MiB, t=2, p=1,
++32-byte output, 16-byte CSPRNG salt) from the RustCrypto `argon2` crate —
++password hashing is never hand-rolled. Passwords must be 1–1024 bytes.
++`password_verify(password, stored)` returns `true`/`false` only: a wrong
++password, a malformed stored string, and oversized stored parameters
++(capped at m ≤ 256 MiB, t ≤ 10, p ≤ 8 before computing, so a hostile
++stored string cannot DoS login) all return `false` without leaking which.
++`password_needs_rehash(stored)` is `true` for legacy/other-algorithm or
++below-floor hashes, so login can verify-then-upgrade.
++`random_bytes(n)` (1–1024) returns base64url text from the OS CSPRNG —
++`random_bytes(32)` is a session id. All four need the crypto-access
++capability (denied in untrusted mode, because hashing is a CPU/memory
++surface) and fail closed in the no-host/WASM build.
++
++## TCP exchange (`tcp_exchange`, `tcp_exchange_b64`)
++
++`tcp_exchange(host, port, payload[, options])` sends one payload and
++returns the response text; `tcp_exchange_b64` is the same exchange with
++standard base64 (padded, canonical — the `body_base64` convention) in
++both directions, which is how binary database frames cross a runtime
++with no bytes type. Options: `timeout_ms` (100–60000, default 5000,
++overall deadline), `max_bytes` (1–8388608, default 1048576; exceeding it
++is an error, never truncation), `read_until_close` (default `true`),
++`idle_timeout_ms` (default 0 = off; return after that much silence once
++data arrived — Redis keeps the connection open, so RESP callers set
++this), `expect_bytes` (default 0 = off), and `shutdown_write` (default
++`false`). Unknown options are errors before any socket work. The
++network-access capability is required; unlike `http_request`, loopback
++and private destinations are allowed by design because databases live
++there. Redis works today (RESP is text; AUTH + commands pipeline in one
++payload). Honest limits: one request/response per connection, **no TLS
++for database connections in v1** (loopback/VPC only), and multi-round
++auth (Postgres/MySQL/MongoDB handshake/SCRAM) needs connection handles,
++a later batch — those drivers are not live yet. Guest frame helpers: `base64_encode_bytes([0, 0, 0, 8, ...])` builds a frame from byte numbers and `base64_decode_bytes(text)` returns byte numbers for length/type parsing, both canonical standard base64 with the same 8 MiB cap. See
++`examples/redis_tcp_hello.zp`.
+diff --git a/docs/STDLIB_INDEX_MM.md b/docs/STDLIB_INDEX_MM.md
+index aa8b6725..b7a3ada9 100644
+--- a/docs/STDLIB_INDEX_MM.md
++++ b/docs/STDLIB_INDEX_MM.md
+@@ -19,8 +19,9 @@ Zepa ၏ standard library ကို အများပြည်သူအသု
+ | `logging` | Deterministic structured log record နှင့် JSON line များ | `log_record`, `log_json` |
+ | `runtime` | Assertion၊ bounded memory diagnostics၊ lifecycle counter နှင့် capability reporting | `assert`, `memory_stats` |
+ | `async` | Deterministic executor-backed task၊ cancellation၊ timeout နှင့် capability reporting | `spawn`, `task_join`, `task_is_ready`, `task_cancel`, `task_join_timeout`, `async_capabilities` |
+-| `network` | URL စီမံခြင်း၊ ကန့်သတ်ထားသော HTTP request နှင့် local server | `url_parse`, `url_encode`, `url_decode`, `http_get`, `http_request`, `http_serve_once`, `web_serve`, `http_serve`, `http_serve_options` |
++| `network` | URL စီမံခြင်း၊ ကန့်သတ်ထားသော HTTP request နှင့် local server | `url_parse`, `url_encode`, `url_decode`, `http_get`, `http_request`, `http_serve_once`, `web_serve`, `http_serve`, `http_serve_options`, `tcp_exchange`, `tcp_exchange_b64` |
+ | `process` | Shell မသုံးသော process execution | `process_run` |
++| `crypto` | Argon2id password hashing နှင့် CSPRNG bytes | `password_hash`, `password_verify`, `password_needs_rehash`, `random_bytes` |
+ 
+ Public builtin အားလုံးသည် argument များကို တိကျစွာ စစ်ဆေးပြီး မမှန်ကန်သော input များကို မျက်ကွယ်မပြုဘဲ structured runtime error ပြန်ပေးပါသည်။ `runtime` domain တွင် fail-fast validation အတွက် `assert(condition, message)` နှင့် live object၊ object allocation/deallocation၊ validation/cleanup lifecycle၊ logical budget၊ value-size limit နှင့် deferred capability fields များပါသော `memory_stats()` ကို ပေးထားပါသည်။ `memory_stats()` သည် `cycle_policy=explicit_clear_object_fields` ကိုလည်း ဖော်ပြသည်။ Logical budget failure များသည် stable `ZEPA-MEMORY-001` diagnostic ကို အသုံးပြုပါသည်။ Public weak reference များကို unsupported နှင့် tracing collection ကို not implemented ဟု ဖော်ပြထားပါသည်။ Public builtin boundary များသည် oversized သို့မဟုတ် အလွန်နက်ရှိုင်း/စက်ဝိုင်းပါသော value graph များကို deterministic အတိုင်း ငြင်းပယ်ပါသည်။ Filesystem၊ JSON နှင့် HTTP response operation များတွင် 8 MiB safety limit ကို အသုံးပြုပါသည်။ `web_static` သည် requested asset ကို သတ်မှတ်ထားသော root အတွင်းတွင်သာ ချုပ်ထားပြီး text asset ကို တိုက်ရိုက်ပြန်ပေးကာ supported binary asset များကို bounded base64 response boundary မှတစ်ဆင့် ပြန်ပေးပါသည်။ `web_static_spa(asset, root, fallback)` သည် asset ရှိလျှင် ထို asset ကို serve လုပ်ပြီး မရှိလျှင် validated fallback document ကို serve လုပ်သဖြင့် JavaScript toolchain ကို run မလုပ်ဘဲ React/Vue/Svelte client-side route များကို explicit လုပ်နိုင်ပါသည်။ `web_validate_request(body, schema)` သည် bounded JSON object သို့မဟုတ် map ကို လက်ခံပြီး schema field 64 ခုအထိ ကန့်သတ်ကာ declared primitive type များကို စစ်ဆေးပါသည်။ Unknown/missing field များကို reject လုပ်ပြီး request error အတွက် `ResultOk` သို့မဟုတ် bounded `ResultErr` map ကို ပြန်ပေးပါသည်။ Native Web server သည် safe Result error များကို JSON response အဖြစ် centrally ပြောင်းပေးပြီး direct response-map compatibility ကို ဆက်လက်ထိန်းထားပါသည်။ URL input များကို 8 KiB အထိသာ ခွင့်ပြုပါသည်။ `process_run` သည် shell interpretation မလုပ်ဘဲ program ကို တိုက်ရိုက်ခေါ်ယူပြီး text command နှင့် text argument list ကိုသာ လက်ခံကာ UTF-8 stdout/stderr ကို ဖမ်းယူပါသည်။ Output 1 MiB ကျော်လျှင် ငြင်းပယ်ပါသည်။ Deadline ကို ပြင်ဆင်နိုင်ပါသည်- `process_run(command, args, timeout_ms)` တွင် optional positive integer millisecond deadline (cap 3600000) ပေးနိုင်ပြီး ၎င်းသည် `ZEPA_PROCESS_TIMEOUT_MS` environment variable (legacy `ZAP_PROCESS_TIMEOUT_MS`) ထက် ဦးစားပေးပါသည်။ နှစ်ခုစလုံး မရှိပါက deadline သည် 10000 ms ဖြစ်ပြီး ကျော်လွန်ပါက `process_run exceeded the N second limit` (whole-second မဟုတ်ပါက `millisecond`) ဖြင့် fail ဖြစ်ပါသည်။ HTTP request များသည် `http` နှင့် `https` URL များကိုသာ လက်ခံပြီး connect၊ read နှင့် write timeout များကို ကန့်သတ်ထားပါသည်။ `http_serve_once` သည် `127.0.0.1` loopback တွင် bind လုပ်ကာ request တစ်ခုတည်းကိုသာ serve ပြီး request 64 KiB၊ response 8 MiB နှင့် wait time 10 စက္ကန့် ကန့်သတ်ချက်များကို အသုံးပြုပါသည်။ Stdio primitive များသည် protocol server များအတွက် ဖြစ်သည်- `stdin_read_line()` သည် newline မပါသော စာကြောင်းတစ်ကြောင်း (input ကုန်လျှင် `none`) ပြန်ပေးသည်၊ `stdin_read_exact(n)` သည် UTF-8 byte အတိအကျ `n` ခု (LSP Content-Length unit; input သန့်ရှင်းစွာ ကုန်လျှင် `none`၊ တစ်ဝက်တစ်ပျက် ဖတ်ရလျှင် error) ပြန်ပေးသည်၊ `stdout_write(text)` သည် newline မထည့်ဘဲ raw byte ရေးပြီး byte အရေအတွက် ပြန်ပေးသည်၊ `stdout_flush()` သည် flush လုပ်သည်။ Call တစ်ခုချင်းစီ 8 MiB အထိ ကန့်သတ်ထားပြီး လေးခုလုံး untrusted mode တွင် ပိတ်ထားသည်။ `env_get` သည် process environment ကို မပြောင်းလဲဘဲ default text တန်ဖိုး ပြန်ပေးပါသည်။ `config_dir` သည် Unix-like system များတွင် XDG configuration စည်းမျဉ်း၊ macOS တွင် `Application Support` နှင့် Windows တွင် `APPDATA`/`LOCALAPPDATA` ကို အသုံးပြုပါသည်။ `config_path` သည် relative file name တစ်ခုတည်းကိုသာ လက်ခံပြီး path separator နှင့် traversal component များကို ငြင်းပယ်ပါသည်။ `time` API များသည် UTC နှင့် integer millisecond precision ကို အသုံးပြုပါသည်။ `utc_now()` သည် `unix_seconds` နှင့် `unix_millis` ကို ပြန်ပေးသည်။ `duration_parts(milliseconds)` သည် sign ကို ထိန်းသိမ်းထားသော `days`၊ `hours`၊ `minutes`၊ `seconds`၊ `millis` နှင့် `milliseconds` များကို ပြန်ပေးသည်။ `duration_between(end_millis, start_millis)` သည် စစ်ဆေးထားသော `end_millis - start_millis` ကွာခြားချက်ကို ခွဲခြမ်းပေးသည်။ Overflow ဖြစ်ပါက wrap မလုပ်ဘဲ runtime error ပြန်ပေးပါသည်။ `logging` API များသည် pure record builder များဖြစ်ပါသည်။ `log_record(level, message, fields)` သည် `level`၊ `message` နှင့် `fields` ပါသော map ကို ပြန်ပေးပြီး `log_json(level, message, fields)` သည် field name များကို အက္ခရာစဉ်အလိုက် စီထားသော canonical JSON line တစ်ကြောင်းကို ပြန်ပေးပါသည်။ Level များကို `trace`၊ `debug`၊ `info`၊ `warn` နှင့် `error` များသာ ခွင့်ပြုထားပြီး message ကို 8 KiB၊ fields ကို 64 ခု၊ field name ကို 256 bytes နှင့် encoded output ကို 64 KiB အထိ ကန့်သတ်ထားပါသည်။ ဤ API များသည် process stream များသို့ တိုက်ရိုက်မရေးသဖြင့် output သည် deterministic ဖြစ်ပြီး application က မိမိလိုအပ်သော sink ကို ရွေးချယ်နိုင်ပါသည်။
+ 
+@@ -59,3 +60,46 @@ say served["path"]
+ Request map သည် `{method, path, query, query_params, query_string, headers, body, params, user, request_id, remote_addr, scheme}` ဖြစ်ပါသည်။ `path` တွင် query string မပါဝင်ပါ၊ `query`/`query_params` သည် parse လုပ်ထားသော map (web package `web_parse_query` နှင့် အဓိပ္ပာယ်တူသည်- key ကို မူလအတိုင်း၊ value ကို percent-decode၊ `+` ကို မူလအတိုင်း၊ နောက်ဆုံးတန်ဖိုး အနိုင်ရသည်)၊ `query_string` သည် မူလ string၊ header များသည် lower-case၊ `scheme` သည် `"http"` ဖြစ်ပါသည်။ Response map သည် `{status, body, headers}` (သို့မဟုတ် `body` အစား `body_base64`) ဖြစ်ပြီး host က `content-length` ကို ပြန်တွက်ကာ `connection: close` ပို့ပါသည်။
+ 
+ ကန့်သတ်ချက်များ- header block 64 KiB၊ header အများဆုံး 100 ခု၊ body ပုံမှန် 1 MiB (option range 1 KiB–8 MiB၊ ကျော်လွန်လျှင် `413`)၊ read/write timeout ပုံမှန် 10 စက္ကန့် (100 ms–60 s)၊ မမှန်သော သို့မဟုတ် transfer-encoded request များအတွက် `400`၊ handler error အတွက် error စာသား မပေါက်ကြားဘဲ `500 {"error":"handler_error"}` ပြန်ပြီး server ဆက်လက် အလုပ်လုပ်ပါသည်။ Loopback မဟုတ်သော `host` သုံးလျှင် development-server သတိပေးချက် ထုတ်ပြပါသည်။ ရိုးသားသော ကန့်သတ်ချက်များ- TLS မရှိ၊ concurrency မရှိ (တစ်ကြိမ်လျှင် request တစ်ခု)၊ keep-alive မရှိ၊ chunked request body မရ၊ graceful Ctrl-C shutdown မရသေးပါ — production အတွက် reverse proxy ရှေ့တွင် ထားပါ။ `examples/http_serve_hello.zp` ကို ကြည့်ပါ။
++
++## Password hashing နှင့် random bytes (`password_*`, `random_bytes`)
++
++`password_hash(password)` က argon2id PHC string
++(`$argon2id$v=19$m=19456,t=2,p=1$...`, OWASP minimum: 19 MiB, t=2, p=1,
++32-byte output, 16-byte CSPRNG salt) ကို RustCrypto `argon2` crate ကနေ
++ပြန်ပေးပါတယ် — password hashing ကို ကိုယ်တိုင် လက်ရေးမရေးပါ။ Password
++က 1–1024 bytes ဖြစ်ရပါမယ်။ `password_verify(password, stored)` က
++`true`/`false` ပဲ ပြန်ပေးပါတယ်: password မှားတာ၊ stored string ပျက်နေတာ၊
++stored parameter အလွန်ကြီးတာ (မ compute ခင် m ≤ 256 MiB, t ≤ 10, p ≤ 8
++ကန့်သတ်ထားလို့ hostile stored string က login ကို DoS လုပ်မရပါ) အားလုံး
++`false` ပဲ ပြန်ပြီး ဘယ်ဟာလဲ မပေါက်ကြားပါ။
++`password_needs_rehash(stored)` က legacy/other-algorithm သို့မဟုတ်
++floor အောက် hash တွေအတွက် `true` ဖြစ်လို့ login မှာ
++verify-then-upgrade လုပ်နိုင်ပါတယ်။ `random_bytes(n)` (1–1024) က OS
++CSPRNG ကနေ base64url text ပြန်ပေးပါတယ် — `random_bytes(32)` က session
++id ပါ။ လေးခုလုံး crypto-access capability လိုအပ်ပြီး (hashing က
++CPU/memory surface ဖြစ်လို့ untrusted mode မှာ ပိတ်ထားပါတယ်)
++no-host/WASM build မှာ fail closed ဖြစ်ပါတယ်။
++
++## TCP exchange (`tcp_exchange`, `tcp_exchange_b64`)
++
++`tcp_exchange(host, port, payload[, options])` က payload တစ်ခုပို့ပြီး
++response text ပြန်ပေးပါတယ်။ `tcp_exchange_b64` က standard base64
++(padded, canonical — `body_base64` convention) နဲ့ နှစ်ဖက်လုံး
++ပို့/လက်ခံတာဖြစ်ပြီး bytes type မရှိတဲ့ runtime မှာ binary database
++frame တွေ ဒီလိုဖြတ်ပါတယ်။ Options: `timeout_ms` (100–60000, default
++5000, overall deadline), `max_bytes` (1–8388608, default 1048576;
++ကျော်ရင် truncation မဟုတ်ဘဲ error ပါ), `read_until_close` (default
++`true`), `idle_timeout_ms` (default 0 = ပိတ်; data ရောက်ပြီးနောက်
++အဲဒီလောက် တိတ်နေရင် ပြန်လာပါတယ် — Redis က connection ကို
++ဖွင့်ထားတတ်လို့ RESP caller တွေ ဒါကို သတ်မှတ်ရပါတယ်),
++`expect_bytes` (default 0 = ပိတ်), `shutdown_write` (default `false`)။
++မသိသော option တွေက socket မစခင် error ဖြစ်ပါတယ်။ Network-access
++capability လိုအပ်ပြီး `http_request` နဲ့မတူဘဲ loopback/private
++destination တွေကို တမင်ခွင့်ပြုထားပါတယ် (database တွေ အဲဒီမှာနေလို့ပါ)။
++Redis က ဒီနေ့ အလုပ်လုပ်ပါတယ် (RESP က text ဖြစ်ပြီး AUTH + command
++တွေကို payload တစ်ခုတည်းမှာ pipeline လုပ်နိုင်ပါတယ်)။ ရိုးသားသော
++ကန့်သတ်ချက်များ: connection တစ်ခုမှာ request/response တစ်ကြိမ်ပဲ၊
++**v1 မှာ database connection အတွက် TLS မပါပါ** (loopback/VPC သာ)၊
++multi-round auth (Postgres/MySQL/MongoDB handshake/SCRAM) က connection
++handle လိုအပ်ပြီး နောက် batch မှာပါ — အဲဒီ driver တွေ မရသေးပါ။ Guest frame helper များ: `base64_encode_bytes([0, 0, 0, 8, ...])` က byte number တွေကနေ frame ဆောက်ပြီး `base64_decode_bytes(text)` က length/type parse လုပ်ဖို့ byte number တွေ ပြန်ပေးပါတယ်၊ နှစ်ခုလုံး canonical standard base64, 8 MiB cap အတူတူပါ။
++`examples/redis_tcp_hello.zp` ကို ကြည့်ပါ။
+diff --git a/editors/vscode/syntaxes/zepa.tmLanguage.json b/editors/vscode/syntaxes/zepa.tmLanguage.json
+index 0cbdc73f..08c92674 100644
+--- a/editors/vscode/syntaxes/zepa.tmLanguage.json
++++ b/editors/vscode/syntaxes/zepa.tmLanguage.json
+@@ -36,7 +36,7 @@
+     },
+     "builtins": {
+       "patterns": [
+-        {"match": "\\b(?:len|str|type|memory_stats|assert|upper|lower|trim|split|join|contains|replace|abs|min|max|pow|sqrt|sum|range|keys|entries|enumerate|count|reverse|sort|read_text|write_text|read_lines|write_lines|list_dir|file_metadata|atomic_write|json|from_json|from_json_typed|char_at|substring|codepoints|path_join|now|sleep|utc_now|duration_parts|duration_between|spawn|task_join|task_is_ready|task_cancel|task_join_timeout|async_capabilities|log_record|log_json|env|has_env|env_get|config_dir|config_path|stdin_read_line|stdin_read_exact|stdout_write|stdout_flush|basename|dirname|url_parse|url_encode|url_decode|http_get|http_request|http_serve_once|web_static|web_static_spa|web_validate_request|web_serve|http_serve|http_serve_options|process_run)(?=\\s*\\()", "name": "support.function.builtin.zepa"}
++        {"match": "\\b(?:len|str|type|memory_stats|assert|upper|lower|trim|split|join|contains|replace|abs|min|max|pow|sqrt|sum|range|keys|entries|enumerate|count|reverse|sort|read_text|write_text|read_lines|write_lines|list_dir|file_metadata|atomic_write|json|from_json|from_json_typed|char_at|substring|codepoints|path_join|now|sleep|utc_now|duration_parts|duration_between|spawn|task_join|task_is_ready|task_cancel|task_join_timeout|async_capabilities|log_record|log_json|env|has_env|env_get|config_dir|config_path|stdin_read_line|stdin_read_exact|stdout_write|stdout_flush|basename|dirname|url_parse|url_encode|url_decode|http_get|http_request|http_serve_once|web_static|web_static_spa|web_validate_request|web_serve|http_serve|http_serve_options|base64_encode_bytes|base64_decode_bytes|tcp_exchange|tcp_exchange_b64|password_hash|password_verify|password_needs_rehash|random_bytes|process_run)(?=\\s*\\()", "name": "support.function.builtin.zepa"}
+       ]
+     },
+     "functions": {
+diff --git a/examples/redis_tcp_hello.zp b/examples/redis_tcp_hello.zp
+new file mode 100644
+index 00000000..4375f432
+--- /dev/null
++++ b/examples/redis_tcp_hello.zp
+@@ -0,0 +1,14 @@
++# Redis over tcp_exchange (RESP is text) + argon2id password hashing.
++# Needs a Redis on 127.0.0.1:6379 (no TLS in v1: loopback/VPC only).
++# Redis keeps the connection open after replying, so idle_timeout_ms
++# frames the response instead of waiting for EOF.
++let reply = tcp_exchange("127.0.0.1", 6379, "*1\r\n$4\r\nPING\r\n", {"timeout_ms": 5000, "idle_timeout_ms": 100})
++say reply
++
++# Passwords: argon2id PHC string, verify-then-upgrade on login.
++let stored = password_hash("correct horse battery staple")
++say stored
++say password_verify("correct horse battery staple", stored)
++say password_verify("wrong password", stored)
++say password_needs_rehash(stored)
++say random_bytes(32)
+diff --git a/native/Cargo.lock b/native/Cargo.lock
+index aa8ce2e6..39a5c821 100644
+--- a/native/Cargo.lock
++++ b/native/Cargo.lock
+@@ -17,18 +17,45 @@ version = "1.5.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
+ 
++[[package]]
++name = "argon2"
++version = "0.5.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3c3610892ee6e0cbce8ae2700349fcf8f98adb0dbfbee85aec3c9179d29cc072"
++dependencies = [
++ "base64ct",
++ "blake2",
++ "cpufeatures",
++ "password-hash",
++]
++
+ [[package]]
+ name = "base64"
+ version = "0.22.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
+ 
++[[package]]
++name = "base64ct"
++version = "1.8.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
++
+ [[package]]
+ name = "bitflags"
+ version = "2.13.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
+ 
++[[package]]
++name = "blake2"
++version = "0.10.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "46502ad458c9a52b69d4d4d32775c788b7a1b85e8bc9d482d92250fc0e3f8efe"
++dependencies = [
++ "digest",
++]
++
+ [[package]]
+ name = "block-buffer"
+ version = "0.10.4"
+@@ -92,6 +119,7 @@ checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
+ dependencies = [
+  "block-buffer",
+  "crypto-common",
++ "subtle",
+ ]
+ 
+ [[package]]
+@@ -365,6 +393,17 @@ version = "1.21.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+ 
++[[package]]
++name = "password-hash"
++version = "0.5.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "346f04948ba92c43e8469c1ee6736c7563d71012b17d40745260fe106aac2166"
++dependencies = [
++ "base64ct",
++ "rand_core",
++ "subtle",
++]
++
+ [[package]]
+ name = "pem"
+ version = "3.0.6"
+@@ -426,6 +465,15 @@ version = "6.0.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+ 
++[[package]]
++name = "rand_core"
++version = "0.6.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c"
++dependencies = [
++ "getrandom 0.2.17",
++]
++
+ [[package]]
+ name = "rcgen"
+ version = "0.13.2"
+@@ -910,8 +958,10 @@ dependencies = [
+ name = "zepa-native"
+ version = "2.13.0"
+ dependencies = [
++ "argon2",
+  "base64",
+  "libfuzzer-sys",
++ "rand_core",
+  "rcgen",
+  "regex",
+  "rusqlite",
+diff --git a/native/Cargo.toml b/native/Cargo.toml
+index f3b4ef50..14b551b3 100644
+--- a/native/Cargo.toml
++++ b/native/Cargo.toml
+@@ -15,10 +15,11 @@ path = "src/lib.rs"
+ 
+ [features]
+ default = ["host"]
+-# Host-only capabilities: SQLite (rusqlite/bundled C) and HTTP/TLS (ureq).
++# Host-only capabilities: SQLite (rusqlite/bundled C), HTTP/TLS (ureq),
++# and argon2id password hashing + CSPRNG (argon2, pure Rust).
+ # The WASM playground builds with --no-default-features; host builtins
+ # then fail closed instead of linking native code.
+-host = ["dep:rusqlite", "dep:ureq"]
++host = ["dep:rusqlite", "dep:ureq", "dep:argon2", "dep:rand_core"]
+ 
+ [dependencies]
+ base64 = "0.22"
+@@ -29,6 +30,13 @@ sha2 = "0.10"
+ # use to deny ATTACH/PRAGMA escapes and interrupt runaway statements.
+ rusqlite = { version = "0.41.1", features = ["bundled", "hooks"], optional = true }
+ ureq = { version = "=2.12.1", default-features = false, features = ["tls"], optional = true }
++# RustCrypto argon2id (PHC strings, OsRng salt); pure Rust, MIT OR Apache-2.0.
++# Approved by Smith 2026-12-31; exact pin like ureq.
++argon2 = { version = "=0.5.3", optional = true }
++# argon2 0.5.3 does not forward password-hash's `getrandom` feature, so
++# OsRng needs rand_core directly (already transitive via password-hash;
++# getrandom 0.2 was already in the lockfile). Same licence family.
++rand_core = { version = "=0.6.4", features = ["getrandom"], optional = true }
+ 
+ [dev-dependencies]
+ rcgen = "=0.13.2"
+diff --git a/native/src/async_runtime.rs b/native/src/async_runtime.rs
+index 1ac1d8fb..b7cee84a 100644
+--- a/native/src/async_runtime.rs
++++ b/native/src/async_runtime.rs
+@@ -842,63 +842,164 @@ pub struct ProcessOutput {
+     pub stderr: String,
+ }
+ 
+-fn nonblocking_tcp_exchange(
+-    address: &str,
++/// Options for one bounded TCP request/response exchange. Framing is the
++/// caller's choice because guest code has no bytes type and protocols
++/// differ: read to EOF (`read_until_close`), stop after `expect_bytes`,
++/// stop after `idle_timeout` of silence once data arrived (RESP-style
++/// servers that keep the connection open), or any combination. With all
++/// three off the exchange is fire-and-forget after the write.
++#[derive(Clone, Copy, Debug)]
++pub(crate) struct TcpExchangeOptions {
++    pub timeout: Duration,
++    pub max_bytes: usize,
++    pub read_until_close: bool,
++    pub idle_timeout: Option<Duration>,
++    pub expect_bytes: usize,
++    pub shutdown_write: bool,
++}
++
++impl Default for TcpExchangeOptions {
++    fn default() -> Self {
++        Self {
++            timeout: Duration::from_secs(5),
++            max_bytes: 1024 * 1024,
++            read_until_close: true,
++            idle_timeout: None,
++            expect_bytes: 0,
++            shutdown_write: false,
++        }
++    }
++}
++
++/// One bounded TCP exchange over `std::net` only (no new crates). The
++/// overall deadline covers connect + write + read; the response is
++/// capped at `max_bytes` (exceeding it is an error, never truncation).
++/// Errors carry a stable `tcp_exchange:` prefix and never include
++/// payload bytes. There is no TLS: callers must treat the peer as
++/// loopback/VPC-trusted, exactly like `http_serve`.
++pub(crate) fn tcp_exchange_bounded(
++    host: &str,
++    port: u16,
+     request: &[u8],
+-    limits: AdapterLimits,
++    options: TcpExchangeOptions,
+ ) -> Result<Vec<u8>, String> {
+-    let endpoint = address
++    let deadline = Instant::now() + options.timeout;
++    let endpoints: Vec<std::net::SocketAddr> = (host, port)
+         .to_socket_addrs()
+-        .map_err(|error| format!("tcp address resolution failed: {error}"))?
+-        .next()
+-        .ok_or_else(|| "tcp address resolution returned no endpoints".to_owned())?;
+-    let deadline = Instant::now() + limits.socket_timeout;
+-    let stream = TcpStream::connect_timeout(&endpoint, limits.socket_timeout)
+-        .map_err(|error| format!("tcp connect failed: {error}"))?;
++        .map_err(|error| format!("tcp_exchange: address resolution failed: {error}"))?
++        .collect();
++    if endpoints.is_empty() {
++        return Err("tcp_exchange: address resolution returned no endpoints".to_owned());
++    }
++    let mut stream = None;
++    let mut last_error = String::new();
++    for endpoint in &endpoints {
++        let remaining = deadline.saturating_duration_since(Instant::now());
++        if remaining.is_zero() {
++            break;
++        }
++        match TcpStream::connect_timeout(endpoint, remaining) {
++            Ok(connected) => {
++                stream = Some(connected);
++                break;
++            }
++            Err(error) => last_error = error.to_string(),
++        }
++    }
++    let mut stream = stream.ok_or_else(|| {
++        if last_error.is_empty() {
++            "tcp_exchange: connect exceeded deadline".to_owned()
++        } else {
++            format!("tcp_exchange: connect failed: {last_error}")
++        }
++    })?;
+     stream
+         .set_nonblocking(true)
+-        .map_err(|error| format!("tcp non-blocking setup failed: {error}"))?;
+-    let mut stream = stream;
++        .map_err(|error| format!("tcp_exchange: non-blocking setup failed: {error}"))?;
+     let mut sent = 0;
+     while sent < request.len() {
+         match stream.write(&request[sent..]) {
+-            Ok(0) => return Err("tcp peer closed during write".to_owned()),
++            Ok(0) => return Err("tcp_exchange: peer closed during write".to_owned()),
+             Ok(count) => sent += count,
+             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                 if Instant::now() >= deadline {
+-                    return Err("tcp write exceeded deadline".to_owned());
++                    return Err("tcp_exchange: write exceeded deadline".to_owned());
+                 }
+                 thread::sleep(Duration::from_millis(1));
+             }
+-            Err(error) => return Err(format!("tcp write failed: {error}")),
++            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
++            Err(error) => return Err(format!("tcp_exchange: write failed: {error}")),
+         }
+     }
++    if options.shutdown_write {
++        let _ = stream.shutdown(std::net::Shutdown::Write);
++    }
+     let mut response = Vec::new();
+     let mut buffer = [0_u8; 8192];
++    let mut last_data = Instant::now();
+     loop {
++        if options.expect_bytes > 0 && response.len() >= options.expect_bytes {
++            break;
++        }
++        if !options.read_until_close && options.idle_timeout.is_none() && options.expect_bytes == 0
++        {
++            break; // fire-and-forget framing
++        }
++        if let Some(idle) = options.idle_timeout {
++            if !response.is_empty() && last_data.elapsed() >= idle {
++                break;
++            }
++        }
+         match stream.read(&mut buffer) {
+-            Ok(0) => break,
++            Ok(0) => break, // peer closed: complete response
+             Ok(count) => {
+-                if response.len().saturating_add(count) > limits.max_socket_bytes {
++                if response.len().saturating_add(count) > options.max_bytes {
+                     return Err(format!(
+-                        "tcp response exceeds {} byte limit",
+-                        limits.max_socket_bytes
++                        "tcp_exchange: response exceeds {} byte limit",
++                        options.max_bytes
+                     ));
+                 }
+                 response.extend_from_slice(&buffer[..count]);
++                last_data = Instant::now();
+             }
+             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                 if Instant::now() >= deadline {
+-                    return Err("tcp read exceeded deadline".to_owned());
++                    return Err("tcp_exchange: read exceeded deadline".to_owned());
+                 }
+                 thread::sleep(Duration::from_millis(1));
+             }
+-            Err(error) => return Err(format!("tcp read failed: {error}")),
++            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
++            Err(error) => return Err(format!("tcp_exchange: read failed: {error}")),
+         }
+     }
+     Ok(response)
+ }
+ 
++fn nonblocking_tcp_exchange(
++    address: &str,
++    request: &[u8],
++    limits: AdapterLimits,
++) -> Result<Vec<u8>, String> {
++    let (host, port) = address
++        .rsplit_once(':')
++        .and_then(|(host, port)| port.parse::<u16>().ok().map(|port| (host, port)))
++        .ok_or_else(|| "tcp_exchange: address must be host:port".to_owned())?;
++    let host = host
++        .strip_prefix('[')
++        .and_then(|h| h.strip_suffix(']'))
++        .unwrap_or(host);
++    tcp_exchange_bounded(
++        host,
++        port,
++        request,
++        TcpExchangeOptions {
++            timeout: limits.socket_timeout,
++            max_bytes: limits.max_socket_bytes,
++            ..TcpExchangeOptions::default()
++        },
++    )
++}
++
+ fn run_process_bounded(
+     command: &str,
+     arguments: &[String],
+@@ -1380,7 +1481,7 @@ mod tests {
+             .unwrap();
+         assert_eq!(
+             block_on(response),
+-            Ok(Err("tcp response exceeds 4 byte limit".to_owned()))
++            Ok(Err("tcp_exchange: response exceeds 4 byte limit".to_owned()))
+         );
+         server.join().unwrap();
+     }
+diff --git a/native/src/evaluator.rs b/native/src/evaluator.rs
+index 24b47613..e8fdffde 100644
+--- a/native/src/evaluator.rs
++++ b/native/src/evaluator.rs
+@@ -21,7 +21,9 @@ use sha2::{Digest as _, Sha256};
+ use crate::ast::{
+     bracket_depth_after, BinaryOp, CallArg, Expr, Literal, Program, Spanned, Stmt, UnaryOp,
+ };
+-use crate::async_runtime::{AdapterLimits, ThreadRuntimeLimits};
++use crate::async_runtime::{
++    tcp_exchange_bounded, AdapterLimits, TcpExchangeOptions, ThreadRuntimeLimits,
++};
+ use crate::lexer::{tokenize, Token};
+ use crate::parser::parse_function_name_and_type_parameters;
+ use crate::stdlib::{checked_integer_pow, MAX_SLEEP_MILLISECONDS};
+@@ -3529,6 +3531,258 @@ fn constant_time_equals(left: &str, right: &str) -> bool {
+     std::hint::black_box(difference) == 0
+ }
+ 
++/// Argon2id password hashing (RustCrypto `argon2`, pure Rust) behind the
++/// `host` feature; the WASM/no-host build fails closed like `db_*`.
++/// Params are locked to the PHC format the web package froze
++/// (`$argon2id$v=19$m=19456,t=2,p=1$...` = OWASP minimum: 19 MiB, t=2,
++/// p=1, 32-byte output, 16-byte CSPRNG salt). Guest dispatch additionally
++/// requires the "crypto access" capability: hashing is a CPU/memory
++/// surface, so untrusted guest code must not drive it in a loop. A real
++/// login app already runs trusted (database/network are gated too).
++#[cfg(feature = "host")]
++mod password_builtin {
++    use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
++    use argon2::{Algorithm, Argon2, Params, Version};
++    use rand_core::{OsRng, RngCore};
++
++    pub const M_COST_KIB: u32 = 19_456;
++    pub const T_COST: u32 = 2;
++    pub const P_COST: u32 = 1;
++    pub const OUT_LEN: usize = 32;
++    // Verify-side caps: a hostile/corrupt stored string must not turn
++    // login into a memory/CPU DoS. Checked BEFORE computing.
++    const MAX_M_KIB: u32 = 262_144; // 256 MiB
++    const MAX_T: u32 = 10;
++    const MAX_P: u32 = 8;
++    pub const MAX_PASSWORD_BYTES: usize = 1024;
++
++    fn hasher() -> Result<Argon2<'static>, String> {
++        let params = Params::new(M_COST_KIB, T_COST, P_COST, Some(OUT_LEN))
++            .map_err(|error| format!("password_hash params: {error}"))?;
++        Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
++    }
++
++    pub fn password_hash(password: &str) -> Result<String, String> {
++        if password.is_empty() || password.len() > MAX_PASSWORD_BYTES {
++            return Err(format!(
++                "password_hash expects a password of 1..={MAX_PASSWORD_BYTES} bytes"
++            ));
++        }
++        let salt = SaltString::generate(&mut OsRng); // 16-byte CSPRNG salt
++        hasher()?
++            .hash_password(password.as_bytes(), &salt)
++            .map(|hash| hash.to_string())
++            .map_err(|error| format!("password_hash failed: {error}"))
++    }
++
++    pub fn password_verify(password: &str, stored: &str) -> bool {
++        // Login path: malformed stored value, oversized params, and a
++        // wrong password all return false; never raise, never leak which.
++        if password.is_empty() || password.len() > MAX_PASSWORD_BYTES || stored.len() > 512 {
++            return false;
++        }
++        let Ok(parsed) = PasswordHash::new(stored) else {
++            return false;
++        };
++        if parsed.algorithm.as_str() != "argon2id" {
++            return false;
++        }
++        let get = |key: &str| parsed.params.get_decimal(key).unwrap_or(0);
++        if get("m") == 0
++            || get("m") > MAX_M_KIB
++            || get("t") == 0
++            || get("t") > MAX_T
++            || get("p") == 0
++            || get("p") > MAX_P
++        {
++            return false;
++        }
++        match parsed.hash {
++            Some(hash) if (16..=64).contains(&hash.len()) => {}
++            _ => return false,
++        }
++        // Constant-time comparison happens inside the crate.
++        Argon2::default()
++            .verify_password(password.as_bytes(), &parsed)
++            .is_ok()
++    }
++
++    pub fn password_needs_rehash(stored: &str) -> bool {
++        if !stored.starts_with("$argon2id$v=19$") {
++            return true; // legacy/other algorithm/version: upgrade on login
++        }
++        let Ok(parsed) = PasswordHash::new(stored) else {
++            return true;
++        };
++        let get = |key: &str| parsed.params.get_decimal(key).unwrap_or(0);
++        get("m") < M_COST_KIB || get("t") < T_COST || get("p") < P_COST
++    }
++
++    pub fn random_bytes(count: usize) -> Result<Vec<u8>, String> {
++        let mut bytes = vec![0_u8; count];
++        OsRng.fill_bytes(&mut bytes);
++        Ok(bytes)
++    }
++}
++
++#[cfg(not(feature = "host"))]
++mod password_builtin {
++    pub const MAX_PASSWORD_BYTES: usize = 1024;
++
++    pub fn password_hash(_password: &str) -> Result<String, String> {
++        Err("password_hash is disabled in this build (no host crypto)".into())
++    }
++
++    pub fn password_verify(_password: &str, _stored: &str) -> bool {
++        false
++    }
++
++    pub fn password_needs_rehash(_stored: &str) -> bool {
++        true
++    }
++
++    pub fn random_bytes(_count: usize) -> Result<Vec<u8>, String> {
++        Err("random_bytes is disabled in this build (no host crypto)".into())
++    }
++}
++
++/// Guest TCP exchange limits. Payload and response share the runtime's
++/// 8 MiB ceiling; the default response cap matches the internal socket
++/// adapter (1 MiB).
++const MAX_TCP_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
++
++/// `tcp_exchange(host, port, payload[, options]) -> text` and
++/// `tcp_exchange_b64(host, port, payload_b64[, options]) -> base64 text`.
++///
++/// The base64 variant is the binary convention for the whole runtime
++/// (same standard-alphabet, padded spelling as `body_base64`): guest
++/// values have no bytes type, so Postgres/MySQL/MongoDB frames cross
++/// as base64 text and packages encode/decode frames in pure Zepa.
++/// Options: `timeout_ms` (100..=60000, default 5000, overall deadline),
++/// `max_bytes` (1..=8388608, default 1048576), `read_until_close`
++/// (default true), `idle_timeout_ms` (0 = off, default 0; return after
++/// that much silence once data arrived — for RESP-style servers that
++/// keep the connection open), `expect_bytes` (0 = off), and
++/// `shutdown_write` (default false). Unknown options are errors.
++///
++/// Honest limits: one request/response per connection, no TLS (DB
++/// connections are loopback/VPC-trusted in v1), and multi-round auth
++/// (Postgres/MySQL/MongoDB SCRAM/handshake) needs connection handles,
++/// which are a later batch — one-shot covers Redis AUTH+commands
++/// pipelined in a single payload. Unlike `http_request`, private and
++/// loopback destinations are allowed by design (databases live there);
++/// the network capability gate is the control, and untrusted mode
++/// denies the builtin entirely.
++fn tcp_exchange_guest(name: &str, args: &[Value], binary: bool) -> Result<Value, String> {
++    tcp_exchange_guest_mode(name, args, binary, untrusted_mode())
++}
++
++fn tcp_exchange_guest_mode(
++    name: &str,
++    args: &[Value],
++    binary: bool,
++    restricted: bool,
++) -> Result<Value, String> {
++    require_capability_for_mode("network access", restricted)?;
++    if args.len() != 3 && args.len() != 4 {
++        return Err(format!(
++            "{name} expects host, port, payload, and optional options, got {} arguments",
++            args.len()
++        ));
++    }
++    let Value::Text(host) = &args[0] else {
++        return Err(format!("{name} expects a text host"));
++    };
++    if host.is_empty()
++        || host.len() > 253
++        || host.chars().any(|c| {
++            c.is_whitespace() || c.is_control() || matches!(c, '/' | '\\' | '@' | '[' | ']')
++        })
++    {
++        return Err(format!(
++            "{name} expects a bare host name or IP address (no scheme, brackets, or path)"
++        ));
++    }
++    let port = match &args[1] {
++        Value::Number(value) if (1..=u16::MAX as i64).contains(value) => *value as u16,
++        _ => return Err(format!("{name} expects a numeric port from 1 to 65535")),
++    };
++    let Value::Text(payload) = &args[2] else {
++        return Err(format!("{name} expects a text payload"));
++    };
++    let payload_bytes: Vec<u8> = if binary {
++        if payload.len() > MAX_TCP_PAYLOAD_BYTES * 4 / 3 + 4 {
++            return Err(format!(
++                "{name} payload exceeds the {MAX_TCP_PAYLOAD_BYTES} byte limit"
++            ));
++        }
++        let decoded = BASE64
++            .decode(payload)
++            .map_err(|_| format!("{name} payload is not valid base64"))?;
++        // One canonical spelling, same rule as base64url_decode.
++        if BASE64.encode(&decoded) != *payload {
++            return Err(format!("{name} payload is not canonical base64"));
++        }
++        decoded
++    } else {
++        payload.as_bytes().to_vec()
++    };
++    if payload_bytes.len() > MAX_TCP_PAYLOAD_BYTES {
++        return Err(format!(
++            "{name} payload exceeds the {MAX_TCP_PAYLOAD_BYTES} byte limit"
++        ));
++    }
++    let mut options = TcpExchangeOptions::default();
++    if let Some(options_value) = args.get(3) {
++        let Value::Map(fields) = options_value else {
++            return Err(format!("{name} options must be a map"));
++        };
++        for (key, value) in fields {
++            match (key.as_str(), value) {
++                ("timeout_ms", Value::Number(ms)) if (100..=60_000).contains(ms) => {
++                    options.timeout = Duration::from_millis(*ms as u64);
++                }
++                ("max_bytes", Value::Number(limit))
++                    if (1..=MAX_TCP_PAYLOAD_BYTES as i64).contains(limit) =>
++                {
++                    options.max_bytes = *limit as usize;
++                }
++                ("idle_timeout_ms", Value::Number(0)) => options.idle_timeout = None,
++                ("idle_timeout_ms", Value::Number(ms)) if (1..=60_000).contains(ms) => {
++                    options.idle_timeout = Some(Duration::from_millis(*ms as u64));
++                }
++                ("expect_bytes", Value::Number(count))
++                    if (0..=MAX_TCP_PAYLOAD_BYTES as i64).contains(count) =>
++                {
++                    options.expect_bytes = *count as usize;
++                }
++                ("read_until_close", Value::Bool(flag)) => options.read_until_close = *flag,
++                ("shutdown_write", Value::Bool(flag)) => options.shutdown_write = *flag,
++                (
++                    "timeout_ms" | "max_bytes" | "idle_timeout_ms" | "expect_bytes"
++                    | "read_until_close" | "shutdown_write",
++                    _,
++                ) => {
++                    return Err(format!("{name} option {key} has an invalid value"));
++                }
++                _ => return Err(format!("{name} unknown option: {key}")),
++            }
++        }
++    }
++    if options.expect_bytes > options.max_bytes {
++        return Err(format!("{name} expect_bytes must not exceed max_bytes"));
++    }
++    let response = tcp_exchange_bounded(host, port, &payload_bytes, options)
++        .map_err(|error| error.replacen("tcp_exchange:", &format!("{name}:"), 1))?;
++    if binary {
++        Ok(Value::Text(BASE64.encode(response)))
++    } else {
++        String::from_utf8(response).map(Value::Text).map_err(|_| {
++            format!("{name} response is not UTF-8 text; use tcp_exchange_b64 for binary protocols")
++        })
++    }
++}
++
+ fn parse_url(value: &str) -> Result<Value, String> {
+     if value.len() > MAX_URL_BYTES {
+         return Err(format!(
+@@ -4165,6 +4419,132 @@ pub(crate) fn direct_external_builtin_with_context(
+             check_crypto_input("constant_time_equals", right)?;
+             Ok(Some(Value::Bool(constant_time_equals(left, right))))
+         }
++        "password_hash" => {
++            require_capability("crypto access")?;
++            if args.len() != 1 {
++                return Err(format!(
++                    "password_hash expects 1 argument, got {}",
++                    args.len()
++                ));
++            }
++            let Value::Text(password) = &args[0] else {
++                return Err("password_hash expects text".into());
++            };
++            Ok(Some(Value::Text(password_builtin::password_hash(
++                password,
++            )?)))
++        }
++        "password_verify" => {
++            require_capability("crypto access")?;
++            if args.len() != 2 {
++                return Err(format!(
++                    "password_verify expects 2 arguments, got {}",
++                    args.len()
++                ));
++            }
++            let Value::Text(password) = &args[0] else {
++                return Err("password_verify expects a text password".into());
++            };
++            let Value::Text(stored) = &args[1] else {
++                return Err("password_verify expects a text stored hash".into());
++            };
++            Ok(Some(Value::Bool(password_builtin::password_verify(
++                password, stored,
++            ))))
++        }
++        "password_needs_rehash" => {
++            require_capability("crypto access")?;
++            if args.len() != 1 {
++                return Err(format!(
++                    "password_needs_rehash expects 1 argument, got {}",
++                    args.len()
++                ));
++            }
++            let Value::Text(stored) = &args[0] else {
++                return Err("password_needs_rehash expects text".into());
++            };
++            Ok(Some(Value::Bool(password_builtin::password_needs_rehash(
++                stored,
++            ))))
++        }
++        "random_bytes" => {
++            require_capability("crypto access")?;
++            if args.len() != 1 {
++                return Err(format!(
++                    "random_bytes expects 1 argument, got {}",
++                    args.len()
++                ));
++            }
++            let count = match &args[0] {
++                Value::Number(value) if (1..=1024).contains(value) => *value as usize,
++                _ => return Err("random_bytes expects a count from 1 to 1024".into()),
++            };
++            // base64url text (no padding): session-id ready, URL-safe.
++            Ok(Some(Value::Text(
++                BASE64URL.encode(password_builtin::random_bytes(count)?),
++            )))
++        }
++        // Byte-list <-> base64 helpers: guest code has no bytes type, so
++        // binary protocol frames (Postgres/MySQL/MongoDB) are built as a
++        // list of byte numbers, encoded once, and sent via
++        // tcp_exchange_b64; responses decode back to byte numbers for
++        // length/type parsing in pure Zepa. Pure functions, no capability.
++        "base64_encode_bytes" => {
++            if args.len() != 1 {
++                return Err(format!(
++                    "base64_encode_bytes expects 1 argument, got {}",
++                    args.len()
++                ));
++            }
++            let Value::List(items) = &args[0] else {
++                return Err("base64_encode_bytes expects a list of byte numbers".into());
++            };
++            if items.len() > MAX_TCP_PAYLOAD_BYTES {
++                return Err(format!(
++                    "base64_encode_bytes input exceeds the {MAX_TCP_PAYLOAD_BYTES} byte limit"
++                ));
++            }
++            let mut bytes = Vec::with_capacity(items.len());
++            for item in items {
++                match item {
++                    Value::Number(value) if (0..=255).contains(value) => bytes.push(*value as u8),
++                    _ => {
++                        return Err("base64_encode_bytes expects byte numbers from 0 to 255".into())
++                    }
++                }
++            }
++            Ok(Some(Value::Text(BASE64.encode(bytes))))
++        }
++        "base64_decode_bytes" => {
++            if args.len() != 1 {
++                return Err(format!(
++                    "base64_decode_bytes expects 1 argument, got {}",
++                    args.len()
++                ));
++            }
++            let Value::Text(value) = &args[0] else {
++                return Err("base64_decode_bytes expects text".into());
++            };
++            if value.len() > MAX_TCP_PAYLOAD_BYTES * 4 / 3 + 4 {
++                return Err(format!(
++                    "base64_decode_bytes input exceeds the {MAX_TCP_PAYLOAD_BYTES} byte limit"
++                ));
++            }
++            let decoded = BASE64
++                .decode(value)
++                .map_err(|_| "base64_decode_bytes failed: invalid base64".to_string())?;
++            if BASE64.encode(&decoded) != *value {
++                return Err("base64_decode_bytes failed: non-canonical encoding".into());
++            }
++            Ok(Some(Value::List(
++                decoded
++                    .into_iter()
++                    .map(|byte| Value::Number(byte as i64))
++                    .collect(),
++            )))
++        }
++        "tcp_exchange" => Ok(Some(tcp_exchange_guest("tcp_exchange", args, false)?)),
++        "tcp_exchange_b64" => Ok(Some(tcp_exchange_guest("tcp_exchange_b64", args, true)?)),
+         "process_run" => Ok(Some(process_run(args)?)),
+         "http_get" => {
+             if args.len() != 1 {
+@@ -7018,9 +7398,9 @@ mod tests {
+         http_serve_on_listener, http_serve_once, http_serve_parse_options,
+         http_serve_with_context_mode, infer_runtime_substitution, json_to_value,
+         process_timeout_error, process_timeout_ms, require_capability_for_mode,
+-        validate_network_destination_for_mode, value_to_json, web_path_matches, web_query_params,
+-        web_route_path_is_valid, web_serve_on_listener, web_validate_route_table,
+-        web_validate_routes, MAX_HTTP_REQUEST_BYTES,
++        tcp_exchange_guest_mode, validate_network_destination_for_mode, value_to_json,
++        web_path_matches, web_query_params, web_route_path_is_valid, web_serve_on_listener,
++        web_validate_route_table, web_validate_routes, MAX_HTTP_REQUEST_BYTES,
+     };
+     use crate::ast::parse_program;
+     use crate::value::{MAX_RUNTIME_COLLECTION_ITEMS, MAX_RUNTIME_TEXT_BYTES};
+@@ -10362,4 +10742,406 @@ let routes = [{"method": "GET", "path": "/", "handler": "home"}, {"method": "GET
+         );
+         assert_eq!(vars.get("verified"), Some(&Value::Bool(true)));
+     }
++
++    fn crypto_bool(name: &str, args: &[Value]) -> bool {
++        match direct_external_builtin(name, args)
++            .expect("crypto builtin should succeed")
++            .expect("crypto builtin should be handled")
++        {
++            Value::Bool(value) => value,
++            other => panic!("{name} should return bool, got {other:?}"),
++        }
++    }
++
++    #[test]
++    fn password_hash_argon2id_phc_round_trip_and_rejections() {
++        let stored = crypto_text(
++            "password_hash",
++            &[Value::Text("correct horse battery staple".into())],
++        );
++        // PHC shape frozen by the web package (OWASP minimum params).
++        assert!(
++            stored.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"),
++            "{stored}"
++        );
++        assert!(crypto_bool(
++            "password_verify",
++            &[
++                Value::Text("correct horse battery staple".into()),
++                Value::Text(stored.clone())
++            ],
++        ));
++        // Wrong password, malformed stored value, tampered hash: false,
++        // never an error (login path must not leak which part failed).
++        assert!(!crypto_bool(
++            "password_verify",
++            &[
++                Value::Text("wrong password".into()),
++                Value::Text(stored.clone())
++            ],
++        ));
++        for malformed in [
++            "garbage",
++            "",
++            "$argon2id$v=19$m=19456,t=2,p=1$AAAA",
++            "$bcrypt$v=19$m=19456,t=2,p=1$AAAA$AAAA",
++            // Hostile params are capped before computing (no DoS).
++            "$argon2id$v=19$m=999999999,t=2,p=1$AAAA$AAAA",
++            "$argon2id$v=19$m=19456,t=999,p=1$AAAA$AAAA",
++        ] {
++            assert!(
++                !crypto_bool(
++                    "password_verify",
++                    &[
++                        Value::Text("correct horse battery staple".into()),
++                        Value::Text(malformed.into())
++                    ],
++                ),
++                "malformed stored hash must not verify: {malformed}"
++            );
++        }
++        let mut tampered = stored.clone();
++        tampered.replace_range(tampered.len() - 2.., "AA");
++        if tampered == stored {
++            tampered.replace_range(tampered.len() - 2.., "BB");
++        }
++        assert!(!crypto_bool(
++            "password_verify",
++            &[
++                Value::Text("correct horse battery staple".into()),
++                Value::Text(tampered)
++            ],
++        ));
++        // Random salt per hash; needs_rehash tracks the frozen params.
++        let again = crypto_text(
++            "password_hash",
++            &[Value::Text("correct horse battery staple".into())],
++        );
++        assert_ne!(stored, again);
++        assert!(!crypto_bool(
++            "password_needs_rehash",
++            &[Value::Text(stored)]
++        ));
++        for stale in [
++            "$argon2id$v=19$m=8192,t=1,p=1$AAAA$AAAA",
++            "$argon2id$v=16$m=19456,t=2,p=1$AAAA$AAAA",
++            "legacy-salt$deadbeef",
++            "garbage",
++        ] {
++            assert!(
++                crypto_bool("password_needs_rehash", &[Value::Text(stale.into())]),
++                "stale stored hash must need rehash: {stale}"
++            );
++        }
++        // Empty / oversized passwords and bad arity/types fail closed.
++        for args in [
++            vec![Value::Text(String::new())],
++            vec![Value::Text("x".repeat(1025))],
++            vec![Value::Number(1)],
++            vec![],
++        ] {
++            assert!(direct_external_builtin("password_hash", &args).is_err());
++        }
++        assert!(direct_external_builtin("password_verify", &[Value::Text("x".into())]).is_err());
++    }
++
++    #[test]
++    fn password_verify_reference_kat_phc_vector() {
++        // Reference Argon2id KAT vector (argon2 crate tests/kat.rs,
++        // password "password", salt "somesalt"): proves PHC interop
++        // with hashes produced outside this runtime.
++        let stored = "$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc";
++        assert!(crypto_bool(
++            "password_verify",
++            &[Value::Text("password".into()), Value::Text(stored.into())],
++        ));
++        assert!(!crypto_bool(
++            "password_verify",
++            &[Value::Text("passwore".into()), Value::Text(stored.into())],
++        ));
++    }
++
++    #[test]
++    fn random_bytes_base64url_length_and_validation() {
++        let one = crypto_text("random_bytes", &[Value::Number(32)]);
++        let two = crypto_text("random_bytes", &[Value::Number(32)]);
++        assert_eq!(one.len(), 43); // 32 bytes, base64url without padding
++        assert!(one
++            .chars()
++            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')));
++        assert_ne!(one, two);
++        assert_eq!(crypto_text("random_bytes", &[Value::Number(1)]).len(), 2);
++        for bad in [0, -1, 1025] {
++            assert!(direct_external_builtin("random_bytes", &[Value::Number(bad)]).is_err());
++        }
++        assert!(direct_external_builtin("random_bytes", &[Value::Text("32".into())]).is_err());
++    }
++
++    #[test]
++    fn password_and_random_run_from_guest_program() {
++        let program = parse_program(
++            "let stored: text = password_hash(\"s3cret pass\")\n\
++             let ok: bool = password_verify(\"s3cret pass\", stored)\n\
++             let bad: bool = password_verify(\"nope\", stored)\n\
++             let session: text = random_bytes(32)\n",
++        )
++        .expect("valid password guest program");
++        let mut vars = HashMap::<String, Value>::new();
++        let mut funcs = HashMap::<String, Rc<Function>>::new();
++        execute_ast_program(&program, &mut vars, &mut funcs, Path::new("."))
++            .expect("password guest program should execute");
++        assert_eq!(vars.get("ok"), Some(&Value::Bool(true)));
++        assert_eq!(vars.get("bad"), Some(&Value::Bool(false)));
++        match vars.get("session") {
++            Some(Value::Text(session)) => assert_eq!(session.len(), 43),
++            other => panic!("session id should be text, got {other:?}"),
++        }
++    }
++
++    fn tcp_options(pairs: &[(&str, Value)]) -> Value {
++        Value::Map(
++            pairs
++                .iter()
++                .map(|(key, value)| (key.to_string(), value.clone()))
++                .collect(),
++        )
++    }
++
++    /// Fake Redis (RESP2) proof: the server keeps the connection open
++    /// after replying, like real Redis, so the exchange must return on
++    /// the idle framing instead of waiting for EOF or the deadline.
++    #[test]
++    fn tcp_exchange_redis_resp_ping_and_pipelined_auth() {
++        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
++        let port = listener.local_addr().unwrap().port();
++        let server = thread::spawn(move || {
++            let (mut stream, _) = listener.accept().unwrap();
++            let mut request = [0_u8; 64];
++            let mut read = 0;
++            // AUTH + PING pipelined in one payload (one-shot framing).
++            let expected = b"*2\r\n$4\r\nAUTH\r\n$6\r\nsecret\r\n*1\r\n$4\r\nPING\r\n";
++            while read < expected.len() {
++                let count = stream.read(&mut request[read..]).unwrap();
++                assert!(count > 0, "client closed early");
++                read += count;
++            }
++            assert_eq!(&request[..read], expected);
++            stream.write_all(b"+OK\r\n+PONG\r\n").unwrap();
++            // Keep the connection open like Redis does.
++            thread::sleep(Duration::from_millis(600));
++        });
++        let started = std::time::Instant::now();
++        let response = direct_external_builtin(
++            "tcp_exchange",
++            &[
++                Value::Text("127.0.0.1".into()),
++                Value::Number(port as i64),
++                Value::Text("*2\r\n$4\r\nAUTH\r\n$6\r\nsecret\r\n*1\r\n$4\r\nPING\r\n".into()),
++                tcp_options(&[
++                    ("timeout_ms", Value::Number(5000)),
++                    ("idle_timeout_ms", Value::Number(50)),
++                ]),
++            ],
++        )
++        .expect("tcp_exchange should succeed")
++        .expect("tcp_exchange should be handled");
++        assert_eq!(response, Value::Text("+OK\r\n+PONG\r\n".into()));
++        assert!(
++            started.elapsed() < Duration::from_millis(500),
++            "idle framing must not wait for EOF/deadline: {:?}",
++            started.elapsed()
++        );
++        server.join().unwrap();
++    }
++
++    #[test]
++    fn tcp_exchange_b64_binary_round_trip_and_text_rejection() {
++        // Binary frame with NUL / 0xFF bytes: the Postgres/MySQL/MongoDB
++        // base64 convention. The server echoes the exact frame back.
++        let frame: Vec<u8> = vec![0x00, 0x00, 0x00, 0x08, 0x04, 0xd2, 0x16, 0x2f, 0xff, 0x00];
++        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
++        let port = listener.local_addr().unwrap().port();
++        let expected = frame.clone();
++        let server = thread::spawn(move || {
++            // 1) b64 exchange: exact binary frame echoed back.
++            let (mut stream, _) = listener.accept().unwrap();
++            let mut request = vec![0_u8; expected.len()];
++            stream.read_exact(&mut request).unwrap();
++            assert_eq!(request, expected);
++            stream.write_all(&expected).unwrap();
++            // 2) text exchange: same binary reply, client must refuse it.
++            let (mut stream, _) = listener.accept().unwrap();
++            let mut request = [0_u8; 4];
++            stream.read_exact(&mut request).unwrap();
++            assert_eq!(&request, b"ping");
++            stream.write_all(&expected).unwrap();
++        });
++        let payload_b64 = base64::engine::general_purpose::STANDARD.encode(&frame);
++        let response = direct_external_builtin(
++            "tcp_exchange_b64",
++            &[
++                Value::Text("127.0.0.1".into()),
++                Value::Number(port as i64),
++                Value::Text(payload_b64.clone()),
++                tcp_options(&[("expect_bytes", Value::Number(frame.len() as i64))]),
++            ],
++        )
++        .expect("tcp_exchange_b64 should succeed")
++        .expect("tcp_exchange_b64 should be handled");
++        assert_eq!(response, Value::Text(payload_b64));
++        // The text variant refuses non-UTF-8 responses and points at b64.
++        let error = direct_external_builtin(
++            "tcp_exchange",
++            &[
++                Value::Text("127.0.0.1".into()),
++                Value::Number(port as i64),
++                Value::Text("ping".into()),
++                tcp_options(&[("expect_bytes", Value::Number(frame.len() as i64))]),
++            ],
++        )
++        .expect_err("binary response must not decode as text");
++        assert!(error.contains("tcp_exchange_b64"), "{error}");
++        server.join().unwrap();
++    }
++
++    #[test]
++    fn tcp_exchange_bounds_validation_and_untrusted_denial() {
++        // Untrusted mode denies before any socket work.
++        let denied = tcp_exchange_guest_mode(
++            "tcp_exchange",
++            &[
++                Value::Text("127.0.0.1".into()),
++                Value::Number(6379),
++                Value::Text("PING\r\n".into()),
++            ],
++            false,
++            true,
++        )
++        .expect_err("untrusted tcp_exchange must be denied");
++        assert!(denied.contains("network access is disabled"), "{denied}");
++        assert!(require_capability_for_mode("crypto access", true)
++            .expect_err("untrusted crypto must be denied")
++            .contains("crypto access is disabled"));
++
++        // Validation: bad port, scheme host, unknown/invalid options,
++        // non-canonical base64 — all errors, no connection attempted.
++        for args in [
++            vec![
++                Value::Text("127.0.0.1".into()),
++                Value::Number(0),
++                Value::Text("x".into()),
++            ],
++            vec![
++                Value::Text("redis://127.0.0.1".into()),
++                Value::Number(6379),
++                Value::Text("x".into()),
++            ],
++            vec![
++                Value::Text("127.0.0.1".into()),
++                Value::Number(6379),
++                Value::Text("x".into()),
++                tcp_options(&[("bogus", Value::Number(1))]),
++            ],
++            vec![
++                Value::Text("127.0.0.1".into()),
++                Value::Number(6379),
++                Value::Text("x".into()),
++                tcp_options(&[("timeout_ms", Value::Number(50))]),
++            ],
++            vec![
++                Value::Text("127.0.0.1".into()),
++                Value::Number(6379),
++                Value::Text("x".into()),
++                tcp_options(&[
++                    ("max_bytes", Value::Number(4)),
++                    ("expect_bytes", Value::Number(8)),
++                ]),
++            ],
++        ] {
++            assert!(
++                direct_external_builtin("tcp_exchange", &args).is_err(),
++                "tcp_exchange must reject {args:?}"
++            );
++        }
++        assert!(direct_external_builtin(
++            "tcp_exchange_b64",
++            &[
++                Value::Text("127.0.0.1".into()),
++                Value::Number(6379),
++                Value::Text("QR".into()), // non-canonical / unpadded
++            ],
++        )
++        .is_err());
++
++        // Oversized response and silent-peer deadline are hard errors.
++        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
++        let port = listener.local_addr().unwrap().port();
++        let server = thread::spawn(move || {
++            let (mut stream, _) = listener.accept().unwrap();
++            stream.write_all(b"0123456789").unwrap();
++            thread::sleep(Duration::from_millis(300));
++            let (mut stream, _) = listener.accept().unwrap();
++            thread::sleep(Duration::from_millis(600));
++            let _ = stream.write_all(b"late");
++        });
++        let oversized = direct_external_builtin(
++            "tcp_exchange",
++            &[
++                Value::Text("127.0.0.1".into()),
++                Value::Number(port as i64),
++                Value::Text(String::new()),
++                tcp_options(&[("max_bytes", Value::Number(4))]),
++            ],
++        )
++        .expect_err("oversized response must fail");
++        assert!(oversized.contains("exceeds 4 byte limit"), "{oversized}");
++        let timed_out = direct_external_builtin(
++            "tcp_exchange",
++            &[
++                Value::Text("127.0.0.1".into()),
++                Value::Number(port as i64),
++                Value::Text(String::new()),
++                tcp_options(&[("timeout_ms", Value::Number(200))]),
++            ],
++        )
++        .expect_err("silent peer must hit the deadline");
++        assert!(timed_out.contains("deadline"), "{timed_out}");
++        server.join().unwrap();
++    }
++
++    #[test]
++    fn base64_byte_list_helpers_round_trip_binary_frames() {
++        // Postgres SSLRequest frame shape: length + magic, with NULs.
++        let frame = Value::List(
++            [0, 0, 0, 8, 4, 210, 22, 47, 255]
++                .into_iter()
++                .map(Value::Number)
++                .collect(),
++        );
++        let encoded = crypto_text("base64_encode_bytes", &[frame]);
++        assert_eq!(encoded, "AAAACATSFi//");
++        let decoded = direct_external_builtin("base64_decode_bytes", &[Value::Text(encoded)])
++            .expect("base64_decode_bytes should succeed")
++            .expect("base64_decode_bytes should be handled");
++        assert_eq!(
++            decoded,
++            Value::List(
++                [0, 0, 0, 8, 4, 210, 22, 47, 255]
++                    .into_iter()
++                    .map(Value::Number)
++                    .collect()
++            )
++        );
++        for bad in [
++            Value::List(vec![Value::Number(256)]),
++            Value::List(vec![Value::Number(-1)]),
++            Value::List(vec![Value::Text("x".into())]),
++            Value::Text("not-a-list".into()),
++        ] {
++            assert!(direct_external_builtin("base64_encode_bytes", &[bad]).is_err());
++        }
++        assert!(
++            direct_external_builtin("base64_decode_bytes", &[Value::Text("QR".into())]).is_err()
++        );
++    }
+ }
+diff --git a/native/src/project.rs b/native/src/project.rs
+index 30d2bea1..d7157190 100644
+--- a/native/src/project.rs
++++ b/native/src/project.rs
+@@ -3959,6 +3959,8 @@ pub(crate) const PUBLISH_CAPABILITY_BUILTINS: &[(&str, &[&str])] = &[
+             "web_serve",
+             "http_serve",
+             "http_serve_options",
++            "tcp_exchange",
++            "tcp_exchange_b64",
+         ],
+     ),
+     (
+diff --git a/native/src/stdlib_catalog.rs b/native/src/stdlib_catalog.rs
+index ae3abd53..eac635ae 100644
+--- a/native/src/stdlib_catalog.rs
++++ b/native/src/stdlib_catalog.rs
+@@ -164,6 +164,9 @@ macro_rules! stable_domain {
+     ("web", $input_limit:literal, $output_limit:literal, $timeout:literal) => {
+         stable_domain!(@build "web", $input_limit, $output_limit, $timeout, DeterminismClass::Pure)
+     };
++    ("crypto", $input_limit:literal, $output_limit:literal, $timeout:literal) => {
++        stable_domain!(@build "crypto", $input_limit, $output_limit, $timeout, DeterminismClass::RuntimeDependent)
++    };
+     (@build $domain:literal, $input_limit:literal, $output_limit:literal, $timeout:literal, $determinism:expr) => {
+         PublicDomainPolicy {
+             domain: $domain,
+@@ -264,6 +267,12 @@ pub(crate) const PUBLIC_DOMAINS: &[PublicDomainPolicy] = &[
+         "typed Result value with bounded error map",
+         "not applicable"
+     ),
++    stable_domain!(
++        "crypto",
++        "password 1..=1024 bytes; random_bytes count 1..=1024",
++        "argon2id PHC text; base64url text",
++        "argon2id m=19456 KiB, t=2, p=1; verify params capped"
++    ),
+ ];
+ 
+ macro_rules! stable_builtin {
+@@ -385,6 +394,9 @@ macro_rules! stable_builtin {
+     ($name:literal, "web") => {
+         stable_builtin!($name, "web", DeterminismClass::Pure)
+     };
++    ($name:literal, "crypto") => {
++        stable_builtin!($name, "crypto", DeterminismClass::RuntimeDependent)
++    };
+     ($name:literal, $domain:literal, $determinism:expr) => {
+         PublicBuiltin {
+             name: $name,
+@@ -482,6 +494,22 @@ pub(crate) const PUBLIC_BUILTINS: &[PublicBuiltin] = &[
+     stable_builtin!("web_serve", "network"),
+     stable_builtin!("http_serve", "network"),
+     stable_builtin!("http_serve_options", "network"),
++    stable_builtin!("base64_encode_bytes", "text"),
++    stable_builtin!("base64_decode_bytes", "text"),
++    stable_builtin!("tcp_exchange", "network"),
++    stable_builtin!("tcp_exchange_b64", "network"),
++    stable_builtin!("password_hash", "crypto"),
++    stable_builtin!(
++        "password_verify",
++        "crypto",
++        DeterminismClass::InputDeterministic
++    ),
++    stable_builtin!(
++        "password_needs_rehash",
++        "crypto",
++        DeterminismClass::InputDeterministic
++    ),
++    stable_builtin!("random_bytes", "crypto"),
+     stable_builtin!("process_run", "process"),
+ ];
+ 
+@@ -502,7 +530,9 @@ mod tests {
+         match domain {
+             "text" | "math" | "collections" | "json" | "web" => DeterminismClass::Pure,
+             "filesystem" | "logging" | "network" | "process" => DeterminismClass::ExternalIo,
+-            "system" | "time" | "runtime" | "async" => DeterminismClass::RuntimeDependent,
++            "system" | "time" | "runtime" | "async" | "crypto" => {
++                DeterminismClass::RuntimeDependent
++            }
+             _ => DeterminismClass::InputDeterministic,
+         }
+     }
+@@ -514,6 +544,7 @@ mod tests {
+                 DeterminismClass::InputDeterministic
+             }
+             "log_record" | "log_json" => DeterminismClass::Pure,
++            "password_verify" | "password_needs_rehash" => DeterminismClass::InputDeterministic,
+             "env" | "has_env" | "env_get" | "config_dir" | "config_path" | "stdin_read_line"
+             | "stdin_read_exact" | "stdout_write" | "stdout_flush" => DeterminismClass::ExternalIo,
+             _ => expected_determinism(domain),
+@@ -523,7 +554,7 @@ mod tests {
+     #[test]
+     fn standard_library_catalog_metadata_is_complete_and_unique() {
+         assert_eq!(CATALOG_SCHEMA_VERSION, 2);
+-        assert_eq!(PUBLIC_DOMAINS.len(), 13);
++        assert_eq!(PUBLIC_DOMAINS.len(), 14);
+         let domains = PUBLIC_DOMAINS
+             .iter()
+             .map(|policy| policy.domain)
+@@ -645,6 +676,7 @@ mod tests {
+                 "network",
+                 "process",
+                 "web",
++                "crypto",
+             ]
+         );
+         assert_ne!(
+diff --git a/vscode-extension/syntaxes/zepa.tmLanguage.json b/vscode-extension/syntaxes/zepa.tmLanguage.json
+index 0cbdc73f..08c92674 100644
+--- a/vscode-extension/syntaxes/zepa.tmLanguage.json
++++ b/vscode-extension/syntaxes/zepa.tmLanguage.json
+@@ -36,7 +36,7 @@
+     },
+     "builtins": {
+       "patterns": [
+-        {"match": "\\b(?:len|str|type|memory_stats|assert|upper|lower|trim|split|join|contains|replace|abs|min|max|pow|sqrt|sum|range|keys|entries|enumerate|count|reverse|sort|read_text|write_text|read_lines|write_lines|list_dir|file_metadata|atomic_write|json|from_json|from_json_typed|char_at|substring|codepoints|path_join|now|sleep|utc_now|duration_parts|duration_between|spawn|task_join|task_is_ready|task_cancel|task_join_timeout|async_capabilities|log_record|log_json|env|has_env|env_get|config_dir|config_path|stdin_read_line|stdin_read_exact|stdout_write|stdout_flush|basename|dirname|url_parse|url_encode|url_decode|http_get|http_request|http_serve_once|web_static|web_static_spa|web_validate_request|web_serve|http_serve|http_serve_options|process_run)(?=\\s*\\()", "name": "support.function.builtin.zepa"}
++        {"match": "\\b(?:len|str|type|memory_stats|assert|upper|lower|trim|split|join|contains|replace|abs|min|max|pow|sqrt|sum|range|keys|entries|enumerate|count|reverse|sort|read_text|write_text|read_lines|write_lines|list_dir|file_metadata|atomic_write|json|from_json|from_json_typed|char_at|substring|codepoints|path_join|now|sleep|utc_now|duration_parts|duration_between|spawn|task_join|task_is_ready|task_cancel|task_join_timeout|async_capabilities|log_record|log_json|env|has_env|env_get|config_dir|config_path|stdin_read_line|stdin_read_exact|stdout_write|stdout_flush|basename|dirname|url_parse|url_encode|url_decode|http_get|http_request|http_serve_once|web_static|web_static_spa|web_validate_request|web_serve|http_serve|http_serve_options|base64_encode_bytes|base64_decode_bytes|tcp_exchange|tcp_exchange_b64|password_hash|password_verify|password_needs_rehash|random_bytes|process_run)(?=\\s*\\()", "name": "support.function.builtin.zepa"}
+       ]
+     },
+     "functions": {
