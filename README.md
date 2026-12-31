@@ -148,7 +148,7 @@ The published SDKs (v0.3.0) wrap the `zepa` CLI — install the CLI first; the S
 
 SDK source and releases: [ZepaLang-Dev/zepa-sdk](https://github.com/ZepaLang-Dev/zepa-sdk).
 
-AI agent tooling: [ZepaLang-Dev/zepa-skills](https://github.com/ZepaLang-Dev/zepa-skills) — Agent Skills + MCP server for Claude Code, Codex, and Cursor (v0.2.0).
+AI agent tooling: [ZepaLang-Dev/zepa-skills](https://github.com/ZepaLang-Dev/zepa-skills) — Agent Skills + MCP server for Claude Code, Codex, and Cursor (v0.3.0).
 
 ## Documentation
 
