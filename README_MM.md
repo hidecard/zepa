@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/hidecard/zepa/actions/workflows/ci.yml/badge.svg)](https://github.com/hidecard/zepa/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/hidecard/zepa)](https://github.com/hidecard/zepa/releases/latest) [![License](https://img.shields.io/github/license/hidecard/zepa)](LICENSE) [![Docs](https://img.shields.io/badge/docs-EN%20%2F%20MM-blue)](https://zepalang-dev.github.io/Zepa-Docs/) [![Studio](https://img.shields.io/badge/try-Zepa%20Studio-purple)](https://zepalang-dev.github.io/zepa-studio/) [![npm](https://img.shields.io/npm/v/%40zepalang%2Fsdk?label=%40zepalang%2Fsdk)](https://www.npmjs.com/package/@zepalang/sdk) [![PyPI](https://img.shields.io/pypi/v/zepa-sdk)](https://pypi.org/project/zepa-sdk/) [![crates.io](https://img.shields.io/crates/v/zepa-sdk)](https://crates.io/crates/zepa-sdk) [![VS Code](https://img.shields.io/badge/VS%20Code-extension-blue)](https://marketplace.visualstudio.com/items?itemName=Arkaryan.zaplang-support)
 
-[English](README.md) · **မြန်မာ** · [Documentation hub (EN)](docs/DOCUMENTATION_NAVIGATION_EN.md) · [Documentation hub (MM)](docs/DOCUMENTATION_NAVIGATION_MM.md) · [Language guide](docs/LEARN_ZEPA_MM.md) · [Roadmap](docs/ROADMAP.md) · [Contributors](docs/CONTRIBUTORS.md)
+[English](README.md) · **မြန်မာ** · [Documentation hub (EN)](docs/DOCUMENTATION_NAVIGATION_EN.md) · [Documentation hub (MM)](docs/DOCUMENTATION_NAVIGATION_MM.md) · [Language guide](docs/LEARN_ZEPA_MM.md) · [Roadmap](docs/ROADMAP.md) · [Roadmap board](https://github.com/users/hidecard/projects/6) · [Contributors](docs/CONTRIBUTORS.md)
 
 > **ကြေညာချက်:** [v2.14.0 release notes](https://github.com/hidecard/zepa/releases/tag/v2.14.0) · [Discussion #28](https://github.com/hidecard/zepa/discussions/28)
 
@@ -142,7 +142,7 @@ Package guide: [docs/PACKAGE_EN.md](docs/PACKAGE_EN.md) · [docs/PACKAGE_MM.md](
 
 ## SDKs and editor
 
-SDKs (v0.2.0) များသည် `zepa` CLI ကို wrap လုပ်ထားသည် — CLI ကို အရင် install လုပ်ပါ။ SDKs များတွင် binary မပါပါ။
+SDKs (v0.3.0) များသည် `zepa` CLI ကို wrap လုပ်ထားသည် — CLI ကို အရင် install လုပ်ပါ။ SDKs များတွင် binary မပါပါ။
 
 | Ecosystem | Install |
 | --- | --- |
@@ -153,6 +153,8 @@ SDKs (v0.2.0) များသည် `zepa` CLI ကို wrap လုပ်ထာ
 | Browser | [Zepa Studio](https://zepalang-dev.github.io/zepa-studio/) |
 
 SDK source နှင့် releases: [ZepaLang-Dev/zepa-sdk](https://github.com/ZepaLang-Dev/zepa-sdk)။
+
+AI agent tooling: [ZepaLang-Dev/zepa-skills](https://github.com/ZepaLang-Dev/zepa-skills) — Claude Code, Codex, Cursor အတွက် Agent Skills + MCP server (v0.2.0)။
 
 ## Documentation
 
@@ -200,6 +202,7 @@ Zepa ကို တည်ဆောက်သူ အားလုံးကို က
 - မေးခွန်းများနှင့် အကြံများ: [GitHub Discussions](https://github.com/hidecard/zepa/discussions)
 - Bugs နှင့် feature requests: [GitHub Issues](https://github.com/hidecard/zepa/issues)
 - ကြေညာချက်များ: [Discussions](https://github.com/hidecard/zepa/discussions/categories/announcements)
+- Roadmap board (Now / Next / Later / Done): [Zepa Roadmap](https://github.com/users/hidecard/projects/6)
 - Browser တွင် Zepa စမ်းရန်: [Zepa Studio](https://zepalang-dev.github.io/zepa-studio/)
 
 ## License
