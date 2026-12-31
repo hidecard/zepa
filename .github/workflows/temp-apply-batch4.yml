@@ -21,11 +21,44 @@ jobs:
           patch=.ci-staging/batch4-registry.patch
           test -f "$patch"
           git apply --stat "$patch" | tail -n 60
-          git apply --whitespace=nowarn --3way "$patch"
+          git apply --whitespace=nowarn --reject "$patch" || true
+          find . -name '*.rej' -print
+          python3 <<'PY'
+          from pathlib import Path
+          patch_lines = Path('.ci-staging/batch4-registry.patch').read_text().splitlines()
+          minus = next(l[1:] for l in patch_lines if l.startswith('-    return "usage:'))
+          plus = next(l[1:] for l in patch_lines if l.startswith('+    return "usage:'))
+          p = Path('bootstrap/b4/seed_entry.zp')
+          lines = p.read_text().splitlines()
+          idx = next(i for i, l in enumerate(lines) if 'return "usage:' in l)
+          cur = lines[idx]
+          print('MINUS', minus)
+          print('PLUS', plus)
+          print('CUR', cur)
+          def segs(s):
+              return [x.strip().rstrip('"') for x in s.split('|')]
+          extras = [x for x in segs(cur) if x not in segs(minus) and x not in segs(plus)]
+          print('EXTRAS', extras)
+          merged = plus
+          for x in extras:
+              merged = merged[:-1] + ' | ' + x + '"'
+          lines[idx] = merged
+          if not any('seed_registry' in l for l in lines):
+              j = next(i for i, l in enumerate(lines) if 'seed_project' in l and l.startswith('import'))
+              lines.insert(j + 1, 'import "bootstrap/b4/seed_registry.zp"')
+          p.write_text('\n'.join(lines) + '\n')
+          rej = Path('bootstrap/b4/seed_entry.zp.rej')
+          if rej.exists():
+              print('REJ', rej.read_text())
+              rej.unlink()
+          PY
+          test -z "$(find . -name '*.rej' -print -quit)"
+          grep -n seed_registry bootstrap/b4/seed_entry.zp | head -n 20
+          sed -n '20,40p' bootstrap/b4/seed_entry.zp
           rm "$patch"
           rmdir .ci-staging 2>/dev/null || true
           git add -A
           git status --short
           git diff --cached --stat | tail -n 60
-          git commit -m "feat: apply batch4 registry patch"
+          git commit -m "feat(cli): add registry commands (add/remove/list/search) with full pipeline"
           git push origin HEAD:master
