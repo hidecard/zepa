@@ -3997,6 +3997,16 @@ pub(crate) const PUBLISH_CAPABILITY_BUILTINS: &[(&str, &[&str])] = &[
             "db_close",
         ],
     ),
+    (
+        "crypto",
+        &[
+            "sha256_b64",
+            "hmac_sha256_b64",
+            "pbkdf2_hmac_sha256_b64",
+            "sha1_b64",
+            "xor_bytes_b64",
+        ],
+    ),
     ("process", &["run_command", "spawn_process"]),
     (
         "stdio",

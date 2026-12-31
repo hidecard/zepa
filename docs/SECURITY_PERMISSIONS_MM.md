@@ -15,7 +15,7 @@ runtime က default အားဖြင့် ပိတ်ထားသည်:
 | stdio access | `stdin_read_line`, `stdin_read_exact`, `stdout_write`, `stdout_flush` | `stdio access is disabled in untrusted mode…` |
 | process execution | `process_run` | `process execution is disabled in untrusted mode…` |
 | network access | `http_get`, `http_request`, `http_serve_once`, `web_serve`, `http_serve`, `http_serve_options`, `tcp_exchange`, `tcp_exchange_b64`, `tcp_open`, `tcp_send`, `tcp_send_b64`, `tcp_recv`, `tcp_recv_b64`, `tcp_close` | `network access is disabled in untrusted mode…` |
-| crypto access | `password_hash`, `password_verify`, `password_needs_rehash`, `random_bytes` | `crypto access is disabled in untrusted mode…` |
+| crypto access | `password_hash`, `password_verify`, `password_needs_rehash`, `random_bytes`, `sha256_b64`, `hmac_sha256_b64`, `pbkdf2_hmac_sha256_b64`, `sha1_b64`, `xor_bytes_b64` | `crypto access is disabled in untrusted mode…` |
 | local registry source | install မှာ `file://` index | `local registry sources are disabled in untrusted mode…` |
 
 Pure computation (arithmetic, collections, JSON, sorting) က ဆက်သုံးလို့

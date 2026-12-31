@@ -3476,17 +3476,12 @@ fn sha256_hex(text: &str) -> Result<String, String> {
 /// HMAC-SHA-256 (RFC 2104) over the vetted `sha2` primitive. The guest
 /// value model has no bytes type, so key and message are UTF-8 text and
 /// callers receive hex or base64url text; raw key bytes cannot be passed.
-fn hmac_sha256_bytes(key: &str, message: &str) -> Result<[u8; 32], String> {
-    check_crypto_input("hmac_sha256 key", key)?;
-    check_crypto_input("hmac_sha256 message", message)?;
-    if key.is_empty() {
-        return Err("hmac_sha256 expects a non-empty key".into());
-    }
+fn hmac_sha256_raw(key: &[u8], message: &[u8]) -> [u8; 32] {
     let mut key_block = [0_u8; SHA256_BLOCK_BYTES];
     if key.len() > SHA256_BLOCK_BYTES {
-        key_block[..32].copy_from_slice(&Sha256::digest(key.as_bytes()));
+        key_block[..32].copy_from_slice(&Sha256::digest(key));
     } else {
-        key_block[..key.len()].copy_from_slice(key.as_bytes());
+        key_block[..key.len()].copy_from_slice(key);
     }
     let mut inner_pad = [0_u8; SHA256_BLOCK_BYTES];
     let mut outer_pad = [0_u8; SHA256_BLOCK_BYTES];
@@ -3496,11 +3491,198 @@ fn hmac_sha256_bytes(key: &str, message: &str) -> Result<[u8; 32], String> {
     }
     let mut inner = Sha256::new();
     inner.update(inner_pad);
-    inner.update(message.as_bytes());
+    inner.update(message);
     let mut outer = Sha256::new();
     outer.update(outer_pad);
     outer.update(inner.finalize());
-    Ok(outer.finalize().into())
+    outer.finalize().into()
+}
+
+fn hmac_sha256_bytes(key: &str, message: &str) -> Result<[u8; 32], String> {
+    check_crypto_input("hmac_sha256 key", key)?;
+    check_crypto_input("hmac_sha256 message", message)?;
+    if key.is_empty() {
+        return Err("hmac_sha256 expects a non-empty key".into());
+    }
+    Ok(hmac_sha256_raw(key.as_bytes(), message.as_bytes()))
+}
+
+/// Binary crypto helpers for database auth (SCRAM-SHA-256 for
+/// Postgres/MongoDB, MySQL `caching_sha2_password` fast path and
+/// legacy `mysql_native_password`). Guest values have no bytes type,
+/// so every binary input/output is standard base64, padded, one
+/// canonical spelling — the same convention as `tcp_recv_b64` /
+/// `base64_encode_bytes`. All four require the "crypto access"
+/// capability (PBKDF2 is a CPU surface; the set is gated together so
+/// publish/registry scans flag packages that do auth crypto), so
+/// untrusted and no-host/WASM builds fail closed. Errors never echo
+/// input bytes. `xor_bytes_b64` covers the equal-length digest XOR
+/// every auth scramble needs (SCRAM proof, MySQL tokens): the guest
+/// language has no bitwise operators, so byte-list arithmetic would
+/// be the only pure-Zepa route.
+///
+/// Bounds: decoded inputs share the 8 MiB crypto ceiling (checked on
+/// the base64 text before decoding, so allocation is bounded);
+/// PBKDF2 password 0..=1024 bytes (empty is a valid SCRAM password),
+/// salt 1..=1024 decoded bytes, iterations 1..=1000000 (Postgres
+/// default 4096, MongoDB default 10000, OWASP PBKDF2-HMAC-SHA256
+/// guidance 600000 — the cap covers all three with headroom while a
+/// hostile server-supplied iteration count cannot hang the client;
+/// packages should apply a lower floor/ceiling policy of their own).
+/// Derived-key length is fixed at 32 bytes, the SCRAM-SHA-256 size;
+/// there is deliberately no dkLen parameter to misuse.
+const MAX_PBKDF2_PASSWORD_BYTES: usize = 1024;
+const MAX_PBKDF2_SALT_BYTES: usize = 1024;
+const MAX_PBKDF2_ITERATIONS: i64 = 1_000_000;
+
+fn decode_b64_canonical(name: &str, value: &str) -> Result<Vec<u8>, String> {
+    check_crypto_input(name, value)?;
+    let decoded = BASE64
+        .decode(value)
+        .map_err(|_| format!("{name} failed: invalid base64"))?;
+    if BASE64.encode(&decoded) != value {
+        return Err(format!("{name} failed: non-canonical encoding"));
+    }
+    Ok(decoded)
+}
+
+fn sha256_b64(data_b64: &str) -> Result<String, String> {
+    let data = decode_b64_canonical("sha256_b64", data_b64)?;
+    Ok(BASE64.encode(Sha256::digest(&data)))
+}
+
+fn hmac_sha256_b64(key_b64: &str, message_b64: &str) -> Result<String, String> {
+    let key = decode_b64_canonical("hmac_sha256_b64 key", key_b64)?;
+    if key.is_empty() {
+        return Err("hmac_sha256_b64 expects a non-empty key".into());
+    }
+    let message = decode_b64_canonical("hmac_sha256_b64 message", message_b64)?;
+    Ok(BASE64.encode(hmac_sha256_raw(&key, &message)))
+}
+
+/// PBKDF2-HMAC-SHA256 (RFC 8018) with dkLen fixed at 32 = one block:
+/// U1 = HMAC(password, salt || INT32_BE(1)), Uc = HMAC(password,
+/// Uc-1), result = U1 xor ... xor U_iterations.
+fn pbkdf2_hmac_sha256_b64(
+    password: &str,
+    salt_b64: &str,
+    iterations: i64,
+) -> Result<String, String> {
+    if password.len() > MAX_PBKDF2_PASSWORD_BYTES {
+        return Err(format!(
+            "pbkdf2_hmac_sha256_b64 expects a password of at most {MAX_PBKDF2_PASSWORD_BYTES} bytes"
+        ));
+    }
+    if !(1..=MAX_PBKDF2_ITERATIONS).contains(&iterations) {
+        return Err(format!(
+            "pbkdf2_hmac_sha256_b64 expects iterations from 1 to {MAX_PBKDF2_ITERATIONS}"
+        ));
+    }
+    let salt = decode_b64_canonical("pbkdf2_hmac_sha256_b64 salt", salt_b64)?;
+    if salt.is_empty() || salt.len() > MAX_PBKDF2_SALT_BYTES {
+        return Err(format!(
+            "pbkdf2_hmac_sha256_b64 expects a salt of 1 to {MAX_PBKDF2_SALT_BYTES} bytes"
+        ));
+    }
+    let mut first_message = Vec::with_capacity(salt.len() + 4);
+    first_message.extend_from_slice(&salt);
+    first_message.extend_from_slice(&1_u32.to_be_bytes());
+    let mut u = hmac_sha256_raw(password.as_bytes(), &first_message);
+    let mut result = u;
+    for _ in 1..iterations {
+        u = hmac_sha256_raw(password.as_bytes(), &u);
+        for index in 0..32 {
+            result[index] ^= u[index];
+        }
+    }
+    Ok(BASE64.encode(result))
+}
+
+/// SHA-1 (FIPS 180-1), LEGACY ONLY: it exists solely so a MySQL
+/// package can compute the `mysql_native_password` scramble
+/// (SHA1(password) xor SHA1(salt || SHA1(SHA1(password)))). SHA-1 is
+/// collision-broken; never use it for new signatures, integrity, or
+/// password storage (`password_hash` is argon2id). MongoDB
+/// SCRAM-SHA-1 is deliberately NOT supported (no HMAC-SHA1/PBKDF2-
+/// SHA1 helpers): packages must require SCRAM-SHA-256. Implemented
+/// in-tree (~60 lines, RFC 3174 vectors in tests) rather than adding
+/// a crate dependency for a legacy-only algorithm; the input is
+/// already materialized under the 8 MiB crypto ceiling, so no
+/// streaming state is needed.
+fn sha1_digest(data: &[u8]) -> [u8; 20] {
+    let mut state: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut padded = Vec::with_capacity(data.len() + 72);
+    padded.extend_from_slice(data);
+    padded.push(0x80);
+    while padded.len() % 64 != 56 {
+        padded.push(0);
+    }
+    padded.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in padded.chunks_exact(64) {
+        let mut w = [0_u32; 80];
+        for index in 0..16 {
+            w[index] = u32::from_be_bytes([
+                chunk[index * 4],
+                chunk[index * 4 + 1],
+                chunk[index * 4 + 2],
+                chunk[index * 4 + 3],
+            ]);
+        }
+        for index in 16..80 {
+            w[index] = (w[index - 3] ^ w[index - 8] ^ w[index - 14] ^ w[index - 16]).rotate_left(1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e) =
+            (state[0], state[1], state[2], state[3], state[4]);
+        for (index, word) in w.iter().enumerate() {
+            let (f, k) = match index {
+                0..=19 => ((b & c) | ((!b) & d), 0x5A827999_u32),
+                20..=39 => (b ^ c ^ d, 0x6ED9EBA1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
+                _ => (b ^ c ^ d, 0xCA62C1D6),
+            };
+            let temp = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(*word);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        state[0] = state[0].wrapping_add(a);
+        state[1] = state[1].wrapping_add(b);
+        state[2] = state[2].wrapping_add(c);
+        state[3] = state[3].wrapping_add(d);
+        state[4] = state[4].wrapping_add(e);
+    }
+    let mut output = [0_u8; 20];
+    for (index, word) in state.iter().enumerate() {
+        output[index * 4..index * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    output
+}
+
+fn xor_bytes_b64(left_b64: &str, right_b64: &str) -> Result<String, String> {
+    let left = decode_b64_canonical("xor_bytes_b64 left", left_b64)?;
+    let right = decode_b64_canonical("xor_bytes_b64 right", right_b64)?;
+    if left.len() != right.len() {
+        return Err("xor_bytes_b64 expects equal-length inputs".into());
+    }
+    let output: Vec<u8> = left
+        .iter()
+        .zip(right.iter())
+        .map(|(left, right)| left ^ right)
+        .collect();
+    Ok(BASE64.encode(output))
+}
+
+fn sha1_b64(data_b64: &str) -> Result<String, String> {
+    let data = decode_b64_canonical("sha1_b64", data_b64)?;
+    Ok(BASE64.encode(sha1_digest(&data)))
 }
 
 fn base64url_decode_text(value: &str) -> Result<String, String> {
@@ -4325,6 +4507,81 @@ pub(crate) fn direct_external_builtin_with_context(
             Ok(Some(Value::Text(
                 BASE64URL.encode(hmac_sha256_bytes(key, message)?),
             )))
+        }
+        "sha256_b64" => {
+            require_capability("crypto access")?;
+            if args.len() != 1 {
+                return Err(format!("sha256_b64 expects 1 argument, got {}", args.len()));
+            }
+            let Value::Text(value) = &args[0] else {
+                return Err("sha256_b64 expects base64 text".into());
+            };
+            Ok(Some(Value::Text(sha256_b64(value)?)))
+        }
+        "hmac_sha256_b64" => {
+            require_capability("crypto access")?;
+            if args.len() != 2 {
+                return Err(format!(
+                    "hmac_sha256_b64 expects 2 arguments, got {}",
+                    args.len()
+                ));
+            }
+            let Value::Text(key) = &args[0] else {
+                return Err("hmac_sha256_b64 expects a base64 text key".into());
+            };
+            let Value::Text(message) = &args[1] else {
+                return Err("hmac_sha256_b64 expects a base64 text message".into());
+            };
+            Ok(Some(Value::Text(hmac_sha256_b64(key, message)?)))
+        }
+        "pbkdf2_hmac_sha256_b64" => {
+            require_capability("crypto access")?;
+            if args.len() != 3 {
+                return Err(format!(
+                    "pbkdf2_hmac_sha256_b64 expects 3 arguments, got {}",
+                    args.len()
+                ));
+            }
+            let Value::Text(password) = &args[0] else {
+                return Err("pbkdf2_hmac_sha256_b64 expects a text password".into());
+            };
+            let Value::Text(salt) = &args[1] else {
+                return Err("pbkdf2_hmac_sha256_b64 expects a base64 text salt".into());
+            };
+            let Value::Number(iterations) = &args[2] else {
+                return Err("pbkdf2_hmac_sha256_b64 expects a number of iterations".into());
+            };
+            Ok(Some(Value::Text(pbkdf2_hmac_sha256_b64(
+                password,
+                salt,
+                *iterations,
+            )?)))
+        }
+        "sha1_b64" => {
+            require_capability("crypto access")?;
+            if args.len() != 1 {
+                return Err(format!("sha1_b64 expects 1 argument, got {}", args.len()));
+            }
+            let Value::Text(value) = &args[0] else {
+                return Err("sha1_b64 expects base64 text".into());
+            };
+            Ok(Some(Value::Text(sha1_b64(value)?)))
+        }
+        "xor_bytes_b64" => {
+            require_capability("crypto access")?;
+            if args.len() != 2 {
+                return Err(format!(
+                    "xor_bytes_b64 expects 2 arguments, got {}",
+                    args.len()
+                ));
+            }
+            let Value::Text(left) = &args[0] else {
+                return Err("xor_bytes_b64 expects base64 text".into());
+            };
+            let Value::Text(right) = &args[1] else {
+                return Err("xor_bytes_b64 expects base64 text".into());
+            };
+            Ok(Some(Value::Text(xor_bytes_b64(left, right)?)))
         }
         "base64url_encode" => {
             if args.len() != 1 {
@@ -7343,13 +7600,13 @@ pub(crate) fn execute_lines_with_context(
 mod tests {
     use super::{
         configuration_path, direct_builtin, direct_external_builtin, direct_io_builtin,
-        execute_ast_program, execute_ast_program_with_context, execute_lines,
+        execute_ast_program, execute_ast_program_with_context, execute_lines, hex_encode,
         http_serve_on_listener, http_serve_once, http_serve_parse_options,
         http_serve_with_context_mode, infer_runtime_substitution, json_to_value,
         process_timeout_error, process_timeout_ms, require_capability_for_mode,
         tcp_exchange_guest_mode, validate_network_destination_for_mode, value_to_json,
         web_path_matches, web_query_params, web_route_path_is_valid, web_serve_on_listener,
-        web_validate_route_table, web_validate_routes, MAX_HTTP_REQUEST_BYTES,
+        web_validate_route_table, web_validate_routes, BASE64, MAX_HTTP_REQUEST_BYTES,
     };
     use crate::ast::parse_program;
     use crate::value::{MAX_RUNTIME_COLLECTION_ITEMS, MAX_RUNTIME_TEXT_BYTES};
@@ -10586,6 +10843,252 @@ let routes = [{"method": "GET", "path": "/", "handler": "home"}, {"method": "GET
         assert_eq!(signature.len(), 43);
     }
 
+    fn b64_text(value: &str) -> Value {
+        Value::Text(value.into())
+    }
+
+    #[test]
+    fn crypto_sha256_b64_binary_vectors() {
+        // Empty input and "abc" (FIPS 180-4), binary 0x00..0xff frame,
+        // and StoredKey = SHA256(ClientKey) from RFC 7677 SCRAM.
+        for (input, expected) in [
+            ("", "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="),
+            ("YWJj", "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="),
+            (
+                "pg/JI9Z+hkSpLRa5btpe9GVrDHJcSEN0viVTVXaZbos=",
+                "WG5d8oPm3OtcPnkdi4Uo7BkeZkBFzpcXkuLmtbsT4qY=",
+            ),
+        ] {
+            assert_eq!(crypto_text("sha256_b64", &[b64_text(input)]), expected);
+        }
+        // Non-canonical / invalid / base64url spellings fail closed.
+        for invalid in ["YWI", "YWJj ", "YW-J", "QR==", "===="] {
+            assert!(
+                direct_external_builtin("sha256_b64", &[b64_text(invalid)]).is_err(),
+                "sha256_b64 must reject {invalid:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn crypto_hmac_sha256_b64_rfc4231_binary_vectors() {
+        // RFC 4231 cases 1, 3, 4, 6 (binary keys/messages the text
+        // builtin cannot express), expected as canonical base64.
+        for (key, message, expected) in [
+            (
+                "CwsLCwsLCwsLCwsLCwsLCwsLCws=",
+                "SGkgVGhlcmU=",
+                "sDRMYdjbOFNcqK/OrwvxK4gdwgDJgz2nJuk3bC4yz/c=",
+            ),
+            (
+                "qqqqqqqqqqqqqqqqqqqqqqqqqqo=",
+                "3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d0=",
+                "dz6pHjaADkaFTbjr0JGBpylZCYs++MEi2WNVFM7VZf4=",
+            ),
+            (
+                "AQIDBAUGBwgJCgsMDQ4PEBESEw==",
+                "zc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc0=",
+                "AGYRfIUW8gpaksWrbmouWPkwl6N7YGugqH8uvAyMdnQ=",
+            ),
+        ] {
+            assert_eq!(
+                crypto_text("hmac_sha256_b64", &[b64_text(key), b64_text(message)]),
+                expected
+            );
+        }
+        // RFC 4231 case 6: 131-byte key (hashed first, RFC 2104).
+        assert_eq!(
+            crypto_text(
+                "hmac_sha256_b64",
+                &[
+                    b64_text(&BASE64.encode(vec![0xaa_u8; 131])),
+                    b64_text(
+                        "VGVzdCBVc2luZyBMYXJnZXIgVGhhbiBCbG9jay1TaXplIEtleSAtIEhhc2ggS2V5IEZpcnN0"
+                    ),
+                ],
+            ),
+            "YOQxWR7gtn8Niiaqy/W3f44LxiE3KMUUBUYEDw7jf1Q="
+        );
+        // Empty message allowed; empty key and bad base64 rejected.
+        assert!(direct_external_builtin(
+            "hmac_sha256_b64",
+            &[b64_text(""), b64_text("SGkgVGhlcmU=")]
+        )
+        .is_err());
+        assert!(direct_external_builtin(
+            "hmac_sha256_b64",
+            &[b64_text("Cws="), b64_text("not!base64")]
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn crypto_pbkdf2_hmac_sha256_rfc7914_vectors_and_bounds() {
+        // RFC 7914 section 11, dkLen truncated to the fixed 32 bytes
+        // (first block): c = 1, 2, 4096 for password/salt.
+        for (iterations, expected) in [
+            (1, "Eg+2z/z4syxD5yJSVsT4N6hlSMkszDVICAWYfLcL4Xs="),
+            (2, "rk0Mla9rRtMtCt/5KPBt0CowP47zwlHf1uLYWpVHTEM="),
+            (4096, "xeR41ZKIyEGqUw22hFxMjZYok6ABzk4RpJY4c6qYE0o="),
+        ] {
+            assert_eq!(
+                crypto_text(
+                    "pbkdf2_hmac_sha256_b64",
+                    &[
+                        b64_text("password"),
+                        b64_text("c2FsdA=="),
+                        Value::Number(iterations),
+                    ],
+                ),
+                expected
+            );
+        }
+        // Bounds fail before computing: iterations, salt, password.
+        for args in [
+            vec![b64_text("password"), b64_text("c2FsdA=="), Value::Number(0)],
+            vec![
+                b64_text("password"),
+                b64_text("c2FsdA=="),
+                Value::Number(1_000_001),
+            ],
+            vec![b64_text("password"), b64_text(""), Value::Number(1)],
+            vec![b64_text("password"), b64_text("bad!"), Value::Number(1)],
+            vec![
+                Value::Text("p".repeat(1025)),
+                b64_text("c2FsdA=="),
+                Value::Number(1),
+            ],
+            vec![b64_text("password"), b64_text("c2FsdA=="), b64_text("4096")],
+        ] {
+            assert!(
+                direct_external_builtin("pbkdf2_hmac_sha256_b64", &args).is_err(),
+                "pbkdf2 must reject {args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn crypto_scram_sha256_rfc7677_proof_end_to_end() {
+        // Full RFC 7677 section 3 exchange math in guest-shaped steps:
+        // SaltedPassword -> ClientKey -> StoredKey -> ClientSignature
+        // -> ClientProof (XOR over byte lists, as a package would),
+        // plus ServerSignature verification.
+        let salted = crypto_text(
+            "pbkdf2_hmac_sha256_b64",
+            &[
+                b64_text("pencil"),
+                b64_text("W22ZaJ0SNY7soEsUEjb6gQ=="),
+                Value::Number(4096),
+            ],
+        );
+        assert_eq!(salted, "xKSVEDI6tPlSysH6mUQZOeeOp01r6B3fcJbodRPcYV0=");
+        let client_key = crypto_text(
+            "hmac_sha256_b64",
+            &[b64_text(&salted), b64_text("Q2xpZW50IEtleQ==")],
+        );
+        assert_eq!(client_key, "pg/JI9Z+hkSpLRa5btpe9GVrDHJcSEN0viVTVXaZbos=");
+        let stored_key = crypto_text("sha256_b64", &[b64_text(&client_key)]);
+        let auth_message = "n=user,r=rOprNGfwEbeRWgbNEkqO,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096,c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0";
+        let auth_b64 = BASE64.encode(auth_message);
+        let signature = crypto_text(
+            "hmac_sha256_b64",
+            &[b64_text(&stored_key), b64_text(&auth_b64)],
+        );
+        assert_eq!(
+            crypto_text(
+                "xor_bytes_b64",
+                &[b64_text(&client_key), b64_text(&signature)]
+            ),
+            "dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ="
+        );
+        let server_key = crypto_text(
+            "hmac_sha256_b64",
+            &[b64_text(&salted), b64_text("U2VydmVyIEtleQ==")],
+        );
+        assert_eq!(
+            crypto_text(
+                "hmac_sha256_b64",
+                &[b64_text(&server_key), b64_text(&auth_b64)]
+            ),
+            "6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4="
+        );
+    }
+
+    #[test]
+    fn crypto_sha1_b64_rfc3174_and_mysql_native_vectors() {
+        // RFC 3174 TEST1/TEST2 + empty + padding boundaries 55/56/64.
+        for (input, expected) in [
+            ("YWJj", "qZk+NkcGgWq6PiVxeFDCbJzQ2J0="),
+            (
+                "YWJjZGJjZGVjZGVmZGVmZ2VmZ2hmZ2hpZ2hpamhpamtpamtsamtsbWtsbW5sbW5vbW5vcG5vcHE=",
+                "hJg+RBw70m66rkqh+VEp5eVGcPE=",
+            ),
+            ("", "2jmj7l5rSw0yVb/vlWAYkK/YBwk="),
+        ] {
+            assert_eq!(crypto_text("sha1_b64", &[b64_text(input)]), expected);
+        }
+        // Padding boundaries: 55/56/64 bytes of "a".
+        for (count, expected) in [
+            (55_usize, "wci73CJ5bijA4VFj0giZtlYh1lo="),
+            (56, "wtszD2CDhUyZ1LW/tujynyAb5pk="),
+            (64, "AJi6gktcFkJ716ESKlpEKiXsZE0="),
+        ] {
+            assert_eq!(
+                crypto_text("sha1_b64", &[b64_text(&BASE64.encode(vec![b'a'; count]))]),
+                expected
+            );
+        }
+        // mysql_native_password scramble for password "secret", salt
+        // "12345678abcdefgh1234": SHA1(pw) xor SHA1(salt||SHA1(SHA1(pw))).
+        let stage1 = crypto_text("sha1_b64", &[b64_text("c2VjcmV0")]);
+        assert_eq!(stage1, "5en6G6MezRroT3XKqkdPOmY/BfQ=");
+        let stage2 = crypto_text("sha1_b64", &[b64_text(&stage1)]);
+        let mut salted = b"12345678abcdefgh1234".to_vec();
+        salted.extend_from_slice(&BASE64.decode(&stage2).unwrap());
+        let stage3 = crypto_text("sha1_b64", &[b64_text(&BASE64.encode(&salted))]);
+        let token = crypto_text("xor_bytes_b64", &[b64_text(&stage1), b64_text(&stage3)]);
+        assert_eq!(
+            hex_encode(&BASE64.decode(&token).unwrap()),
+            "56787bb5faec2e23a51adb3ba35c584f75980fca"
+        );
+        // Unequal lengths and bad base64 fail closed.
+        assert!(
+            direct_external_builtin("xor_bytes_b64", &[b64_text("YQ=="), b64_text("YWI=")])
+                .is_err()
+        );
+        assert!(
+            direct_external_builtin("xor_bytes_b64", &[b64_text("YQ=="), b64_text("bad!")])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn crypto_binary_helpers_reject_bad_arity_and_types() {
+        for (name, args) in [
+            ("sha256_b64", vec![]),
+            ("sha256_b64", vec![Value::Number(1)]),
+            ("hmac_sha256_b64", vec![b64_text("Cws=")]),
+            ("hmac_sha256_b64", vec![Value::Number(1), b64_text("Cws=")]),
+            (
+                "pbkdf2_hmac_sha256_b64",
+                vec![b64_text("password"), b64_text("c2FsdA==")],
+            ),
+            ("sha1_b64", vec![]),
+            ("sha1_b64", vec![Value::Bool(true)]),
+            ("xor_bytes_b64", vec![b64_text("YQ==")]),
+        ] {
+            assert!(
+                direct_external_builtin(name, &args).is_err(),
+                "{name} must reject {args:?}"
+            );
+        }
+        // Capability gate: crypto access is denied in untrusted mode
+        // (dispatch calls require_capability before any validation).
+        assert!(require_capability_for_mode("crypto access", true)
+            .expect_err("untrusted crypto must be denied")
+            .contains("crypto access is disabled"));
+    }
+
     #[test]
     fn crypto_base64url_round_trip_and_strict_decode() {
         assert_eq!(
@@ -10690,6 +11193,31 @@ let routes = [{"method": "GET", "path": "/", "handler": "home"}, {"method": "GET
             Some(&Value::Text("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9".into()))
         );
         assert_eq!(vars.get("verified"), Some(&Value::Bool(true)));
+    }
+
+    #[test]
+    fn crypto_binary_helpers_run_from_guest_program() {
+        let program = parse_program(
+            "let salted: text = pbkdf2_hmac_sha256_b64(\"pencil\", \"W22ZaJ0SNY7soEsUEjb6gQ==\", 4096)\n\
+             let client_key: text = hmac_sha256_b64(salted, base64_encode(\"Client Key\"))\n\
+             let stored_key: text = sha256_b64(client_key)\n\
+             let legacy: text = sha1_b64(base64_encode(\"abc\"))\n",
+        )
+        .expect("valid binary crypto guest program");
+        let mut vars = HashMap::<String, Value>::new();
+        let mut funcs = HashMap::<String, Rc<Function>>::new();
+        execute_ast_program(&program, &mut vars, &mut funcs, Path::new("."))
+            .expect("binary crypto guest program should execute");
+        assert_eq!(
+            vars.get("stored_key"),
+            Some(&Value::Text(
+                "WG5d8oPm3OtcPnkdi4Uo7BkeZkBFzpcXkuLmtbsT4qY=".into()
+            ))
+        );
+        assert_eq!(
+            vars.get("legacy"),
+            Some(&Value::Text("qZk+NkcGgWq6PiVxeFDCbJzQ2J0=".into()))
+        );
     }
 
     fn crypto_bool(name: &str, args: &[Value]) -> bool {

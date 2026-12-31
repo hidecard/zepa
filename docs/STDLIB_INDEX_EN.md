@@ -21,7 +21,7 @@ Zepa's standard library is organized into stable public domains. The runtime dis
 | `async` | Deterministic executor-backed tasks, cancellation, timeout, and capability reporting | `spawn`, `task_join`, `task_is_ready`, `task_cancel`, `task_join_timeout`, `async_capabilities` |
 | `network` | URL handling, bounded HTTP requests, and a local one-request server | `url_parse`, `url_encode`, `url_decode`, `http_get`, `http_request`, `http_serve_once`, `web_serve`, `http_serve`, `http_serve_options`, `tcp_exchange`, `tcp_exchange_b64`, `tcp_open`, `tcp_send`, `tcp_send_b64`, `tcp_recv`, `tcp_recv_b64`, `tcp_close` |
 | `process` | Non-shell process execution | `process_run` |
-| `crypto` | Argon2id password hashing and CSPRNG bytes | `password_hash`, `password_verify`, `password_needs_rehash`, `random_bytes` |
+| `crypto` | Argon2id password hashing, CSPRNG bytes, and binary auth helpers (base64 in/out) | `password_hash`, `password_verify`, `password_needs_rehash`, `random_bytes`, `sha256_b64`, `hmac_sha256_b64`, `pbkdf2_hmac_sha256_b64`, `sha1_b64`, `xor_bytes_b64` |
 
 All public builtins use explicit argument validation and return structured runtime errors rather than silently accepting invalid input. The `runtime` domain exposes `assert(condition, message)` for fail-fast validation and `memory_stats()` with live-object, object allocation/deallocation, validation/cleanup lifecycle, logical budget, value-size-limit, and deferred-capability fields, including `cycle_policy=explicit_clear_object_fields`. Logical budget failures use stable `ZEPA-MEMORY-001` diagnostics. Public weak references are reported as unsupported and tracing collection as not implemented. Public builtin boundaries reject oversized or excessively deep/cyclic value graphs deterministically. Filesystem, JSON, and HTTP response operations use documented 8 MiB safety limits. `web_static` confines a requested asset to a declared root, returns text assets directly, and returns supported binary assets through a bounded base64 response boundary. `web_static_spa(asset, root, fallback)` serves the requested asset when present and otherwise serves the validated fallback document, making client-side React/Vue/Svelte routes explicit without running a JavaScript toolchain. `web_validate_request(body, schema)` accepts a bounded JSON object or map, limits schemas to 64 fields, checks declared primitive types, rejects unknown or missing fields, and returns `ResultOk` or a bounded `ResultErr` map for request errors. The native Web server centrally maps safe Result errors to JSON responses while preserving direct response-map compatibility. URL inputs are limited to 8 KiB. `process_run` invokes a program directly without shell interpretation, accepts only a text command and list of text arguments, captures UTF-8 stdout/stderr, and rejects output larger than 1 MiB. Its deadline is configurable: `process_run(command, args, timeout_ms)` takes an optional positive integer millisecond deadline (cap 3600000) which wins over the `ZEPA_PROCESS_TIMEOUT_MS` environment variable (legacy `ZAP_PROCESS_TIMEOUT_MS`); with neither, the deadline is 10000 ms, and expiry fails with `process_run exceeded the N second limit` (or `millisecond` for non-whole-second deadlines). HTTP requests accept only `http` and `https` URLs and use bounded connect, read, and write timeouts. `http_serve_once` binds to `127.0.0.1`, serves exactly one HTTP request, and enforces a 64 KiB request limit, an 8 MiB response limit, and a 10-second wait limit. The stdio primitives support protocol servers: `stdin_read_line()` returns one line without its newline (or `none` at end of input), `stdin_read_exact(n)` returns exactly `n` UTF-8 bytes (the LSP Content-Length unit; `none` at clean end of input, an error on a partial read), `stdout_write(text)` writes raw bytes with no added newline and returns the byte count, and `stdout_flush()` flushes. Each call is bounded to 8 MiB and all four are disabled in untrusted mode. `env_get` provides a deterministic text fallback without mutating the process environment. `config_dir` resolves the platform configuration directory using XDG configuration rules on Unix-like systems, `Application Support` on macOS, and `APPDATA`/`LOCALAPPDATA` on Windows. `config_path` accepts only one relative file name and rejects path separators and traversal components. The `time` APIs use UTC and integer millisecond precision: `utc_now()` returns `unix_seconds` and `unix_millis`; `duration_parts(milliseconds)` returns signed `days`, `hours`, `minutes`, `seconds`, `millis`, and `milliseconds`; and `duration_between(end_millis, start_millis)` decomposes the checked difference `end_millis - start_millis`. Overflow is reported as a runtime error rather than wrapping. The `logging` APIs are pure record builders: `log_record(level, message, fields)` returns a map with `level`, `message`, and `fields`, while `log_json(level, message, fields)` returns one canonical JSON line with alphabetically ordered field names. Levels are limited to `trace`, `debug`, `info`, `warn`, and `error`; messages are limited to 8 KiB, fields to 64 entries, field names to 256 bytes, and encoded output to 64 KiB. These APIs do not write to process streams, which keeps output deterministic and lets applications choose their own sink.
 
@@ -78,6 +78,33 @@ below-floor hashes, so login can verify-then-upgrade.
 capability (denied in untrusted mode, because hashing is a CPU/memory
 surface) and fail closed in the no-host/WASM build.
 
+## Binary auth crypto (`sha256_b64`, `hmac_sha256_b64`, `pbkdf2_hmac_sha256_b64`, `sha1_b64`, `xor_bytes_b64`)
+
+Database auth (Postgres/MongoDB SCRAM-SHA-256, MySQL
+`caching_sha2_password` fast path and legacy `mysql_native_password`)
+needs hashes and HMACs over *binary* keys and messages, which the
+text `sha256`/`hmac_sha256` cannot express. These helpers take and
+return standard base64 (padded, canonical — the `tcp_recv_b64`
+convention; non-canonical spellings are errors): `sha256_b64(data)`,
+`hmac_sha256_b64(key, message)` (non-empty key), and
+`pbkdf2_hmac_sha256_b64(password, salt, iterations)` with the
+derived-key length fixed at 32 bytes (the SCRAM size), password at
+most 1024 bytes, salt 1–1024 bytes, iterations 1–1000000 (a hostile
+server-supplied count cannot hang the client; packages should also
+enforce their own floor). `xor_bytes_b64(a, b)` XORs equal-length
+inputs (the SCRAM client proof / MySQL scramble step; the guest
+language has no bitwise operators). `sha1_b64(data)` is **legacy
+only**, for the `mysql_native_password` scramble: SHA-1 is
+collision-broken, so never use it for new signatures, integrity, or
+password storage, and MongoDB SCRAM-SHA-1 is not supported —
+packages must require SCRAM-SHA-256. All five need the
+crypto-access capability (denied in untrusted mode; PBKDF2 is a CPU
+surface) and errors never echo input bytes. See
+`examples/scram_crypto_hello.zp` (RFC 7677 proof math). These
+helpers plus connection handles unblock driver auth; the drivers
+themselves are not live until per-database packages pass
+real-server CI, and there is still no DB TLS in v1.
+
 ## TCP exchange (`tcp_exchange`, `tcp_exchange_b64`)
 
 `tcp_exchange(host, port, payload[, options])` sends one payload and
@@ -110,7 +137,8 @@ run (at most 16 open, closed on reset, never reused), need the same
 network-access capability, and any send/recv error closes the handle
 because the stream may be desynced. This unblocks Postgres/MySQL/
 MongoDB handshake/SCRAM framing, but those drivers are not live yet:
-they still need binary crypto helpers (PBKDF2/HMAC over base64) and
-real-server CI, and **no TLS in v1** means loopback/VPC only —
+the binary crypto helpers above now cover SCRAM/MySQL auth math,
+but per-database packages and real-server CI are still owed, and
+**no TLS in v1** means loopback/VPC only —
 packages must error on TLS-requiring options, never downgrade. Guest frame helpers: `base64_encode_bytes([0, 0, 0, 8, ...])` builds a frame from byte numbers and `base64_decode_bytes(text)` returns byte numbers for length/type parsing, both canonical standard base64 with the same 8 MiB cap. See `examples/redis_tcp_hello.zp` and
 `examples/tcp_handle_hello.zp`.

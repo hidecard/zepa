@@ -21,7 +21,7 @@ Zepa ၏ standard library ကို အများပြည်သူအသု�
 | `async` | Deterministic executor-backed task၊ cancellation၊ timeout နှင့် capability reporting | `spawn`, `task_join`, `task_is_ready`, `task_cancel`, `task_join_timeout`, `async_capabilities` |
 | `network` | URL စီမံခြင်း၊ ကန့်သတ်ထားသော HTTP request နှင့် local server | `url_parse`, `url_encode`, `url_decode`, `http_get`, `http_request`, `http_serve_once`, `web_serve`, `http_serve`, `http_serve_options`, `tcp_exchange`, `tcp_exchange_b64`, `tcp_open`, `tcp_send`, `tcp_send_b64`, `tcp_recv`, `tcp_recv_b64`, `tcp_close` |
 | `process` | Shell မသုံးသော process execution | `process_run` |
-| `crypto` | Argon2id password hashing နှင့် CSPRNG bytes | `password_hash`, `password_verify`, `password_needs_rehash`, `random_bytes` |
+| `crypto` | Argon2id password hashing, CSPRNG bytes နှင့် binary auth helper များ (base64 in/out) | `password_hash`, `password_verify`, `password_needs_rehash`, `random_bytes`, `sha256_b64`, `hmac_sha256_b64`, `pbkdf2_hmac_sha256_b64`, `sha1_b64`, `xor_bytes_b64` |
 
 Public builtin အားလုံးသည် argument များကို တိကျစွာ စစ်ဆေးပြီး မမှန်ကန်သော input များကို မျက်ကွယ်မပြုဘဲ structured runtime error ပြန်ပေးပါသည်။ `runtime` domain တွင် fail-fast validation အတွက် `assert(condition, message)` နှင့် live object၊ object allocation/deallocation၊ validation/cleanup lifecycle၊ logical budget၊ value-size limit နှင့် deferred capability fields များပါသော `memory_stats()` ကို ပေးထားပါသည်။ `memory_stats()` သည် `cycle_policy=explicit_clear_object_fields` ကိုလည်း ဖော်ပြသည်။ Logical budget failure များသည် stable `ZEPA-MEMORY-001` diagnostic ကို အသုံးပြုပါသည်။ Public weak reference များကို unsupported နှင့် tracing collection ကို not implemented ဟု ဖော်ပြထားပါသည်။ Public builtin boundary များသည် oversized သို့မဟုတ် အလွန်နက်ရှိုင်း/စက်ဝိုင်းပါသော value graph များကို deterministic အတိုင်း ငြင်းပယ်ပါသည်။ Filesystem၊ JSON နှင့် HTTP response operation များတွင် 8 MiB safety limit ကို အသုံးပြုပါသည်။ `web_static` သည် requested asset ကို သတ်မှတ်ထားသော root အတွင်းတွင်သာ ချုပ်ထားပြီး text asset ကို တိုက်ရိုက်ပြန်ပေးကာ supported binary asset များကို bounded base64 response boundary မှတစ်ဆင့် ပြန်ပေးပါသည်။ `web_static_spa(asset, root, fallback)` သည် asset ရှိလျှင် ထို asset ကို serve လုပ်ပြီး မရှိလျှင် validated fallback document ကို serve လုပ်သဖြင့် JavaScript toolchain ကို run မလုပ်ဘဲ React/Vue/Svelte client-side route များကို explicit လုပ်နိုင်ပါသည်။ `web_validate_request(body, schema)` သည် bounded JSON object သို့မဟုတ် map ကို လက်ခံပြီး schema field 64 ခုအထိ ကန့်သတ်ကာ declared primitive type များကို စစ်ဆေးပါသည်။ Unknown/missing field များကို reject လုပ်ပြီး request error အတွက် `ResultOk` သို့မဟုတ် bounded `ResultErr` map ကို ပြန်ပေးပါသည်။ Native Web server သည် safe Result error များကို JSON response အဖြစ် centrally ပြောင်းပေးပြီး direct response-map compatibility ကို ဆက်လက်ထိန်းထားပါသည်။ URL input များကို 8 KiB အထိသာ ခွင့်ပြုပါသည်။ `process_run` သည် shell interpretation မလုပ်ဘဲ program ကို တိုက်ရိုက်ခေါ်ယူပြီး text command နှင့် text argument list ကိုသာ လက်ခံကာ UTF-8 stdout/stderr ကို ဖမ်းယူပါသည်။ Output 1 MiB ကျော်လျှင် ငြင်းပယ်ပါသည်။ Deadline ကို ပြင်ဆင်နိုင်ပါသည်- `process_run(command, args, timeout_ms)` တွင် optional positive integer millisecond deadline (cap 3600000) ပေးနိုင်ပြီး ၎င်းသည် `ZEPA_PROCESS_TIMEOUT_MS` environment variable (legacy `ZAP_PROCESS_TIMEOUT_MS`) ထက် ဦးစားပေးပါသည်။ နှစ်ခုစလုံး မရှိပါက deadline သည် 10000 ms ဖြစ်ပြီး ကျော်လွန်ပါက `process_run exceeded the N second limit` (whole-second မဟုတ်ပါက `millisecond`) ဖြင့် fail ဖြစ်ပါသည်။ HTTP request များသည် `http` နှင့် `https` URL များကိုသာ လက်ခံပြီး connect၊ read နှင့် write timeout များကို ကန့်သတ်ထားပါသည်။ `http_serve_once` သည် `127.0.0.1` loopback တွင် bind လုပ်ကာ request တစ်ခုတည်းကိုသာ serve ပြီး request 64 KiB၊ response 8 MiB နှင့် wait time 10 စက္ကန့် ကန့်သတ်ချက်များကို အသုံးပြုပါသည်။ Stdio primitive များသည် protocol server များအတွက် ဖြစ်သည်- `stdin_read_line()` သည် newline မပါသော စာကြောင်းတစ်ကြောင်း (input ကုန်လျှင် `none`) ပြန်ပေးသည်၊ `stdin_read_exact(n)` သည် UTF-8 byte အတိအကျ `n` ခု (LSP Content-Length unit; input သန့်ရှင်းစွာ ကုန်လျှင် `none`၊ တစ်ဝက်တစ်ပျက် ဖတ်ရလျှင် error) ပြန်ပေးသည်၊ `stdout_write(text)` သည် newline မထည့်ဘဲ raw byte ရေးပြီး byte အရေအတွက် ပြန်ပေးသည်၊ `stdout_flush()` သည် flush လုပ်သည်။ Call တစ်ခုချင်းစီ 8 MiB အထိ ကန့်သတ်ထားပြီး လေးခုလုံး untrusted mode တွင် ပိတ်ထားသည်။ `env_get` သည် process environment ကို မပြောင်းလဲဘဲ default text တန်ဖိုး ပြန်ပေးပါသည်။ `config_dir` သည် Unix-like system များတွင် XDG configuration စည်းမျဉ်း၊ macOS တွင် `Application Support` နှင့် Windows တွင် `APPDATA`/`LOCALAPPDATA` ကို အသုံးပြုပါသည်။ `config_path` သည် relative file name တစ်ခုတည်းကိုသာ လက်ခံပြီး path separator နှင့် traversal component များကို ငြင်းပယ်ပါသည်။ `time` API များသည် UTC နှင့် integer millisecond precision ကို အသုံးပြုပါသည်။ `utc_now()` သည် `unix_seconds` နှင့် `unix_millis` ကို ပြန်ပေးသည်။ `duration_parts(milliseconds)` သည် sign ကို ထိန်းသိမ်းထားသော `days`၊ `hours`၊ `minutes`၊ `seconds`၊ `millis` နှင့် `milliseconds` များကို ပြန်ပေးသည်။ `duration_between(end_millis, start_millis)` သည် စစ်ဆေးထားသော `end_millis - start_millis` ကွာခြားချက်ကို ခွဲခြမ်းပေးသည်။ Overflow ဖြစ်ပါက wrap မလုပ်ဘဲ runtime error ပြန်ပေးပါသည်။ `logging` API များသည် pure record builder များဖြစ်ပါသည်။ `log_record(level, message, fields)` သည် `level`၊ `message` နှင့် `fields` ပါသော map ကို ပြန်ပေးပြီး `log_json(level, message, fields)` သည် field name များကို အက္ခရာစဉ်အလိုက် စီထားသော canonical JSON line တစ်ကြောင်းကို ပြန်ပေးပါသည်။ Level များကို `trace`၊ `debug`၊ `info`၊ `warn` နှင့် `error` များသာ ခွင့်ပြုထားပြီး message ကို 8 KiB၊ fields ကို 64 ခု၊ field name ကို 256 bytes နှင့် encoded output ကို 64 KiB အထိ ကန့်သတ်ထားပါသည်။ ဤ API များသည် process stream များသို့ တိုက်ရိုက်မရေးသဖြင့် output သည် deterministic ဖြစ်ပြီး application က မိမိလိုအပ်သော sink ကို ရွေးချယ်နိုင်ပါသည်။
 
@@ -80,6 +80,34 @@ id ပါ။ လေးခုလုံး crypto-access capability လိုအ�
 CPU/memory surface ဖြစ်လို့ untrusted mode မှာ ပိတ်ထားပါတယ်)
 no-host/WASM build မှာ fail closed ဖြစ်ပါတယ်။
 
+## Binary auth crypto (`sha256_b64`, `hmac_sha256_b64`, `pbkdf2_hmac_sha256_b64`, `sha1_b64`, `xor_bytes_b64`)
+
+Database auth (Postgres/MongoDB SCRAM-SHA-256, MySQL
+`caching_sha2_password` fast path နှင့် legacy `mysql_native_password`)
+က *binary* key/message တွေပေါ် hash/HMAC လိုပါတယ် — text
+`sha256`/`hmac_sha256` နဲ့ မရပါ။ ဒီ helper တွေက standard base64
+(padded, canonical — `tcp_recv_b64` convention; non-canonical ဆို
+error) ယူပြီး ပြန်ပေးပါတယ်: `sha256_b64(data)`,
+`hmac_sha256_b64(key, message)` (key မလွတ်ရပါ),
+`pbkdf2_hmac_sha256_b64(password, salt, iterations)` — derived-key
+length 32 bytes fixed (SCRAM size), password အများဆုံး 1024 bytes,
+salt 1–1024 bytes, iterations 1–1000000 (hostile server က ပေးတဲ့
+count က client ကို hang မလုပ်နိုင်ပါ; package တွေကလည်း ကိုယ့် floor
+သတ်မှတ်သင့်ပါတယ်)။ `xor_bytes_b64(a, b)` က length တူတဲ့ input
+တွေကို XOR လုပ်ပါတယ် (SCRAM client proof / MySQL scramble step;
+guest language မှာ bitwise operator မရှိပါ)။ `sha1_b64(data)` က
+**legacy only** ပါ — `mysql_native_password` scramble အတွက်သာ:
+SHA-1 က collision-broken ဖြစ်လို့ signature အသစ်, integrity,
+password storage အတွက် လုံးဝ မသုံးရပါ; MongoDB SCRAM-SHA-1 ကို
+မထောက်ပံ့ပါ — package တွေက SCRAM-SHA-256 ကိုပဲ တောင်းရပါမယ်။
+ငါးခုလုံး crypto-access capability လိုပါတယ် (untrusted mode မှာ
+ပိတ်ထားပါတယ်; PBKDF2 က CPU surface ပါ) error တွေက input byte
+တွေကို မပြပါ။ `examples/scram_crypto_hello.zp` (RFC 7677 proof
+math) ကို ကြည့်ပါ။ ဒီ helper တွေနဲ့ connection handle တွေက driver
+auth ကို ဖွင့်ပေးပေမယ့် driver တွေကိုယ်တိုင်က per-database package
+တွေ real-server CI အောင်မှ live ဖြစ်မှာဖြစ်ပြီး v1 မှာ DB TLS
+မပါသေးပါ။
+
 ## TCP exchange (`tcp_exchange`, `tcp_exchange_b64`)
 
 `tcp_exchange(host, port, payload[, options])` က payload တစ်ခုပို့ပြီး
@@ -114,8 +142,9 @@ Handle တွေကို run က ပိုင်ပါတယ် (အမျာ�
 ပြန်မသုံးပါ), network-access capability အတူတူလိုပြီး send/recv error
 တိုင်းက handle ကို ပိတ်ပါတယ် (stream desync ဖြစ်နိုင်လို့ပါ)။ ဒါက
 Postgres/MySQL/MongoDB handshake/SCRAM framing ကို ဖွင့်ပေးပေမယ့်
-driver တွေ မရသေးပါ: binary crypto helper (base64 ပေါ် PBKDF2/HMAC)
-နဲ့ real-server CI လိုသေးပြီး **v1 မှာ TLS မပါလို့** loopback/VPC
+အပေါ်က binary crypto helper တွေက SCRAM/MySQL auth math ကို
+ကာမိပြီဖြစ်ပေမယ့် per-database package တွေနဲ့ real-server CI
+လိုသေးပြီး **v1 မှာ TLS မပါလို့** loopback/VPC
 သာဖြစ်ပါတယ် — package တွေက TLS လိုတဲ့ option မှာ error ပြရပါမယ်၊
 တိတ်တိတ် downgrade မလုပ်ရပါ။ Guest frame helper များ: `base64_encode_bytes([0, 0, 0, 8, ...])` က byte number တွေကနေ frame ဆောက်ပြီး `base64_decode_bytes(text)` က length/type parse လုပ်ဖို့ byte number တွေ ပြန်ပေးပါတယ်၊ နှစ်ခုလုံး canonical standard base64, 8 MiB cap အတူတူပါ။
 `examples/redis_tcp_hello.zp` နဲ့ `examples/tcp_handle_hello.zp` ကို ကြည့်ပါ။

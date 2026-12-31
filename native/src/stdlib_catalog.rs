@@ -269,9 +269,9 @@ pub(crate) const PUBLIC_DOMAINS: &[PublicDomainPolicy] = &[
     ),
     stable_domain!(
         "crypto",
-        "password 1..=1024 bytes; random_bytes count 1..=1024",
-        "argon2id PHC text; base64url text",
-        "argon2id m=19456 KiB, t=2, p=1; verify params capped"
+        "password 1..=1024 bytes; random_bytes count 1..=1024; binary helpers base64 in/out, PBKDF2 iterations 1..=1000000",
+        "argon2id PHC text; base64url text; base64 digest text",
+        "argon2id m=19456 KiB, t=2, p=1; verify params capped; PBKDF2 dkLen fixed 32"
     ),
 ];
 
@@ -516,6 +516,23 @@ pub(crate) const PUBLIC_BUILTINS: &[PublicBuiltin] = &[
         DeterminismClass::InputDeterministic
     ),
     stable_builtin!("random_bytes", "crypto"),
+    stable_builtin!("sha256_b64", "crypto", DeterminismClass::InputDeterministic),
+    stable_builtin!(
+        "hmac_sha256_b64",
+        "crypto",
+        DeterminismClass::InputDeterministic
+    ),
+    stable_builtin!(
+        "pbkdf2_hmac_sha256_b64",
+        "crypto",
+        DeterminismClass::InputDeterministic
+    ),
+    stable_builtin!(
+        "xor_bytes_b64",
+        "crypto",
+        DeterminismClass::InputDeterministic
+    ),
+    stable_builtin!("sha1_b64", "crypto", DeterminismClass::InputDeterministic),
     stable_builtin!("process_run", "process"),
 ];
 
@@ -550,7 +567,13 @@ mod tests {
                 DeterminismClass::InputDeterministic
             }
             "log_record" | "log_json" => DeterminismClass::Pure,
-            "password_verify" | "password_needs_rehash" => DeterminismClass::InputDeterministic,
+            "password_verify"
+            | "password_needs_rehash"
+            | "sha256_b64"
+            | "hmac_sha256_b64"
+            | "pbkdf2_hmac_sha256_b64"
+            | "sha1_b64"
+            | "xor_bytes_b64" => DeterminismClass::InputDeterministic,
             "env" | "has_env" | "env_get" | "config_dir" | "config_path" | "stdin_read_line"
             | "stdin_read_exact" | "stdout_write" | "stdout_flush" => DeterminismClass::ExternalIo,
             _ => expected_determinism(domain),

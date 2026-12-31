@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Binary auth crypto helpers `sha256_b64`/`hmac_sha256_b64`/`pbkdf2_hmac_sha256_b64` (dkLen fixed 32, iterations 1..=1000000)/`xor_bytes_b64` + legacy-only `sha1_b64` (MySQL `mysql_native_password`; MongoDB SCRAM-SHA-1 not supported, require SCRAM-SHA-256), canonical base64 in/out, crypto-access capability, RFC 3174/4231/7914/7677 vectors. Zero new crates. Drivers still not live: packages + real-server CI + DB TLS owed.
+
 - TCP connection handles: tcp_open/tcp_send/tcp_send_b64/tcp_recv/tcp_recv_b64/tcp_close (network capability, bounded, no TLS v1); drivers not live yet.
 
 ### Argon2id + TCP exchange builtins (local prep)
