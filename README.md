@@ -137,11 +137,13 @@ Package guide: [docs/PACKAGE_EN.md](docs/PACKAGE_EN.md) · [docs/PACKAGE_MM.md](
 ## SDKs and editor
 
 The published SDKs (v0.3.0) wrap the `zepa` CLI — install the CLI first; the SDKs do not bundle the binary.
-| JavaScript / TypeScript | `npm install @zepalang/sdk` |
+| Ecosystem | Install |
+| --- | --- |
+ JavaScript / TypeScript | `npm install @zepalang/sdk` |
 | Python | `pip install zepa-sdk` |
 | Rust | `cargo add zepa-sdk` |
 | Go | `go get github.com/ZepaLang-Dev/zepa-sdk-go` |
-| VS Code | [Zepalang extension](https://marketplace.visualstudio.com/items?itemName=Arkaryan.zaplang-support) — Marketplace v0.3.0 (v0.3.1 in repo, pending publish; extension ID unchanged from the Zap era) |
+| VS Code | [Zepalang extension](https://marketplace.visualstudio.com/items?itemName=Arkaryan.zaplang-support) — Marketplace v0.3.1 live (extension ID unchanged from the Zap era) |
 | Browser | [Zepa Studio](https://zepalang-dev.github.io/zepa-studio/) — 88 mirror entries, WASM pinned to v2.14.0 |
 
 SDK source and releases: [ZepaLang-Dev/zepa-sdk](https://github.com/ZepaLang-Dev/zepa-sdk).
