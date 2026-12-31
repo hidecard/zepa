@@ -1,0 +1,155 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 7c3613dc..089300ff 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -1540,13 +1540,30 @@ jobs:
+         env:
+           ZEPA_FIXPOINT_OUT: target/seed-fixpoint-${{ matrix.target }}
+         run: |
+-          seed_path="target/seeds/${{ matrix.target }}/zepa"
+-          if [[ "${{ runner.os }}" == "Windows" ]]; then
+-            seed_path="target/seeds/${{ matrix.target }}/zepa.exe"
++          # Probe what "Produce Zepa-produced seed binary" actually
++          # wrote instead of assuming one name: produce_zepa_seed.py
++          # writes zepa.exe on Windows and zepa elsewhere, into
++          # target/seeds/<target>/ (never a bare zepa-seed, and it
++          # does not populate any .seed-fixpoint/stage1 dir). Listing
++          # the dir makes an empty/missing stage visible in the log.
++          seed_dir="target/seeds/${{ matrix.target }}"
++          echo "seed1 dir $seed_dir:"; ls -la "$seed_dir" || true
++          seed_path=""
++          for cand in "$seed_dir/zepa.exe" "$seed_dir/zepa" \
++                      "$seed_dir/zepa-seed.exe" "$seed_dir/zepa-seed"; do
++            if [[ -f "$cand" ]]; then seed_path="$cand"; break; fi
++          done
++          if [[ -z "$seed_path" ]]; then
++            echo "ERROR: stage1/seed1 binary missing in $seed_dir (checked zepa.exe, zepa, zepa-seed.exe, zepa-seed)"
++            exit 1
+           fi
+           echo "seed1: $seed_path (ZEPA_CC=${ZEPA_CC:-<unset, script defaults to cc>})"
+-          test -x "$seed_path"
+-          ZEPA_SEED1_BIN="$GITHUB_WORKSPACE/$seed_path" \
++          # $PWD is a POSIX path in Git Bash (/d/a/<repo>/<repo>);
++          # $GITHUB_WORKSPACE is D:\a\<repo>\<repo> on Windows, which
++          # the fixpoint script treated as a relative path and
++          # prefixed with the repo root, so seed1 looked missing on
++          # Windows only (CI #1432). Pass the POSIX form.
++          ZEPA_SEED1_BIN="$PWD/$seed_path" \
+             bash scripts/bootstrap/verify_b4_seed_fixpoint.sh
+ 
+       - name: Upload seed fixpoint evidence
+diff --git a/scripts/bootstrap/verify_b4_seed_fixpoint.sh b/scripts/bootstrap/verify_b4_seed_fixpoint.sh
+index 8308a9ff..d3d19a10 100755
+--- a/scripts/bootstrap/verify_b4_seed_fixpoint.sh
++++ b/scripts/bootstrap/verify_b4_seed_fixpoint.sh
+@@ -35,6 +35,11 @@ OUT="${ZEPA_FIXPOINT_OUT:-}"
+ if [ -z "$OUT" ]; then
+     OUT=$(mktemp -d "${TMPDIR:-/tmp}/zepa-seed-fixpoint.XXXXXX") || exit 3
+ fi
++# Windows callers may hand over D:\... paths (e.g. $GITHUB_WORKSPACE
++# in GitHub Actions is D:\a\<repo>\<repo> on Windows runners, while
++# $PWD in Git Bash is /d/a/<repo>/<repo>). Normalize backslashes so
++# bash builtins and native .exe children see one consistent form.
++case "$OUT" in [A-Za-z]:[\\/]*) OUT=${OUT//\\//} ;; esac
+ mkdir -p "$OUT/fixtures" "$OUT/logs" || exit 3
+ EVIDENCE="$OUT/evidence.json"
+ EXE=""
+@@ -91,6 +96,39 @@ run_logged() { # $1 label, rest: command; returns command rc
+     return $rc
+ }
+ 
++# Resolve an executable whose exact name may differ by the Windows
++# .exe suffix: produce_zepa_seed.py writes <dir>/zepa.exe on Windows
++# (zepa elsewhere), and MinGW gcc appends .exe to a bare -o name
++# (seed_entry.zp: "on Windows gcc appends .exe itself"). A caller
++# asking for .../stage1/zepa-seed or .../zepa on Windows therefore
++# misses the real file even though the seed was produced. Probe the
++# name variants, including the sibling names the produce step uses,
++# and echo the first that exists. This only finds the artifact that
++# is actually there; a genuinely empty stage dir still fails below.
++resolve_exe() { # $1 requested path; echoes existing path or nothing
++    local p="$1" dir cand
++    dir=$(dirname "$p")
++    for cand in "$p" "$p.exe" "${p%.exe}" \
++                "$dir/zepa.exe" "$dir/zepa" \
++                "$dir/zepa-seed.exe" "$dir/zepa-seed"; do
++        if [ -f "$cand" ]; then echo "$cand"; return 0; fi
++    done
++    return 1
++}
++# After a seed build, move a .exe-suffixed (or unsuffixed) link
++# output onto the exact expected name, logging what gcc produced.
++normalize_output() { # $1 expected path
++    local want="$1" got
++    [ -f "$want" ] && return 0
++    for got in "$want.exe" "${want%.exe}" "${want%.exe}.exe"; do
++        if [ -f "$got" ]; then
++            echo "note: link output is $got, expected $want; renaming"
++            mv "$got" "$want" && return 0
++        fi
++    done
++    return 1
++}
++
+ command -v "$CC_BIN" >/dev/null 2>&1 || [ -x "$CC_BIN" ] \
+     || blocked "no C compiler '$CC_BIN' (set ZEPA_CC)"
+ 
+@@ -108,8 +146,37 @@ if [ -z "$SEED1" ]; then
+     done
+     SEED1_PROVENANCE="python-host:produce_zepa_seed.py"
+ fi
+-[ -n "$SEED1" ] && [ -x "$SEED1" ] || blocked "seed1 binary not executable: '${SEED1:-none}'"
+-case "$SEED1" in /*) ;; *) SEED1="$ROOT_DIR/$SEED1" ;; esac
++if [ -n "$SEED1" ]; then
++    case "$SEED1" in [A-Za-z]:[\\/]*) SEED1=${SEED1//\\//} ;; esac
++    resolved=$(resolve_exe "$SEED1") || resolved=""
++    if [ -n "$resolved" ] && [ "$resolved" != "$SEED1" ]; then
++        echo "note: seed1 requested as $SEED1, using produced file $resolved"
++        SEED1="$resolved"
++    fi
++fi
++if [ -z "$SEED1" ] || [ ! -f "$SEED1" ]; then
++    # Fail closed with the directory listing in the step log: an
++    # empty stage dir means the produce/copy step never landed a
++    # binary there, which is a different bug from a naming mismatch
++    # and must not be masked by guessing another location.
++    if [ -n "$SEED1" ]; then
++        echo "seed1 directory listing ($(dirname "$SEED1")):"
++        ls -la "$(dirname "$SEED1")" 2>&1 || true
++    fi
++    blocked "stage1/seed1 binary missing: '${SEED1:-none}' (checked .exe and sibling zepa/zepa-seed names)"
++fi
++[ -x "$SEED1" ] || chmod +x "$SEED1" 2>/dev/null || true
++[ -x "$SEED1" ] || blocked "seed1 binary not executable: '$SEED1'"
++# Absolute forms: POSIX /..., Windows drive D:/... or D:\..., UNC.
++# The old check only accepted /*, so a Windows $GITHUB_WORKSPACE
++# path (D:\a\...) was treated as relative and ROOT_DIR was prepended,
++# producing /d/a/<repo>/<repo>/D:\a\... -- a path that cannot exist.
++# That made seed1 "missing" on Windows only; Linux was unaffected.
++case "$SEED1" in
++    /*|[A-Za-z]:/*|\\\\*) ;;
++    *) SEED1="$ROOT_DIR/$SEED1" ;;
++esac
++echo "seed1: $SEED1"
+ 
+ run_logged seed1-version "$SEED1" --version || fail "seed1 --version"
+ run_logged seed1-doctor "$SEED1" doctor || fail "seed1 doctor"
+@@ -141,12 +208,16 @@ build_seed() { # $1 label, $2 builder binary, $3 out.c, $4 out exe
+ 
+ build_seed emit-seed2 "$SEED1" "$OUT/seed2.c" "$OUT/seed2$EXE" \
+     || fail "seed1 build seed_main.zp (stage2)"
+-[ -s "$OUT/seed2.c" ] && [ -x "$OUT/seed2$EXE" ] || fail "seed2 artifacts missing"
++normalize_output "$OUT/seed2$EXE" || true
++[ -x "$OUT/seed2$EXE" ] || chmod +x "$OUT/seed2$EXE" 2>/dev/null || true
++[ -s "$OUT/seed2.c" ] && [ -x "$OUT/seed2$EXE" ] || { ls -la "$OUT" || true; fail "seed2 artifacts missing"; }
+ acceptance seed2 "$OUT/seed2$EXE" || fail "seed2 acceptance smoke"
+ 
+ build_seed emit-seed3 "$OUT/seed2$EXE" "$OUT/seed3.c" "$OUT/seed3$EXE" \
+     || fail "seed2 build seed_main.zp (stage3)"
+-[ -s "$OUT/seed3.c" ] && [ -x "$OUT/seed3$EXE" ] || fail "seed3 artifacts missing"
++normalize_output "$OUT/seed3$EXE" || true
++[ -x "$OUT/seed3$EXE" ] || chmod +x "$OUT/seed3$EXE" 2>/dev/null || true
++[ -s "$OUT/seed3.c" ] && [ -x "$OUT/seed3$EXE" ] || { ls -la "$OUT" || true; fail "seed3 artifacts missing"; }
+ acceptance seed3 "$OUT/seed3$EXE" || fail "seed3 acceptance smoke"
+ 
+ C_IDENTICAL=false
