@@ -1,0 +1,102 @@
+diff --git a/editors/vscode/syntaxes/zepa.tmLanguage.json b/editors/vscode/syntaxes/zepa.tmLanguage.json
+index 0e8369e7..5b642671 100644
+--- a/editors/vscode/syntaxes/zepa.tmLanguage.json
++++ b/editors/vscode/syntaxes/zepa.tmLanguage.json
+@@ -36,7 +36,7 @@
+     },
+     "builtins": {
+       "patterns": [
+-        {"match": "\\b(?:len|str|type|memory_stats|assert|upper|lower|trim|split|join|contains|replace|abs|min|max|pow|sqrt|sum|range|keys|entries|enumerate|count|reverse|sort|read_text|write_text|read_lines|write_lines|file_metadata|atomic_write|json|from_json|from_json_typed|char_at|substring|codepoints|path_join|now|sleep|utc_now|duration_parts|duration_between|spawn|task_join|task_is_ready|task_cancel|task_join_timeout|async_capabilities|log_record|log_json|env|has_env|env_get|config_dir|config_path|stdin_read_line|stdin_read_exact|stdout_write|stdout_flush|basename|dirname|url_parse|url_encode|url_decode|http_get|http_request|http_serve_once|web_static|web_static_spa|web_validate_request|web_serve|process_run)(?=\\s*\\()", "name": "support.function.builtin.zepa"}
++        {"match": "\\b(?:len|str|type|memory_stats|assert|upper|lower|trim|split|join|contains|replace|abs|min|max|pow|sqrt|sum|range|keys|entries|enumerate|count|reverse|sort|read_text|write_text|read_lines|write_lines|list_dir|read_bytes|write_bytes|sha256_file|make_dir|remove_file|remove_dir|rename_path|file_metadata|atomic_write|json|from_json|from_json_typed|char_at|substring|codepoints|path_join|now|sleep|utc_now|duration_parts|duration_between|spawn|task_join|task_is_ready|task_cancel|task_join_timeout|async_capabilities|log_record|log_json|env|has_env|env_get|config_dir|config_path|stdin_read_line|stdin_read_exact|stdout_write|stdout_flush|stderr_write|platform|exe_suffix|basename|dirname|url_parse|url_encode|url_decode|http_get|http_request|http_serve_once|web_static|web_static_spa|web_validate_request|web_serve|process_run)(?=\\s*\\()", "name": "support.function.builtin.zepa"}
+       ]
+     },
+     "functions": {
+diff --git a/native/src/evaluator.rs b/native/src/evaluator.rs
+index 8d0b5c2a..50baa96a 100644
+--- a/native/src/evaluator.rs
++++ b/native/src/evaluator.rs
+@@ -1492,9 +1492,7 @@ fn bytes_from_value(name: &str, value: &Value) -> Result<Vec<u8>, String> {
+         return Err(format!("{name} expects a list of byte values"));
+     };
+     if items.len() > MAX_FILE_BYTES as usize {
+-        return Err(format!(
+-            "{name} exceeds the {MAX_FILE_BYTES} byte limit"
+-        ));
++        return Err(format!("{name} exceeds the {MAX_FILE_BYTES} byte limit"));
+     }
+     let mut bytes = Vec::with_capacity(items.len());
+     for item in items {
+@@ -1711,10 +1709,7 @@ fn direct_io_builtin_with_context(
+         }
+         "read_bytes" => {
+             if args.len() != 1 {
+-                return Err(format!(
+-                    "read_bytes expects 1 argument, got {}",
+-                    args.len()
+-                ));
++                return Err(format!("read_bytes expects 1 argument, got {}", args.len()));
+             }
+             let Value::Text(path) = &args[0] else {
+                 return Err("read_bytes expects a text path".into());
+diff --git a/native/src/parser.rs b/native/src/parser.rs
+index 847de58c..212ce10b 100644
+--- a/native/src/parser.rs
++++ b/native/src/parser.rs
+@@ -466,8 +466,7 @@ mod tests {
+         annotation_matches, is_allowed_annotation, is_allowed_annotation_with_type_params,
+         parse_function_name_and_type_parameters, parse_function_name_type_parameters_and_defaults,
+         parse_signature, parse_type_parameters_with_defaults, split_signature_params,
+-        split_static_args,
+-        static_literal_type,
++        split_static_args, static_literal_type,
+     };
+ 
+     #[test]
+diff --git a/native/src/project.rs b/native/src/project.rs
+index 8464c93d..fdf9a738 100644
+--- a/native/src/project.rs
++++ b/native/src/project.rs
+@@ -3956,7 +3956,14 @@ pub(crate) const PUBLISH_CAPABILITY_BUILTINS: &[(&str, &[&str])] = &[
+     ),
+     (
+         "filesystem:read",
+-        &["read_text", "exists", "file_metadata", "list_dir", "read_bytes", "sha256_file"],
++        &[
++            "read_text",
++            "exists",
++            "file_metadata",
++            "list_dir",
++            "read_bytes",
++            "sha256_file",
++        ],
+     ),
+     (
+         "filesystem:write",
+diff --git a/native/src/stdlib_catalog.rs b/native/src/stdlib_catalog.rs
+index 030fec1e..36dde8bc 100644
+--- a/native/src/stdlib_catalog.rs
++++ b/native/src/stdlib_catalog.rs
+@@ -526,7 +526,9 @@ mod tests {
+             }
+             "log_record" | "log_json" => DeterminismClass::Pure,
+             "env" | "has_env" | "env_get" | "config_dir" | "config_path" | "stdin_read_line"
+-            | "stdin_read_exact" | "stdout_write" | "stdout_flush" | "stderr_write" => DeterminismClass::ExternalIo,
++            | "stdin_read_exact" | "stdout_write" | "stdout_flush" | "stderr_write" => {
++                DeterminismClass::ExternalIo
++            }
+             _ => expected_determinism(domain),
+         }
+     }
+diff --git a/vscode-extension/syntaxes/zepa.tmLanguage.json b/vscode-extension/syntaxes/zepa.tmLanguage.json
+index 0e8369e7..5b642671 100644
+--- a/vscode-extension/syntaxes/zepa.tmLanguage.json
++++ b/vscode-extension/syntaxes/zepa.tmLanguage.json
+@@ -36,7 +36,7 @@
+     },
+     "builtins": {
+       "patterns": [
+-        {"match": "\\b(?:len|str|type|memory_stats|assert|upper|lower|trim|split|join|contains|replace|abs|min|max|pow|sqrt|sum|range|keys|entries|enumerate|count|reverse|sort|read_text|write_text|read_lines|write_lines|file_metadata|atomic_write|json|from_json|from_json_typed|char_at|substring|codepoints|path_join|now|sleep|utc_now|duration_parts|duration_between|spawn|task_join|task_is_ready|task_cancel|task_join_timeout|async_capabilities|log_record|log_json|env|has_env|env_get|config_dir|config_path|stdin_read_line|stdin_read_exact|stdout_write|stdout_flush|basename|dirname|url_parse|url_encode|url_decode|http_get|http_request|http_serve_once|web_static|web_static_spa|web_validate_request|web_serve|process_run)(?=\\s*\\()", "name": "support.function.builtin.zepa"}
++        {"match": "\\b(?:len|str|type|memory_stats|assert|upper|lower|trim|split|join|contains|replace|abs|min|max|pow|sqrt|sum|range|keys|entries|enumerate|count|reverse|sort|read_text|write_text|read_lines|write_lines|list_dir|read_bytes|write_bytes|sha256_file|make_dir|remove_file|remove_dir|rename_path|file_metadata|atomic_write|json|from_json|from_json_typed|char_at|substring|codepoints|path_join|now|sleep|utc_now|duration_parts|duration_between|spawn|task_join|task_is_ready|task_cancel|task_join_timeout|async_capabilities|log_record|log_json|env|has_env|env_get|config_dir|config_path|stdin_read_line|stdin_read_exact|stdout_write|stdout_flush|stderr_write|platform|exe_suffix|basename|dirname|url_parse|url_encode|url_decode|http_get|http_request|http_serve_once|web_static|web_static_spa|web_validate_request|web_serve|process_run)(?=\\s*\\()", "name": "support.function.builtin.zepa"}
+       ]
+     },
+     "functions": {
