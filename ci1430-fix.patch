@@ -1,0 +1,242 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index ffecc572..7c3613dc 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -1211,7 +1211,12 @@ jobs:
+         with:
+           name: zepa-platform-seed-${{ matrix.target }}-${{ github.sha }}
+           path: target/platform-seed/${{ matrix.target }}
+-          if-no-files-found: error
++          # warn, not error: this upload runs if: always(), so when an
++          # earlier step (build/test/smoke) fails and the package step
++          # is skipped, an error here replaces the real failure with a
++          # missing-file message in the job summary (CI #1429/#1430).
++          # The package step itself still fails the job if cp fails.
++          if-no-files-found: warn
+ 
+   b4-platform-evidence:
+     name: B4 Platform Evidence ${{ matrix.name }} shard ${{ matrix.shard }}
+@@ -1436,37 +1441,6 @@ jobs:
+         shell: bash
+         run: python3 host/zepa-bootstrap/produce_zepa_seed.py bootstrap/b4/seed_main.zp target/seeds/${{ matrix.target }}
+ 
+-      - name: Provision MinGW C compiler for seed fixpoint (Windows)
+-        if: runner.os == 'Windows'
+-        shell: pwsh
+-        run: |
+-          choco install mingw -y --no-progress
+-          $gcc = Get-ChildItem C:\tools\mingw64\bin\gcc.exe -ErrorAction SilentlyContinue
+-          if (-not $gcc) { $gcc = Get-Command gcc -ErrorAction SilentlyContinue }
+-          if (-not $gcc) { Write-Error "no MinGW gcc after choco install"; exit 1 }
+-          "ZEPA_CC=$($gcc.Source -replace '\\','/')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+-
+-      - name: Run seed fixpoint gate (seed1 -> seed2 -> seed3)
+-        shell: bash
+-        env:
+-          ZEPA_FIXPOINT_OUT: target/seed-fixpoint-${{ matrix.target }}
+-        run: |
+-          seed_path="target/seeds/${{ matrix.target }}/zepa"
+-          if [[ "${{ runner.os }}" == "Windows" ]]; then
+-            seed_path="target/seeds/${{ matrix.target }}/zepa.exe"
+-          fi
+-          test -x "$seed_path"
+-          ZEPA_SEED1_BIN="$GITHUB_WORKSPACE/$seed_path" \
+-            bash scripts/bootstrap/verify_b4_seed_fixpoint.sh
+-
+-      - name: Upload seed fixpoint evidence
+-        if: always()
+-        uses: actions/upload-artifact@v4
+-        with:
+-          name: zepa-seed-fixpoint-${{ matrix.target }}-${{ github.sha }}
+-          path: target/seed-fixpoint-${{ matrix.target }}/evidence.json
+-          if-no-files-found: warn
+-
+       - name: Generate B4 evidence report with Zepa-produced seed
+         shell: bash
+         run: |
+@@ -1513,6 +1487,78 @@ jobs:
+           path: target/c-backend-verification.tsv
+           if-no-files-found: warn
+ 
++      # Seed fixpoint gate runs LAST in this job, after the B4 evidence
++      # report and the C backend regression verifier: when it sat right
++      # after "Produce Zepa-produced seed binary", its failure skipped
++      # those steps, so c-backend-verification.tsv and the fixpoint
++      # evidence were both missing and the real failure was masked
++      # (CI #1429/#1430, Windows). The gate is still fail-closed: a
++      # fixpoint failure still fails the job, it just cannot take the
++      # B4 evidence down with it.
++      - name: Provision MinGW C compiler for seed fixpoint (Windows)
++        if: runner.os == 'Windows'
++        shell: pwsh
++        run: |
++          # Discover an existing gcc first (the runner image ships
++          # MinGW/MSYS2); choco is only a fallback. The choco mingw
++          # package does NOT install to C:\tools\mingw64 -- it extracts
++          # under C:\ProgramData\chocolatey\lib\mingw\tools\install\
++          # mingw64 -- and Get-ChildItem returns FileInfo (.FullName),
++          # not the CommandInfo (.Source) Get-Command returns; the old
++          # step mixed those up and could write an empty ZEPA_CC.
++          function Find-Gcc {
++            $candidates = @(
++              'C:\mingw64\bin\gcc.exe',
++              'C:\msys64\mingw64\bin\gcc.exe',
++              'C:\msys64\ucrt64\bin\gcc.exe',
++              'C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin\gcc.exe',
++              'C:\tools\mingw64\bin\gcc.exe',
++              'C:\TDM-GCC-64\bin\gcc.exe'
++            )
++            foreach ($candidate in $candidates) {
++              if (Test-Path $candidate) { return $candidate }
++            }
++            $cmd = Get-Command gcc -ErrorAction SilentlyContinue
++            if ($cmd) { return $cmd.Source }
++            return $null
++          }
++          $gcc = Find-Gcc
++          if (-not $gcc) {
++            choco install mingw -y --no-progress
++            Write-Host "choco install mingw exit code: $LASTEXITCODE"
++            $gcc = Find-Gcc
++          }
++          if (-not $gcc) { Write-Error "no MinGW gcc found (discovery + choco install)"; exit 1 }
++          & $gcc --version
++          if ($LASTEXITCODE -ne 0) { Write-Error "gcc at $gcc does not run"; exit 1 }
++          "ZEPA_CC=$($gcc -replace '\\','/')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
++          Write-Host "ZEPA_CC=$($gcc -replace '\\','/')"
++          exit 0
++
++      - name: Run seed fixpoint gate (seed1 -> seed2 -> seed3)
++        shell: bash
++        env:
++          ZEPA_FIXPOINT_OUT: target/seed-fixpoint-${{ matrix.target }}
++        run: |
++          seed_path="target/seeds/${{ matrix.target }}/zepa"
++          if [[ "${{ runner.os }}" == "Windows" ]]; then
++            seed_path="target/seeds/${{ matrix.target }}/zepa.exe"
++          fi
++          echo "seed1: $seed_path (ZEPA_CC=${ZEPA_CC:-<unset, script defaults to cc>})"
++          test -x "$seed_path"
++          ZEPA_SEED1_BIN="$GITHUB_WORKSPACE/$seed_path" \
++            bash scripts/bootstrap/verify_b4_seed_fixpoint.sh
++
++      - name: Upload seed fixpoint evidence
++        if: always()
++        uses: actions/upload-artifact@v4
++        with:
++          name: zepa-seed-fixpoint-${{ matrix.target }}-${{ github.sha }}
++          path: |
++            target/seed-fixpoint-${{ matrix.target }}/evidence.json
++            target/seed-fixpoint-${{ matrix.target }}/logs/*.log
++          if-no-files-found: warn
++
+   b4-c-backend-cross-platform:
+     name: B4 C Backend Cross-Platform Comparison
+     if: >-
+diff --git a/examples/redis_tcp_hello.zp b/examples/redis_tcp_hello.zp
+index 4375f432..1e815e9e 100644
+--- a/examples/redis_tcp_hello.zp
++++ b/examples/redis_tcp_hello.zp
+@@ -2,8 +2,18 @@
+ # Needs a Redis on 127.0.0.1:6379 (no TLS in v1: loopback/VPC only).
+ # Redis keeps the connection open after replying, so idle_timeout_ms
+ # frames the response instead of waiting for EOF.
+-let reply = tcp_exchange("127.0.0.1", 6379, "*1\r\n$4\r\nPING\r\n", {"timeout_ms": 5000, "idle_timeout_ms": 100})
+-say reply
++#
++# CI runs every examples/*.zp, so the Redis part is opt-in (same
++# convention as telegram_bot.zp): without ZEPA_REDIS_HELLO=1 this
++# prints how to enable it, runs the offline argon2id part below, and
++# exits successfully.
++#
++#   ZEPA_REDIS_HELLO=1 zepa examples/redis_tcp_hello.zp
++if env_get("ZEPA_REDIS_HELLO", "") == "1":
++    let reply = tcp_exchange("127.0.0.1", 6379, "*1\r\n$4\r\nPING\r\n", {"timeout_ms": 5000, "idle_timeout_ms": 100})
++    say reply
++else:
++    say "Set ZEPA_REDIS_HELLO=1 with a Redis on 127.0.0.1:6379 to run the tcp_exchange PING."
+ 
+ # Passwords: argon2id PHC string, verify-then-upgrade on login.
+ let stored = password_hash("correct horse battery staple")
+diff --git a/scripts/bootstrap/verify_b4_seed_fixpoint.sh b/scripts/bootstrap/verify_b4_seed_fixpoint.sh
+index 21c5e5c9..8308a9ff 100755
+--- a/scripts/bootstrap/verify_b4_seed_fixpoint.sh
++++ b/scripts/bootstrap/verify_b4_seed_fixpoint.sh
+@@ -42,8 +42,33 @@ case "$(uname -s 2>/dev/null || echo unknown)" in
+     MINGW*|MSYS*|CYGWIN*) EXE=".exe" ;;
+ esac
+ 
+-fail() { echo "FAIL: $1"; echo "evidence dir: $OUT"; exit 1; }
+-blocked() { echo "BLOCKED: $1"; echo "evidence dir: $OUT"; exit 3; }
++CC_BIN="${ZEPA_CC:-cc}"
++# Evidence is written on EVERY exit path, not only on PASS: a failed
++# or blocked gate must still leave evidence.json (status + reason)
++# for the CI artifact upload, instead of a missing-file warning that
++# hides which stage failed. The PASS path below overwrites this
++# with the full hash evidence.
++write_evidence() { # $1 status, $2 reason
++    local reason="$2"
++    reason=${reason//\\/\\\\}
++    reason=${reason//\"/\\\"}
++    cat > "$EVIDENCE" <<EOF
++{
++  "schema": "zepa.seed_fixpoint_evidence",
++  "schema_version": 1,
++  "status": "$1",
++  "reason": "$reason",
++  "git_head": "$(git rev-parse HEAD 2>/dev/null || echo unknown)",
++  "platform": "$(uname -s 2>/dev/null || echo unknown)-$(uname -m 2>/dev/null || echo unknown)",
++  "cc": "$CC_BIN",
++  "seed1_provenance": "${SEED1_PROVENANCE:-unknown}",
++  "self_hosted_flip": false
++}
++EOF
++    cat "$EVIDENCE"
++}
++fail() { echo "FAIL: $1"; write_evidence fail "$1"; echo "evidence dir: $OUT"; exit 1; }
++blocked() { echo "BLOCKED: $1"; write_evidence blocked "$1"; echo "evidence dir: $OUT"; exit 3; }
+ sha256_of() {
+     if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1;
+     elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1;
+@@ -55,10 +80,17 @@ run_logged() { # $1 label, rest: command; returns command rc
+     "$@" >"$OUT/logs/$label.log" 2>&1
+     local rc=$?
+     echo "  rc=$rc log=$OUT/logs/$label.log"
++    if [ $rc -ne 0 ]; then
++        # Surface the failure in the CI step log itself; the log
++        # files are also uploaded as artifacts, but the step log is
++        # what a reader sees first.
++        echo "--- tail -n 50 $OUT/logs/$label.log ---"
++        tail -n 50 "$OUT/logs/$label.log" 2>/dev/null || true
++        echo "--- end tail $label ---"
++    fi
+     return $rc
+ }
+ 
+-CC_BIN="${ZEPA_CC:-cc}"
+ command -v "$CC_BIN" >/dev/null 2>&1 || [ -x "$CC_BIN" ] \
+     || blocked "no C compiler '$CC_BIN' (set ZEPA_CC)"
+ 
+@@ -122,10 +154,13 @@ if cmp -s "$OUT/seed2.c" "$OUT/seed3.c"; then C_IDENTICAL=true; fi
+ BIN_IDENTICAL=false
+ if cmp -s "$OUT/seed2$EXE" "$OUT/seed3$EXE"; then BIN_IDENTICAL=true; fi
+ GIT_HEAD=$(git rev-parse HEAD 2>/dev/null || echo unknown)
++FIXPOINT_STATUS=pass
++[ "$C_IDENTICAL" = true ] || FIXPOINT_STATUS=fail
+ cat > "$EVIDENCE" <<EOF
+ {
+   "schema": "zepa.seed_fixpoint_evidence",
+   "schema_version": 1,
++  "status": "$FIXPOINT_STATUS",
+   "git_head": "$GIT_HEAD",
+   "platform": "$(uname -s 2>/dev/null || echo unknown)-$(uname -m 2>/dev/null || echo unknown)",
+   "cc": "$CC_BIN",
+@@ -143,7 +178,7 @@ cat > "$EVIDENCE" <<EOF
+ }
+ EOF
+ cat "$EVIDENCE"
+-[ "$C_IDENTICAL" = true ] || fail "seed2.c != seed3.c (no emitted-C fixpoint)"
++[ "$C_IDENTICAL" = true ] || { echo "FAIL: seed2.c != seed3.c (no emitted-C fixpoint)"; echo "evidence dir: $OUT"; exit 1; }
+ echo "PASS: seed fixpoint (seed2.c == seed3.c byte-identical; binary identical: $BIN_IDENTICAL)"
+ echo "evidence: $EVIDENCE"
+ exit 0
