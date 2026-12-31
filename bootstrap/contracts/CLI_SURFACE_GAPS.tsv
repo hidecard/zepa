@@ -5,20 +5,16 @@
 # batch. Rows only shrink. self_hosted stays false while any row remains
 # (unless the command is removed from the shipped surface with owner
 # approval and docs/help updated in the same batch).
+# Batch 3 (seed project core) removed: lock, lock-migrate, clean,
+# install, update, new, init (offline paths; registry fetch is batch 4
+# and fails closed, never unknown_command).
 # command	area	batch
-lock	project	3
-lock-migrate	project	3
 add	registry	4
 remove	registry	4
-clean	project	3
 publish	registry	4
-install	project	3
-update	project	3
 search	registry	4
 info	registry	4
 registry	registry	4
-new	project	3
-init	project	3
 dev	web	6
 web	web	6
 explain	web	6

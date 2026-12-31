@@ -134,8 +134,11 @@ export fn semver_digits(value, index):
     return semver_digits(value, index + 1)
 
 export fn semver_component(value):
+    # -1 sentinel, not none: the owned C backend represents both
+    # none and 0 as 0, so a "0" component (e.g. patch in 1.2.0)
+    # was indistinguishable from invalid under seed2.
     if value == "" or not semver_digits(value, 0):
-        return none
+        return -1
     return from_json(value)
 
 export fn semver_parse(raw):
@@ -150,17 +153,17 @@ export fn semver_parse(raw):
     if len(parts) == 0 or len(parts) > 3:
         return {"major": 0, "minor": 0, "ok": false, "patch": 0, "raw": raw}
     let major = semver_component(parts[0])
-    if major == none:
+    if major < 0:
         return {"major": 0, "minor": 0, "ok": false, "patch": 0, "raw": raw}
     let minor = 0
     let patch = 0
     if len(parts) >= 2:
         minor = semver_component(parts[1])
-        if minor == none:
+        if minor < 0:
             return {"major": 0, "minor": 0, "ok": false, "patch": 0, "raw": raw}
     if len(parts) == 3:
         patch = semver_component(parts[2])
-        if patch == none:
+        if patch < 0:
             return {"major": 0, "minor": 0, "ok": false, "patch": 0, "raw": raw}
     return {"major": major, "minor": minor, "ok": true, "patch": patch, "raw": raw}
 
