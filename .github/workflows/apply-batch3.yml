@@ -32,20 +32,15 @@ jobs:
             wc -l /tmp/cli.tsv; test -s /tmp/cli.tsv
             cp /tmp/cli.tsv bootstrap/contracts/CLI_SURFACE_GAPS.tsv
             extract_added bootstrap/b4/seed_entry.zp > /tmp/seed_added.txt
-            wc -l /tmp/seed_added.txt; grep -c usage /tmp/seed_added.txt || true; head -5 /tmp/seed_added.txt
-            grep -m1 'usage: zepa' /tmp/seed_added.txt > /tmp/usage_patch.txt || true
-            grep -m1 'return "usage: zepa' bootstrap/b4/seed_entry.zp > /tmp/usage_current.txt
-            cat /tmp/usage_patch.txt /tmp/usage_current.txt
-            test -s /tmp/usage_patch.txt
-            awk 'BEGIN {getline p < "/tmp/usage_patch.txt"; getline c < "/tmp/usage_current.txt"; sub(/^[^\"]*\"/, "", p); sub(/\"$/, "", p); sub(/^[^\"]*\"/, "", c); sub(/\"$/, "", c); np=split(p, pa, " \\| "); nc=split(c, ca, " \\| "); for (i=1; i<=np; i++) seen[pa[i]]=1; out=""; for (i=1; i<=np; i++) { if (pa[i] ~ /^zepa --help/) { for (j=1; j<=nc; j++) if (!(ca[j] in seen)) { out=out (out ? " | " : "") ca[j]; seen[ca[j]]=1 } } out=out (out ? " | " : "") pa[i] } print "    return \"" out "\""}' > /tmp/usage_merged.txt
-            cat /tmp/usage_merged.txt
-            awk 'BEGIN {getline u < "/tmp/usage_merged.txt"} /return "usage: zepa/ && !done {print u; done=1; next} {print}' bootstrap/b4/seed_entry.zp > /tmp/seed_entry.zp
+            grep -m1 'usage: zepa' /tmp/seed_added.txt > /tmp/usage_patch.txt
+            cat /tmp/usage_patch.txt
+            awk 'BEGIN {getline u < "/tmp/usage_patch.txt"} /return "usage: zepa/ && !done {print u; done=1; next} {print}' bootstrap/b4/seed_entry.zp > /tmp/seed_entry.zp
             mv /tmp/seed_entry.zp bootstrap/b4/seed_entry.zp
-            grep -q 'seed_version = "2.14.0"' bootstrap/b4/seed_entry.zp
-            grep -q '^import seed_project$' bootstrap/b4/seed_entry.zp || sed -i '/^import seed_cli$/a import seed_project' bootstrap/b4/seed_entry.zp
+            grep -q 'return "zepa 2.14.0 (seed)"' bootstrap/b4/seed_entry.zp
+            grep -q 'seed_project.zp' bootstrap/b4/seed_entry.zp || sed -i '/c_backend.zp"$/a import "bootstrap/b4/seed_project.zp"' bootstrap/b4/seed_entry.zp
             perl -i -pe 's/process_run\(compiler, cc_args, 120000\)/process_run(compiler, cc_args, seed_cc_timeout_ms())/; s/process_run\(compiler, retry_args, 120000\)/process_run(compiler, retry_args, seed_cc_timeout_ms())/; s/"exceeded the 10 second limit"/"second limit"/' bootstrap/b4/seed_entry.zp
             perl -i -pe 's/"process_run caps cc at 10 seconds and this link needs longer; link externally \(host compile_c\) until the deadline is configurable"/"the cc deadline (ZEPA_CC_TIMEOUT_MS, default 120s) was exceeded and this link needs longer; raise ZEPA_CC_TIMEOUT_MS or link externally (host compile_c)"/' bootstrap/b4/seed_entry.zp
-            sed 's/^[^\"]*\"//; s/\"$//' /tmp/usage_merged.txt > /tmp/usage_str.txt
+            sed 's/^[^\"]*\"//; s/\"$//' /tmp/usage_patch.txt > /tmp/usage_str.txt
             cat /tmp/usage_str.txt
             for name in seed_help seed_no_args seed_unknown seed_run_no_file; do awk -v name="$name" 'BEGIN {getline u < "/tmp/usage_str.txt"; if (name=="seed_help") line=name ":[\"" u "\"]:0"; else if (name=="seed_no_args") line=name ":[\"" u "\"]:2"; else if (name=="seed_unknown") line=name ":[\"error: unknown_command:bogus\",\"" u "\"]:2"; else line=name ":[\"error: run_requires_file\",\"" u "\"]:2"} $0 ~ "^" name ":" && !done {print line; done=1; next} {print}' scripts/bootstrap/verify_b4_vm_opcode_coverage.sh > /tmp/verify.sh; mv /tmp/verify.sh scripts/bootstrap/verify_b4_vm_opcode_coverage.sh; echo "verify replaced: $name"; done
             grep -n '^seed_help:' scripts/bootstrap/verify_b4_vm_opcode_coverage.sh | cut -c1-200
@@ -53,7 +48,7 @@ jobs:
           fi
           if [ -n "$(git ls-files -u)" ]; then git ls-files -u; exit 1; fi
           if find . -name '*.rej' | grep -q .; then find . -name '*.rej'; exit 1; fi
-          grep -n 'import seed_project' bootstrap/b4/seed_entry.zp
+          grep -n 'seed_project' bootstrap/b4/seed_entry.zp | head -3
           grep -n 'seed_version' bootstrap/b4/seed_entry.zp | head -3
           grep -c 'seed_cc_timeout_ms()' bootstrap/b4/seed_entry.zp
           grep -n 'usage: zepa run' bootstrap/b4/seed_entry.zp | cut -c1-300
