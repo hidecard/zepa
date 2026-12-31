@@ -18,26 +18,16 @@ jobs:
           test -f .ci-staging/scram/PATCH.diff
           git apply --stat .ci-staging/scram/PATCH.diff
           files=$(git apply --numstat .ci-staging/scram/PATCH.diff | wc -l)
-          echo "patch files: $files"
           test "$files" -eq 13
           git apply --check --whitespace=nowarn --exclude=CHANGELOG.md --exclude=CHANGELOG_EN.md --exclude=CHANGELOG_MM.md .ci-staging/scram/PATCH.diff
           echo 'apply-check (non-changelog) ok'
-          for f in CHANGELOG.md CHANGELOG_EN.md CHANGELOG_MM.md; do
-            echo "=== $f added lines in patch:"
-            awk -v file="$f" '$0 ~ "^diff --git a/" file " " {on=1; next} /^diff --git / {on=0} on && /^\+/ && !/^\+\+\+/ {print substr($0,2)}' .ci-staging/scram/PATCH.diff
-            echo "=== $f removed lines in patch:"
-            awk -v file="$f" '$0 ~ "^diff --git a/" file " " {on=1; next} /^diff --git / {on=0} on && /^-/ && !/^---/ {print substr($0,2)}' .ci-staging/scram/PATCH.diff
-            removed=$(awk -v file="$f" '$0 ~ "^diff --git a/" file " " {on=1; next} /^diff --git / {on=0} on && /^-/ && !/^---/ && length($0)>1 {c++} END {print c+0}' .ci-staging/scram/PATCH.diff)
-            test "$removed" -eq 0
-            head -n 20 "$f"
-          done
+          printf '%s\n' 'import pathlib,sys' 'f=sys.argv[1]' 'added=pathlib.Path("/tmp/added.txt").read_text().splitlines()' 'removed=pathlib.Path("/tmp/removed.txt").read_text().splitlines()' 'text=pathlib.Path(f).read_text()' 'for old in removed:' '    if old and old in text:' '        repl=[a for a in added if "sha256_b64" not in a]' '        text=text.replace(old,repl[0],1) if repl else text.replace(old+"\n","",1)' '        print(f,"replaced superseded bullet")' '    elif old:' '        print(f,"removed bullet not present on master; keeping current wording")' 'new=[a for a in added if "sha256_b64" in a]' 'assert len(new)==1,new' 'assert new[0] not in text' 'out=[];done=False' 'for line in text.splitlines(True):' '    out.append(line)' '    if not done and line.startswith("## Unreleased"):' '        out.append("\n"+new[0]+"\n");done=True' 'assert done,f' 'pathlib.Path(f).write_text("".join(out))' 'print(f,"inserted binary helper bullet")' > /tmp/fix.py
           git apply --whitespace=nowarn --exclude=CHANGELOG.md --exclude=CHANGELOG_EN.md --exclude=CHANGELOG_MM.md .ci-staging/scram/PATCH.diff
           for f in CHANGELOG.md CHANGELOG_EN.md CHANGELOG_MM.md; do
             awk -v file="$f" '$0 ~ "^diff --git a/" file " " {on=1; next} /^diff --git / {on=0} on && /^\+/ && !/^\+\+\+/ {print substr($0,2)}' .ci-staging/scram/PATCH.diff > /tmp/added.txt
-            test -s /tmp/added.txt
-            awk 'FNR==NR {a[++n]=$0; next} {print} /^## Unreleased/ && !done {print ""; for (i=1;i<=n;i++) print a[i]; done=1}' /tmp/added.txt "$f" > /tmp/out.md
-            grep -q 'sha256_b64' /tmp/out.md
-            mv /tmp/out.md "$f"
+            awk -v file="$f" '$0 ~ "^diff --git a/" file " " {on=1; next} /^diff --git / {on=0} on && /^-/ && !/^---/ {print substr($0,2)}' .ci-staging/scram/PATCH.diff > /tmp/removed.txt
+            cat /tmp/added.txt
+            python3 /tmp/fix.py "$f"
           done
           rm -rf .ci-staging/scram
           git add -A
