@@ -2,8 +2,18 @@
 # Needs a Redis on 127.0.0.1:6379 (no TLS in v1: loopback/VPC only).
 # Redis keeps the connection open after replying, so idle_timeout_ms
 # frames the response instead of waiting for EOF.
-let reply = tcp_exchange("127.0.0.1", 6379, "*1\r\n$4\r\nPING\r\n", {"timeout_ms": 5000, "idle_timeout_ms": 100})
-say reply
+#
+# CI runs every examples/*.zp, so the Redis part is opt-in (same
+# convention as telegram_bot.zp): without ZEPA_REDIS_HELLO=1 this
+# prints how to enable it, runs the offline argon2id part below, and
+# exits successfully.
+#
+#   ZEPA_REDIS_HELLO=1 zepa examples/redis_tcp_hello.zp
+if env_get("ZEPA_REDIS_HELLO", "") == "1":
+    let reply = tcp_exchange("127.0.0.1", 6379, "*1\r\n$4\r\nPING\r\n", {"timeout_ms": 5000, "idle_timeout_ms": 100})
+    say reply
+else:
+    say "Set ZEPA_REDIS_HELLO=1 with a Redis on 127.0.0.1:6379 to run the tcp_exchange PING."
 
 # Passwords: argon2id PHC string, verify-then-upgrade on login.
 let stored = password_hash("correct horse battery staple")

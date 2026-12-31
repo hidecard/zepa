@@ -42,8 +42,33 @@ case "$(uname -s 2>/dev/null || echo unknown)" in
     MINGW*|MSYS*|CYGWIN*) EXE=".exe" ;;
 esac
 
-fail() { echo "FAIL: $1"; echo "evidence dir: $OUT"; exit 1; }
-blocked() { echo "BLOCKED: $1"; echo "evidence dir: $OUT"; exit 3; }
+CC_BIN="${ZEPA_CC:-cc}"
+# Evidence is written on EVERY exit path, not only on PASS: a failed
+# or blocked gate must still leave evidence.json (status + reason)
+# for the CI artifact upload, instead of a missing-file warning that
+# hides which stage failed. The PASS path below overwrites this
+# with the full hash evidence.
+write_evidence() { # $1 status, $2 reason
+    local reason="$2"
+    reason=${reason//\\/\\\\}
+    reason=${reason//\"/\\\"}
+    cat > "$EVIDENCE" <<EOF
+{
+  "schema": "zepa.seed_fixpoint_evidence",
+  "schema_version": 1,
+  "status": "$1",
+  "reason": "$reason",
+  "git_head": "$(git rev-parse HEAD 2>/dev/null || echo unknown)",
+  "platform": "$(uname -s 2>/dev/null || echo unknown)-$(uname -m 2>/dev/null || echo unknown)",
+  "cc": "$CC_BIN",
+  "seed1_provenance": "${SEED1_PROVENANCE:-unknown}",
+  "self_hosted_flip": false
+}
+EOF
+    cat "$EVIDENCE"
+}
+fail() { echo "FAIL: $1"; write_evidence fail "$1"; echo "evidence dir: $OUT"; exit 1; }
+blocked() { echo "BLOCKED: $1"; write_evidence blocked "$1"; echo "evidence dir: $OUT"; exit 3; }
 sha256_of() {
     if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1;
     elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1;
@@ -55,10 +80,17 @@ run_logged() { # $1 label, rest: command; returns command rc
     "$@" >"$OUT/logs/$label.log" 2>&1
     local rc=$?
     echo "  rc=$rc log=$OUT/logs/$label.log"
+    if [ $rc -ne 0 ]; then
+        # Surface the failure in the CI step log itself; the log
+        # files are also uploaded as artifacts, but the step log is
+        # what a reader sees first.
+        echo "--- tail -n 50 $OUT/logs/$label.log ---"
+        tail -n 50 "$OUT/logs/$label.log" 2>/dev/null || true
+        echo "--- end tail $label ---"
+    fi
     return $rc
 }
 
-CC_BIN="${ZEPA_CC:-cc}"
 command -v "$CC_BIN" >/dev/null 2>&1 || [ -x "$CC_BIN" ] \
     || blocked "no C compiler '$CC_BIN' (set ZEPA_CC)"
 
@@ -122,10 +154,13 @@ if cmp -s "$OUT/seed2.c" "$OUT/seed3.c"; then C_IDENTICAL=true; fi
 BIN_IDENTICAL=false
 if cmp -s "$OUT/seed2$EXE" "$OUT/seed3$EXE"; then BIN_IDENTICAL=true; fi
 GIT_HEAD=$(git rev-parse HEAD 2>/dev/null || echo unknown)
+FIXPOINT_STATUS=pass
+[ "$C_IDENTICAL" = true ] || FIXPOINT_STATUS=fail
 cat > "$EVIDENCE" <<EOF
 {
   "schema": "zepa.seed_fixpoint_evidence",
   "schema_version": 1,
+  "status": "$FIXPOINT_STATUS",
   "git_head": "$GIT_HEAD",
   "platform": "$(uname -s 2>/dev/null || echo unknown)-$(uname -m 2>/dev/null || echo unknown)",
   "cc": "$CC_BIN",
@@ -143,7 +178,7 @@ cat > "$EVIDENCE" <<EOF
 }
 EOF
 cat "$EVIDENCE"
-[ "$C_IDENTICAL" = true ] || fail "seed2.c != seed3.c (no emitted-C fixpoint)"
+[ "$C_IDENTICAL" = true ] || { echo "FAIL: seed2.c != seed3.c (no emitted-C fixpoint)"; echo "evidence dir: $OUT"; exit 1; }
 echo "PASS: seed fixpoint (seed2.c == seed3.c byte-identical; binary identical: $BIN_IDENTICAL)"
 echo "evidence: $EVIDENCE"
 exit 0
