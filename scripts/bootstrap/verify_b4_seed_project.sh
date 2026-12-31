@@ -5,7 +5,8 @@
 # Drives a seed binary (ZEPA_BIN, else $1) as a black box against
 # temp projects; expectations mirror the Rust reference CLI
 # (cli.rs/project.rs/new_project.rs) at the audited base.
-# Registry/network paths must fail closed naming batch 4.
+# Registry paths: local index/file sources work (batch 4); HTTP(S)
+# fails closed naming the missing network primitive.
 # Not CI-wired yet (ci.yml is Browser-direct); wire next to the
 # fixpoint + seed2 repo gates when landed, Linux+Windows.
 set -euo pipefail
@@ -127,13 +128,13 @@ with tempfile.TemporaryDirectory() as tmp:
     expect("dep cycle", ["lock", "bad"], root, 1, "dependency cycle detected")
     (lib / "zepa.toml").write_text('[package]\nname = "lib"\nversion = "0.2.0"\nmain = "main.zp"\n')
 
-    # registry dep offline: v1 lock, index set refuses (batch 4)
+    # registry dep offline: v1 lock; untrusted HTTPS index refuses
     reg = root / "reg"; reg.mkdir()
     (reg / "main.zp").write_text('say "hi"\n')
     (reg / "zepa.toml").write_text('[package]\nname = "reg"\nversion = "0.1.0"\nmain = "main.zp"\n\n[dependencies]\njson = "^1.0.0"\n')
     expect("lock registry offline v1", ["lock", "reg"], root, 0, "wrote zepa.lock with 1")
     check("lock v1 registry", "lockfile_version = 1" in (reg / "zepa.lock").read_text())
-    expect("lock index refuses", ["lock", "reg"], root, 1, "batch 4",
+    expect("lock index refuses", ["lock", "reg"], root, 1, "not trusted",
            {"ZEPA_REGISTRY_INDEX": "https://example.invalid/index.json"})
     expect("lock-migrate needs index", ["lock-migrate", "reg"], root, 1,
            "legacy registry lockfile requires migration")
@@ -223,7 +224,8 @@ with tempfile.TemporaryDirectory() as tmp:
     expect("new bad slug", ["new", "Bad_Name", "--json"], root, 1, "INVALID_NAME")
     expect("new unknown template", ["new", "x-app", "--template", "nope"], root, 1,
            "Unknown template")
-    expect("new registry template batch4", ["new", "registry:foo"], root, 1, "batch 4")
+    expect("new registry template https fail-closed", ["new", "registry:foo"], root, 1,
+           "no HTTP/TLS primitive")
     expect("new unknown option", ["new", "x-app", "--bogus"], root, 2, "unknown option")
     expect("new help", ["new", "--help"], root, 0, "Create a new Zepa project")
     expect("new target not empty", ["new", "app", "--template", "hello"], root, 1,

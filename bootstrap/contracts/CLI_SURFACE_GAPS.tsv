@@ -6,15 +6,12 @@
 # (unless the command is removed from the shipped surface with owner
 # approval and docs/help updated in the same batch).
 # Batch 3 (seed project core) removed: lock, lock-migrate, clean,
-# install, update, new, init (offline paths; registry fetch is batch 4
-# and fails closed, never unknown_command).
+# install, update, new, init (offline paths).
+# Batch 4 (seed registry) removed: add, remove, publish, search, info,
+# registry. Local index/file sources and local package artifacts work
+# in the seed; HTTP(S) fetch/upload/serve fail closed (no network
+# primitive in the owned runtime), never unknown_command.
 # command	area	batch
-add	registry	4
-remove	registry	4
-publish	registry	4
-search	registry	4
-info	registry	4
-registry	registry	4
 dev	web	6
 web	web	6
 explain	web	6

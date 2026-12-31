@@ -2,8 +2,8 @@
 
 Full self-host plan (`~/workspace/zepa-full-selfhost/PLAN.md`) batch 3,
 on the batch2 primitives tree. **No push in this batch; local only.**
-`self_hosted` stays `false`: registry, LSP, web/db and tooling
-commands are still Rust-owned (batches 4–6), and the shipped binary
+`self_hosted` stays `false`: registry (batch 4), LSP, web/db and
+tooling commands are still Rust-owned, and the shipped binary
 is still the Rust build until the batch 8 flip.
 
 ## What landed in the seed subject
@@ -19,7 +19,8 @@ plus the b3 package helpers (`semver_satisfies`):
   [--json]`, `new --list [--json]`, `new --help` — bundled templates
   embedded from `native/templates/`, slug validation, overwrite
   refusal, stable error codes, one JSON document in `--json` mode.
-  `registry:` templates refuse loudly (batch 4).
+  `registry:` templates delegate to the batch-4 registry module
+  (`docs/SELF_HOSTING_REGISTRY_EN.md`).
 - `init <dir>` — generic project (`zepa.toml`, `main.zp`,
   `tests/smoke_test.zp`), existing path refused.
 - `check [--json] [dir|file.zp]` — project form: manifest syntax,
@@ -40,8 +41,8 @@ plus the b3 package helpers (`semver_satisfies`):
   dependency graph validation incl. cycles, legacy
   `zap.toml`/`zap.lock` read fallback with warnings.
 - `lock-migrate [dir]` — already-v2 and no-registry-dependency
-  no-ops, missing-index error; the index-backed migration refuses
-  (batch 4).
+  no-ops, missing-index error; index-backed migration resolves
+  through the batch-4 registry module (local index).
 - `install [--locked] [dir]` — offline locked-cache path: lockfile
   validation, locked-set requirement check (b3 semver), cache
   SHA-256 verification, ustar `.pkg` extraction mirroring
@@ -51,8 +52,9 @@ plus the b3 package helpers (`semver_satisfies`):
 - `clean [dir] [--json]` — removes `.zepa/{packages,cache,build,tmp}`
   and legacy `.zap/…`, empty-parent cleanup, manifest required,
   root/home refusal, Rust JSON shape.
-- `doctor` scope line now says frontend + project core; Rust still
-  owns registry/lsp/web/db. Usage line lists the new commands.
+- `doctor` scope line said frontend + project core at batch 3
+  (batch 4 adds registry); Rust still owns lsp/web/db. Usage line
+  lists the new commands.
 
 `bootstrap/contracts/CLI_SURFACE_GAPS.tsv` shrinks by the seven
 batch-3 rows (`lock`, `lock-migrate`, `clean`, `install`, `update`,
@@ -61,11 +63,11 @@ this tree carries the post-batch3 version for the merge.
 
 ## Offline boundary (declared, never silent)
 
-Registry dependencies resolve only from an existing canonical
-`zepa.lock` plus a verified cache — the Rust no-index path. Anything
-that would fetch an index or package (`ZEPA_REGISTRY_INDEX` set for
-lock/update/migrate, install cache miss with an index set, registry
-templates) fails closed naming batch 4.
+At batch 3, registry dependencies resolved only from an existing
+canonical `zepa.lock` plus a verified cache. Batch 4
+(`docs/SELF_HOSTING_REGISTRY_EN.md`) adds local-index resolution for
+lock/update/lock-migrate/install and registry templates; HTTP(S)
+fetch still fails closed (no network primitive).
 
 ## Declared divergences
 
@@ -99,7 +101,7 @@ templates) fails closed naming batch 4.
   lifecycle, check negatives (unknown section, missing name/main,
   unknown annotation, return mismatch, syntax, missing import, stale
   lock), local-path dependency + cycle, registry offline v1 +
-  index refusal, locked-cache ustar install + tamper + traversal
+  index refusal (updated in batch 4), locked-cache ustar install + tamper + traversal
   refusal + cache miss, Web scaffold + lifecycle, all four bundled
   templates + list/JSON/errors, build file form, unknown command,
   honest doctor. Results recorded in the batch README.

@@ -3,9 +3,9 @@
 Full self-host plan (`~/workspace/zepa-full-selfhost/PLAN.md`) batch 3
 ကို batch2 primitives tree ပေါ်မှာ လုပ်ထားတာပါ။
 **ဒီ batch မှာ push မလုပ်ပါ၊ local ပဲ။**
-`self_hosted` က `false` ပဲ ဆက်ရှိပါတယ် — registry, LSP, web/db,
-tooling command တွေက Rust ပိုင်ဆိုင်မှုအောက်မှာပဲ ရှိသေးတယ်
-(batch 4–6)၊ shipped binary ကလည်း batch 8 flip မလုပ်ခင်အထိ
+`self_hosted` က `false` ပဲ ဆက်ရှိပါတယ် — registry (batch 4),
+LSP, web/db, tooling command တွေက Rust ပိုင်ဆိုင်မှုအောက်မှာပဲ
+ရှိသေးတယ်၊ shipped binary ကလည်း batch 8 flip မလုပ်ခင်အထိ
 Rust build ပဲ ဖြစ်ပါတယ်။
 
 ## Seed subject ထဲ ရောက်လာတာတွေ
@@ -23,8 +23,9 @@ Rust build ပဲ ဖြစ်ပါတယ်။
   [--json]`, `new --list [--json]`, `new --help` — bundled
   template တွေ `native/templates/` ကနေ embed၊ slug validation,
   overwrite refusal, stable error code, `--json` မှာ JSON
-  document တစ်ခု။ `registry:` template က batch 4 မို့ ရှင်းရှင်း
-  refuse လုပ်တယ်။
+  document တစ်ခု။ `registry:` template က batch-4 registry
+  module ဆီ delegate လုပ်တယ်
+  (`docs/SELF_HOSTING_REGISTRY_MM.md`)။
 - `init <dir>` — generic project (`zepa.toml`, `main.zp`,
   `tests/smoke_test.zp`)၊ ရှိပြီးသား path ကို refuse။
 - `check [--json] [dir|file.zp]` — project form: manifest syntax,
@@ -48,7 +49,8 @@ Rust build ပဲ ဖြစ်ပါတယ်။
   `zap.toml`/`zap.lock` read fallback + warning။
 - `lock-migrate [dir]` — already-v2 နဲ့ registry dependency
   မရှိတဲ့ no-op တွေ၊ index မရှိရင် error၊ index-backed
-  migration က batch 4 မို့ refuse။
+  migration က batch-4 registry module (local index) နဲ့
+  resolve လုပ်တယ်။
 - `install [--locked] [dir]` — offline locked-cache path:
   lockfile validation, locked-set requirement check (b3 semver),
   cache SHA-256 verify, ustar `.pkg` extraction
@@ -59,8 +61,9 @@ Rust build ပဲ ဖြစ်ပါတယ်။
 - `clean [dir] [--json]` — `.zepa/{packages,cache,build,tmp}` နဲ့
   legacy `.zap/…` ဖျက်တယ်၊ empty parent cleanup, manifest
   လိုတယ်၊ root/home refusal, Rust JSON ပုံစံ။
-- `doctor` scope line က frontend + project core လို့ ပြောင်းပြီး
-  Rust က registry/lsp/web/db ဆက်ပိုင်တယ်လို့ ပြောတယ်။
+- `doctor` scope line က batch 3 မှာ frontend + project core
+  လို့ ပြောင်းပြီး (batch 4 မှာ registry ထပ်ပါလာတယ်) Rust က
+  lsp/web/db ဆက်ပိုင်တယ်လို့ ပြောတယ်။
   Usage line မှာ command အသစ်တွေ ပါလာတယ်။
 
 `bootstrap/contracts/CLI_SURFACE_GAPS.tsv` က batch-3 row ၇ ခု
@@ -71,12 +74,12 @@ Rust build ပဲ ဖြစ်ပါတယ်။
 
 ## Offline boundary (ရှင်းရှင်းပြောထား၊ တိတ်တိတ်မလုပ်ပါ)
 
-Registry dependency တွေကို ရှိပြီးသား canonical `zepa.lock` +
-verified cache ကနေပဲ resolve လုပ်တယ် — Rust no-index path
-အတိုင်း။ Index/package fetch လုပ်ရမယ့်ဟာ
-(`ZEPA_REGISTRY_INDEX` set ထားပြီး lock/update/migrate,
-index set ထားပြီး install cache miss, registry template) က
-batch 4 လို့ နာမည်တပ်ပြီး fail closed လုပ်တယ်။
+Batch 3 မှာ registry dependency တွေကို ရှိပြီးသား canonical
+`zepa.lock` + verified cache ကနေပဲ resolve လုပ်တယ်။ Batch 4
+(`docs/SELF_HOSTING_REGISTRY_MM.md`) က lock/update/lock-migrate/
+install အတွက် local-index resolution နဲ့ registry template
+တွေ ထပ်ထည့်တယ်၊ HTTP(S) fetch ကတော့ fail closed ဆက်ဖြစ်တယ်
+(network primitive မရှိလို့)။
 
 ## Declared divergence တွေ
 

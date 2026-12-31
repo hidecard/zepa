@@ -9,7 +9,7 @@
 #   new <dir>                      legacy complete Web project scaffold
 #   new <name> [--template <t>]    bundled templates hello|cli|api|library
 #                                  (--path/--json/--list/--help; registry:
-#                                  templates stay batch 4, refused loudly)
+#                                  templates delegate to seed_registry.zp)
 #   init <dir>                     generic project scaffold
 #   check [--json] [dir|file.zp]   project validation (manifest syntax,
 #                                  permissions, database, metadata, web,
@@ -22,12 +22,10 @@
 #   install [--locked] [dir]       offline: locked cache -> ustar extract
 #   clean [dir] [--json]           remove .zepa/.zap state dirs
 #
-# Offline boundary (declared, never silent): registry dependencies are
-# resolved only from an existing canonical zepa.lock + verified cache
-# (the Rust no-index path). Anything that would fetch an index or a
-# package (ZEPA_REGISTRY_INDEX set, lock/update with registry deps and
-# no usable locked set, install with a cache miss) fails closed with a
-# message naming batch 4 instead of pretending. self_hosted stays
+# Registry boundary (batch 4, seed_registry.zp): lock/update/install/
+# lock-migrate resolve through the registry module -- local/file index
+# sources and local package artifacts work; HTTP(S) fetch fails closed
+# (no network primitive in the owned runtime). self_hosted stays
 # false; doctor/help keep saying so.
 #
 # Declared divergences from Rust, each blocked on a missing seed
@@ -1579,24 +1577,10 @@ export fn proj_locked_cache_state(cache_root, locked):
     return {"error": none, "state": "hit"}
 
 export fn proj_resolve_offline(dir, deps, update, locked, warnings):
-    let cache = proj_cache_root(dir, warnings)
-    warnings = cache["warnings"]
-    if not update and len(locked) > 0:
-        let set_check = proj_validate_locked_set(deps, locked)
-        if not set_check["ok"]:
-            return {"error": set_check["error"], "ok": false, "resolved": [], "warnings": warnings}
-        let state = proj_locked_cache_state(cache["path"], locked)
-        if state["state"] == "hit":
-            return {"error": none, "ok": true, "resolved": locked, "warnings": warnings}
-        if state["state"] == "error":
-            return {"error": state["error"], "ok": false, "resolved": [], "warnings": warnings}
-        if not proj_registry_index_set():
-            return {"error": "registry package is not cached without a registry index", "ok": false, "resolved": [], "warnings": warnings}
-    if proj_registry_index_set():
-        return {"error": "registry index resolution is not in the seed yet (full self-host batch 4); unset ZEPA_REGISTRY_INDEX to use the offline locked-cache path", "ok": false, "resolved": [], "warnings": warnings}
-    # Rust no-index legacy: lock/update record requirements only
-    # (lockfile v1); install with no locked set installs nothing.
-    return {"error": none, "ok": true, "resolved": locked, "warnings": warnings}
+    # Batch 4: registry resolution lives in seed_registry.zp (local
+    # index/file sources work, HTTP(S) fails closed). Name kept for
+    # the batch3 call sites.
+    return reg_resolve_dependencies(dir, deps, update, locked, warnings, none)
 
 export fn proj_write_lockfile(dir, verb, warnings):
     let manifest = proj_read_manifest(dir, warnings)
@@ -1668,7 +1652,15 @@ export fn proj_migrate_lockfile(dir, warnings):
         return {"error": none, "info": "zepa.lock does not require migration; it has no registry dependencies", "ok": true, "warnings": warnings}
     if not proj_registry_index_set():
         return {"error": "zepa.lock: legacy registry lockfile requires migration; set ZEPA_REGISTRY_INDEX and run `zepa lock-migrate`", "info": "", "ok": false, "warnings": warnings}
-    return {"error": "registry index resolution is not in the seed yet (full self-host batch 4); lock-migrate with registry dependencies needs the registry batch", "info": "", "ok": false, "warnings": warnings}
+    let resolved = reg_resolve_dependencies(dir, parsed["deps"], true, [], warnings, none)
+    warnings = resolved["warnings"]
+    if not resolved["ok"]:
+        return {"error": resolved["error"], "info": "", "ok": false, "warnings": warnings}
+    let content = proj_canonical_lockfile(name, version, parsed["deps"], resolved["resolved"])
+    let written = proj_write_text(proj_join(dir, "zepa.lock"), content)
+    if not written["ok"]:
+        return {"error": "zepa.lock: cannot write migrated lockfile: " + written["error"], "info": "", "ok": false, "warnings": warnings}
+    return {"error": none, "info": "migrated zepa.lock from version 1 to version 2 with " + str(len(resolved["resolved"])) + " resolved registry packages", "ok": true, "warnings": warnings}
 
 # ustar .pkg extraction, mirroring parse_ustar_package +
 # install_extracted_package: checksum first, whole archive validated
@@ -2231,7 +2223,10 @@ export fn proj_new_command(args, usage):
     if not proj_valid_slug(name):
         return proj_new_error("INVALID_NAME", "Invalid project name \"" + name + "\". Names are lowercase slugs: letters, digits and single hyphens, 1-64 characters (for example \"my-app\").", 1, json_output)
     if starts_with(template, "registry:"):
-        return proj_new_error("REGISTRY_TEMPLATE", "registry template \"" + template + "\" is not in the seed yet (full self-host batch 4); bundled templates: hello, cli, api, library", 1, json_output)
+        let registry_target = path
+        if registry_target == none:
+            registry_target = name
+        return reg_new_registry_template(name, template, registry, registry_target, json_output)
     let files = proj_template_files(template)
     if files == none:
         return proj_new_error("UNKNOWN_TEMPLATE", "Unknown template \"" + template + "\". Available templates: hello, cli, api, library.", 1, json_output)
