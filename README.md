@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/hidecard/zepa/actions/workflows/ci.yml/badge.svg)](https://github.com/hidecard/zepa/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/hidecard/zepa)](https://github.com/hidecard/zepa/releases/latest) [![License](https://img.shields.io/github/license/hidecard/zepa)](LICENSE) [![Docs](https://img.shields.io/badge/docs-EN%20%2F%20MM-blue)](https://zepalang-dev.github.io/Zepa-Docs/) [![Studio](https://img.shields.io/badge/try-Zepa%20Studio-purple)](https://zepalang-dev.github.io/zepa-studio/) [![npm](https://img.shields.io/npm/v/%40zepalang%2Fsdk?label=%40zepalang%2Fsdk)](https://www.npmjs.com/package/@zepalang/sdk) [![PyPI](https://img.shields.io/pypi/v/zepa-sdk)](https://pypi.org/project/zepa-sdk/) [![crates.io](https://img.shields.io/crates/v/zepa-sdk)](https://crates.io/crates/zepa-sdk) [![VS Code](https://img.shields.io/badge/VS%20Code-extension-blue)](https://marketplace.visualstudio.com/items?itemName=Arkaryan.zaplang-support)
 
-**English** · [မြန်မာ](README_MM.md) · [Documentation hub (EN)](docs/DOCUMENTATION_NAVIGATION_EN.md) · [Documentation hub (MM)](docs/DOCUMENTATION_NAVIGATION_MM.md) · [Language guide](docs/LEARN_ZEPA_EN.md) · [Roadmap](docs/ROADMAP.md) · [Contributors](docs/CONTRIBUTORS.md)
+**English** · [မြန်မာ](README_MM.md) · [Documentation hub (EN)](docs/DOCUMENTATION_NAVIGATION_EN.md) · [Documentation hub (MM)](docs/DOCUMENTATION_NAVIGATION_MM.md) · [Language guide](docs/LEARN_ZEPA_EN.md) · [Roadmap](docs/ROADMAP.md) · [Roadmap board](https://github.com/users/hidecard/projects/6) · [Contributors](docs/CONTRIBUTORS.md)
 
 > **Announcement:** [v2.14.0 release notes](https://github.com/hidecard/zepa/releases/tag/v2.14.0) · [Discussion #28](https://github.com/hidecard/zepa/discussions/28)
 
@@ -126,9 +126,8 @@ Projects are simple and user-managed — there is no hidden registry. A typical 
 
 ## Packages and registry
 The package registry is live. The index is at https://zepalang-dev.github.io/zepa-packages/index.json and the registry repository is [ZepaLang-Dev/zepa-packages](https://github.com/ZepaLang-Dev/zepa-packages).
-- **79 official packages** are registered in the live index (validate registry CI green), including `test`, `json`, `log`, `sqlite`, `jwt`, `env`, `datetime`, `csv`, `http`, `markdown`, and `web` **0.2.0** (the Zepa Web framework package).
+- **79 official packages** are registered in the live index (validate registry CI green), including `test`, `json`, `log`, `sqlite`, `jwt`, `env`, `datetime`, `csv`, `http`, `markdown`, and `web` **0.2.0** (the Zepa Web framework package). Listing does not mean every package is feature-complete.
 
-- **79 official packages** are registered in the live index (validate registry CI green), including `test`, `json`, `log`, `sqlite`, `jwt`, `env`, `datetime`, `csv`, `http`, and `markdown`. Listing does not mean every package is feature-complete; resolver/semver work remains partial and `self_hosted=false` (the native CLI is Rust-hosted, not self-hosted).
 - Packages ship as checksum-verified `.zpkg` artifacts; `zepa add json` works today.
 - Four bundled templates are available: `hello`, `cli`, `api`, and `library`.
 - **Honest status:** index checksum verification works, but maintainer signing (`_index.json.asc`) is still pending, so signature verification is not claimed yet.
@@ -137,18 +136,17 @@ Package guide: [docs/PACKAGE_EN.md](docs/PACKAGE_EN.md) · [docs/PACKAGE_MM.md](
 
 ## SDKs and editor
 
-The published SDKs (v0.2.0) wrap the `zepa` CLI — install the CLI first; the SDKs do not bundle the binary. SDKs v0.3.0 are in the repo, not yet published.
+The published SDKs (v0.3.0) wrap the `zepa` CLI — install the CLI first; the SDKs do not bundle the binary.
 | JavaScript / TypeScript | `npm install @zepalang/sdk` |
 | Python | `pip install zepa-sdk` |
 | Rust | `cargo add zepa-sdk` |
 | Go | `go get github.com/ZepaLang-Dev/zepa-sdk-go` |
-| VS Code | ZepaLang extension — Marketplace v0.3.0 (v0.3.1 in repo, pending publish; extension ID unchanged from the Zap era) |
-| Browser | Zepa Studio — 88 mirror entries, WASM pinned to v2.14.0 |
-| Rust | `cargo add zepa-sdk` |
-| VS Code | [Zepalang extension](https://marketplace.visualstudio.com/items?itemName=Arkaryan.zaplang-support) (extension ID unchanged from the Zap era) |
-| Browser | [Zepa Studio](https://zepalang-dev.github.io/zepa-studio/) |
+| VS Code | [Zepalang extension](https://marketplace.visualstudio.com/items?itemName=Arkaryan.zaplang-support) — Marketplace v0.3.0 (v0.3.1 in repo, pending publish; extension ID unchanged from the Zap era) |
+| Browser | [Zepa Studio](https://zepalang-dev.github.io/zepa-studio/) — 88 mirror entries, WASM pinned to v2.14.0 |
 
 SDK source and releases: [ZepaLang-Dev/zepa-sdk](https://github.com/ZepaLang-Dev/zepa-sdk).
+
+AI agent tooling: [ZepaLang-Dev/zepa-skills](https://github.com/ZepaLang-Dev/zepa-skills) — Agent Skills + MCP server for Claude Code, Codex, and Cursor (v0.2.0).
 
 ## Documentation
 
@@ -197,6 +195,7 @@ Full list: [CONTRIBUTORS.md](CONTRIBUTORS.md) · [docs/CONTRIBUTORS.md](docs/CON
 - Questions and ideas: [GitHub Discussions](https://github.com/hidecard/zepa/discussions)
 - Bugs and feature requests: [GitHub Issues](https://github.com/hidecard/zepa/issues)
 - Announcements: [Discussions](https://github.com/hidecard/zepa/discussions/categories/announcements)
+- Roadmap board (Now / Next / Later / Done): [Zepa Roadmap](https://github.com/users/hidecard/projects/6)
 - Try Zepa in the browser: [Zepa Studio](https://zepalang-dev.github.io/zepa-studio/)
 
 ## License
