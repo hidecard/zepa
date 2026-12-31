@@ -15,10 +15,11 @@ path = "src/lib.rs"
 
 [features]
 default = ["host"]
-# Host-only capabilities: SQLite (rusqlite/bundled C) and HTTP/TLS (ureq).
+# Host-only capabilities: SQLite (rusqlite/bundled C), HTTP/TLS (ureq),
+# and argon2id password hashing + CSPRNG (argon2, pure Rust).
 # The WASM playground builds with --no-default-features; host builtins
 # then fail closed instead of linking native code.
-host = ["dep:rusqlite", "dep:ureq"]
+host = ["dep:rusqlite", "dep:ureq", "dep:argon2", "dep:rand_core"]
 
 [dependencies]
 base64 = "0.22"
@@ -29,6 +30,13 @@ sha2 = "0.10"
 # use to deny ATTACH/PRAGMA escapes and interrupt runaway statements.
 rusqlite = { version = "0.41.1", features = ["bundled", "hooks"], optional = true }
 ureq = { version = "=2.12.1", default-features = false, features = ["tls"], optional = true }
+# RustCrypto argon2id (PHC strings, OsRng salt); pure Rust, MIT OR Apache-2.0.
+# Approved by Smith 2026-12-31; exact pin like ureq.
+argon2 = { version = "=0.5.3", optional = true }
+# argon2 0.5.3 does not forward password-hash's `getrandom` feature, so
+# OsRng needs rand_core directly (already transitive via password-hash;
+# getrandom 0.2 was already in the lockfile). Same licence family.
+rand_core = { version = "=0.6.4", features = ["getrandom"], optional = true }
 
 [dev-dependencies]
 rcgen = "=0.13.2"

@@ -3959,6 +3959,8 @@ pub(crate) const PUBLISH_CAPABILITY_BUILTINS: &[(&str, &[&str])] = &[
             "web_serve",
             "http_serve",
             "http_serve_options",
+            "tcp_exchange",
+            "tcp_exchange_b64",
         ],
     ),
     (

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Self-host roadmap M5: seed self-build gate (PREPARED, NOT PASSING).
+# Self-host roadmap M5: seed self-build gate (prerequisites + fixpoint delegate).
 #
 # The real self-hosting test is: the seed binary compiles the seed
 # program (bootstrap/b4/seed_main.zp import chain) to C, invokes a C
@@ -11,7 +11,15 @@
 # green on 3 platforms. Not CI-wired; exit 3 = blocked (distinct
 # from 1 = regression) so a future wiring cannot silently pass.
 #
-# Integrated M5 A+B+C+D (2026-12-29): dynamic runtime, list_dir manifest63, seed build cc, lowering class/falloff opcode77. Remaining: process_run deadline, seed2 acceptance, seed3 fixpoint, 3-platform. self_hosted=false.
+# Integrated M5 A+B+C+D (2026-12-29, landed master 5ecd317): dynamic
+# runtime, list_dir manifest63, seed build cc, lowering opcode77,
+# configurable process_run deadline. Local Linux fixpoint evidence
+# exists pre-landing (seed2.c == seed3.c byte-identical, direct
+# acceptance 0 failures; repo gates not run, F8 incomplete).
+# Remaining for self_hosted=true: this gate green in CI on current
+# master (Linux+Windows; macOS when runners/budget allow), repo
+# M2-M4/B4 gates against seed2/seed3, shipped-CLI ownership scope
+# decision, docs flip. See docs/SELF_HOSTING_FIXPOINT_EN.md.
 #  Done since mega-9: C db_* sqlite linkage (mega-10 gate 38),
 #  guest assert(cond[, message]) in both C emitters (mega-12,
 #  scripts/bootstrap/verify_b4_c_backend_assert.sh), and
@@ -68,8 +76,8 @@ check_missing "c_backend.zp imported by seed chain" \
     'import "bootstrap/b4/c_backend.zp"' bootstrap/b4/seed_entry.zp
 check_missing "seed build command in dispatch" \
     'command == "build"' bootstrap/b4/seed_entry.zp
-check_missing "seed build invokes cc via process_run" \
-    'process_run(compiler, cc_args)' bootstrap/b4/seed_entry.zp
+check_missing "seed build invokes cc via process_run (120s deadline)" \
+    'process_run(compiler, cc_args, 120000)' bootstrap/b4/seed_entry.zp
 check_missing "process_run builtin in seed VM" \
     'name == "process_run"' bootstrap/b3/vm.zp
 check_missing "process_run in owned C manifest" \
@@ -100,16 +108,19 @@ check_missing "fall-off epilogue in seed lowering" \
     'Fall-off epilogue' bootstrap/b4/seed_lowering.zp
 check_missing "fall-off epilogue in host lowering" \
     'Fall-off epilogue' host/zepa-bootstrap/compile.py
-# Permanent-until-proven blockers (no grep can prove these):
 echo "READY:   dynamic owned C runtime (A: growable, handle stride 2^28; gate verify_b4_dynamic_runtime.sh)"
-echo "BLOCKED: stage2 seed2 acceptance + process_run deadline for cc link (integration pending proof)"
-echo "BLOCKED: reproducibility normalization + MSVC/env compiler discovery (external compile_c contract until binary-IO/env)"
-echo "BLOCKED: stage3 fixpoint byte-identical + 3-platform evidence"
-blocked=1
+echo "NOTE:    no reproducibility normalization / MSVC discovery (declared in seed_entry.zp); emitted-C identity is the fixpoint criterion, binary identity is reported evidence only"
 
 if [ "$blocked" -ne 0 ]; then
-    echo "RESULT: BLOCKED (exit 3) -- seed cannot rebuild itself yet; see header for landing sequence"
+    echo "RESULT: BLOCKED (exit 3) -- prerequisites missing above"
     exit 3
 fi
-echo "RESULT: prerequisites present -- implement steps a-c in the header, then make this gate execute them"
+# Prerequisites present: proof is execution, not grep. Run the real
+# seed1 -> seed2 -> seed3 fixpoint when asked; otherwise stay
+# honestly BLOCKED instead of passing on static checks alone.
+if [ "${ZEPA_RUN_FIXPOINT:-0}" = "1" ] || [ -n "${ZEPA_SEED1_BIN:-}" ]; then
+    exec bash scripts/bootstrap/verify_b4_seed_fixpoint.sh
+fi
+echo "BLOCKED: fixpoint not executed here; run ZEPA_RUN_FIXPOINT=1 bash scripts/bootstrap/seed_self_build_gate.sh (or set ZEPA_SEED1_BIN)"
+echo "RESULT: BLOCKED (exit 3) -- prerequisites READY, fixpoint evidence still owed on this tree/platform"
 exit 3

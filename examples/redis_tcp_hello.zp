@@ -1,0 +1,14 @@
+# Redis over tcp_exchange (RESP is text) + argon2id password hashing.
+# Needs a Redis on 127.0.0.1:6379 (no TLS in v1: loopback/VPC only).
+# Redis keeps the connection open after replying, so idle_timeout_ms
+# frames the response instead of waiting for EOF.
+let reply = tcp_exchange("127.0.0.1", 6379, "*1\r\n$4\r\nPING\r\n", {"timeout_ms": 5000, "idle_timeout_ms": 100})
+say reply
+
+# Passwords: argon2id PHC string, verify-then-upgrade on login.
+let stored = password_hash("correct horse battery staple")
+say stored
+say password_verify("correct horse battery staple", stored)
+say password_verify("wrong password", stored)
+say password_needs_rehash(stored)
+say random_bytes(32)

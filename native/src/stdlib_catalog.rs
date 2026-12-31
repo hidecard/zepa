@@ -164,6 +164,9 @@ macro_rules! stable_domain {
     ("web", $input_limit:literal, $output_limit:literal, $timeout:literal) => {
         stable_domain!(@build "web", $input_limit, $output_limit, $timeout, DeterminismClass::Pure)
     };
+    ("crypto", $input_limit:literal, $output_limit:literal, $timeout:literal) => {
+        stable_domain!(@build "crypto", $input_limit, $output_limit, $timeout, DeterminismClass::RuntimeDependent)
+    };
     (@build $domain:literal, $input_limit:literal, $output_limit:literal, $timeout:literal, $determinism:expr) => {
         PublicDomainPolicy {
             domain: $domain,
@@ -263,6 +266,12 @@ pub(crate) const PUBLIC_DOMAINS: &[PublicDomainPolicy] = &[
         "64 KiB JSON/map body and 64 schema fields",
         "typed Result value with bounded error map",
         "not applicable"
+    ),
+    stable_domain!(
+        "crypto",
+        "password 1..=1024 bytes; random_bytes count 1..=1024",
+        "argon2id PHC text; base64url text",
+        "argon2id m=19456 KiB, t=2, p=1; verify params capped"
     ),
 ];
 
@@ -385,6 +394,9 @@ macro_rules! stable_builtin {
     ($name:literal, "web") => {
         stable_builtin!($name, "web", DeterminismClass::Pure)
     };
+    ($name:literal, "crypto") => {
+        stable_builtin!($name, "crypto", DeterminismClass::RuntimeDependent)
+    };
     ($name:literal, $domain:literal, $determinism:expr) => {
         PublicBuiltin {
             name: $name,
@@ -482,6 +494,22 @@ pub(crate) const PUBLIC_BUILTINS: &[PublicBuiltin] = &[
     stable_builtin!("web_serve", "network"),
     stable_builtin!("http_serve", "network"),
     stable_builtin!("http_serve_options", "network"),
+    stable_builtin!("base64_encode_bytes", "text"),
+    stable_builtin!("base64_decode_bytes", "text"),
+    stable_builtin!("tcp_exchange", "network"),
+    stable_builtin!("tcp_exchange_b64", "network"),
+    stable_builtin!("password_hash", "crypto"),
+    stable_builtin!(
+        "password_verify",
+        "crypto",
+        DeterminismClass::InputDeterministic
+    ),
+    stable_builtin!(
+        "password_needs_rehash",
+        "crypto",
+        DeterminismClass::InputDeterministic
+    ),
+    stable_builtin!("random_bytes", "crypto"),
     stable_builtin!("process_run", "process"),
 ];
 
@@ -502,7 +530,9 @@ mod tests {
         match domain {
             "text" | "math" | "collections" | "json" | "web" => DeterminismClass::Pure,
             "filesystem" | "logging" | "network" | "process" => DeterminismClass::ExternalIo,
-            "system" | "time" | "runtime" | "async" => DeterminismClass::RuntimeDependent,
+            "system" | "time" | "runtime" | "async" | "crypto" => {
+                DeterminismClass::RuntimeDependent
+            }
             _ => DeterminismClass::InputDeterministic,
         }
     }
@@ -514,6 +544,7 @@ mod tests {
                 DeterminismClass::InputDeterministic
             }
             "log_record" | "log_json" => DeterminismClass::Pure,
+            "password_verify" | "password_needs_rehash" => DeterminismClass::InputDeterministic,
             "env" | "has_env" | "env_get" | "config_dir" | "config_path" | "stdin_read_line"
             | "stdin_read_exact" | "stdout_write" | "stdout_flush" => DeterminismClass::ExternalIo,
             _ => expected_determinism(domain),
@@ -523,7 +554,7 @@ mod tests {
     #[test]
     fn standard_library_catalog_metadata_is_complete_and_unique() {
         assert_eq!(CATALOG_SCHEMA_VERSION, 2);
-        assert_eq!(PUBLIC_DOMAINS.len(), 13);
+        assert_eq!(PUBLIC_DOMAINS.len(), 14);
         let domains = PUBLIC_DOMAINS
             .iter()
             .map(|policy| policy.domain)
@@ -645,6 +676,7 @@ mod tests {
                 "network",
                 "process",
                 "web",
+                "crypto",
             ]
         );
         assert_ne!(

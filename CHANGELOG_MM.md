@@ -10,6 +10,10 @@
 
 ## [Unreleased]
 
+### Argon2id + TCP exchange builtin များ (local prep)
+- `password_hash`/`password_verify`/`password_needs_rehash` (RustCrypto `argon2 = "=0.5.3"`, pure Rust, host feature; PHC `$argon2id$v=19$m=19456,t=2,p=1$...` OWASP minimum, verify-side param cap များ) + `random_bytes(n)` base64url CSPRNG; crypto-access capability, untrusted/WASM fail closed။
+- `tcp_exchange`/`tcp_exchange_b64` guest builtin များ (std-only bounded socket, network capability, timeout/max-bytes/idle/expect framing; base64 က Postgres/MySQL/MongoDB frame အတွက် binary convention)။ Redis RESP က one-shot pipeline နဲ့ အလုပ်လုပ်ပါတယ်; v1 မှာ DB TLS မပါပါ (loopback/VPC), multi-round DB auth က နောက် batch မှာ connection handle လိုပါတယ်။
+
 ## [2.14.0] - 2026-12-30
 
 ### Release အကျဉ်းချုပ်

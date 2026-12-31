@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Argon2id + TCP exchange builtins (local prep)
+- `password_hash`/`password_verify`/`password_needs_rehash` (RustCrypto `argon2 = "=0.5.3"`, pure Rust, host feature; PHC `$argon2id$v=19$m=19456,t=2,p=1$...` OWASP minimum, verify-side param caps) + `random_bytes(n)` base64url CSPRNG; crypto-access capability, untrusted/WASM fail closed.
+- `tcp_exchange`/`tcp_exchange_b64` guest builtins (std-only bounded socket, network capability, timeout/max-bytes/idle/expect framing; base64 is the binary convention for Postgres/MySQL/MongoDB frames). Redis RESP works via one-shot pipeline; no DB TLS in v1 (loopback/VPC), multi-round DB auth needs connection handles in a later batch.
+
 ## [2.14.0] - 2026-12-30
 
 ### Release summary

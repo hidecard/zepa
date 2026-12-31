@@ -21,7 +21,9 @@ use sha2::{Digest as _, Sha256};
 use crate::ast::{
     bracket_depth_after, BinaryOp, CallArg, Expr, Literal, Program, Spanned, Stmt, UnaryOp,
 };
-use crate::async_runtime::{AdapterLimits, ThreadRuntimeLimits};
+use crate::async_runtime::{
+    tcp_exchange_bounded, AdapterLimits, TcpExchangeOptions, ThreadRuntimeLimits,
+};
 use crate::lexer::{tokenize, Token};
 use crate::parser::parse_function_name_and_type_parameters;
 use crate::stdlib::{checked_integer_pow, MAX_SLEEP_MILLISECONDS};
@@ -3529,6 +3531,258 @@ fn constant_time_equals(left: &str, right: &str) -> bool {
     std::hint::black_box(difference) == 0
 }
 
+/// Argon2id password hashing (RustCrypto `argon2`, pure Rust) behind the
+/// `host` feature; the WASM/no-host build fails closed like `db_*`.
+/// Params are locked to the PHC format the web package froze
+/// (`$argon2id$v=19$m=19456,t=2,p=1$...` = OWASP minimum: 19 MiB, t=2,
+/// p=1, 32-byte output, 16-byte CSPRNG salt). Guest dispatch additionally
+/// requires the "crypto access" capability: hashing is a CPU/memory
+/// surface, so untrusted guest code must not drive it in a loop. A real
+/// login app already runs trusted (database/network are gated too).
+#[cfg(feature = "host")]
+mod password_builtin {
+    use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+    use argon2::{Algorithm, Argon2, Params, Version};
+    use rand_core::{OsRng, RngCore};
+
+    pub const M_COST_KIB: u32 = 19_456;
+    pub const T_COST: u32 = 2;
+    pub const P_COST: u32 = 1;
+    pub const OUT_LEN: usize = 32;
+    // Verify-side caps: a hostile/corrupt stored string must not turn
+    // login into a memory/CPU DoS. Checked BEFORE computing.
+    const MAX_M_KIB: u32 = 262_144; // 256 MiB
+    const MAX_T: u32 = 10;
+    const MAX_P: u32 = 8;
+    pub const MAX_PASSWORD_BYTES: usize = 1024;
+
+    fn hasher() -> Result<Argon2<'static>, String> {
+        let params = Params::new(M_COST_KIB, T_COST, P_COST, Some(OUT_LEN))
+            .map_err(|error| format!("password_hash params: {error}"))?;
+        Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
+    }
+
+    pub fn password_hash(password: &str) -> Result<String, String> {
+        if password.is_empty() || password.len() > MAX_PASSWORD_BYTES {
+            return Err(format!(
+                "password_hash expects a password of 1..={MAX_PASSWORD_BYTES} bytes"
+            ));
+        }
+        let salt = SaltString::generate(&mut OsRng); // 16-byte CSPRNG salt
+        hasher()?
+            .hash_password(password.as_bytes(), &salt)
+            .map(|hash| hash.to_string())
+            .map_err(|error| format!("password_hash failed: {error}"))
+    }
+
+    pub fn password_verify(password: &str, stored: &str) -> bool {
+        // Login path: malformed stored value, oversized params, and a
+        // wrong password all return false; never raise, never leak which.
+        if password.is_empty() || password.len() > MAX_PASSWORD_BYTES || stored.len() > 512 {
+            return false;
+        }
+        let Ok(parsed) = PasswordHash::new(stored) else {
+            return false;
+        };
+        if parsed.algorithm.as_str() != "argon2id" {
+            return false;
+        }
+        let get = |key: &str| parsed.params.get_decimal(key).unwrap_or(0);
+        if get("m") == 0
+            || get("m") > MAX_M_KIB
+            || get("t") == 0
+            || get("t") > MAX_T
+            || get("p") == 0
+            || get("p") > MAX_P
+        {
+            return false;
+        }
+        match parsed.hash {
+            Some(hash) if (16..=64).contains(&hash.len()) => {}
+            _ => return false,
+        }
+        // Constant-time comparison happens inside the crate.
+        Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .is_ok()
+    }
+
+    pub fn password_needs_rehash(stored: &str) -> bool {
+        if !stored.starts_with("$argon2id$v=19$") {
+            return true; // legacy/other algorithm/version: upgrade on login
+        }
+        let Ok(parsed) = PasswordHash::new(stored) else {
+            return true;
+        };
+        let get = |key: &str| parsed.params.get_decimal(key).unwrap_or(0);
+        get("m") < M_COST_KIB || get("t") < T_COST || get("p") < P_COST
+    }
+
+    pub fn random_bytes(count: usize) -> Result<Vec<u8>, String> {
+        let mut bytes = vec![0_u8; count];
+        OsRng.fill_bytes(&mut bytes);
+        Ok(bytes)
+    }
+}
+
+#[cfg(not(feature = "host"))]
+mod password_builtin {
+    pub const MAX_PASSWORD_BYTES: usize = 1024;
+
+    pub fn password_hash(_password: &str) -> Result<String, String> {
+        Err("password_hash is disabled in this build (no host crypto)".into())
+    }
+
+    pub fn password_verify(_password: &str, _stored: &str) -> bool {
+        false
+    }
+
+    pub fn password_needs_rehash(_stored: &str) -> bool {
+        true
+    }
+
+    pub fn random_bytes(_count: usize) -> Result<Vec<u8>, String> {
+        Err("random_bytes is disabled in this build (no host crypto)".into())
+    }
+}
+
+/// Guest TCP exchange limits. Payload and response share the runtime's
+/// 8 MiB ceiling; the default response cap matches the internal socket
+/// adapter (1 MiB).
+const MAX_TCP_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
+
+/// `tcp_exchange(host, port, payload[, options]) -> text` and
+/// `tcp_exchange_b64(host, port, payload_b64[, options]) -> base64 text`.
+///
+/// The base64 variant is the binary convention for the whole runtime
+/// (same standard-alphabet, padded spelling as `body_base64`): guest
+/// values have no bytes type, so Postgres/MySQL/MongoDB frames cross
+/// as base64 text and packages encode/decode frames in pure Zepa.
+/// Options: `timeout_ms` (100..=60000, default 5000, overall deadline),
+/// `max_bytes` (1..=8388608, default 1048576), `read_until_close`
+/// (default true), `idle_timeout_ms` (0 = off, default 0; return after
+/// that much silence once data arrived — for RESP-style servers that
+/// keep the connection open), `expect_bytes` (0 = off), and
+/// `shutdown_write` (default false). Unknown options are errors.
+///
+/// Honest limits: one request/response per connection, no TLS (DB
+/// connections are loopback/VPC-trusted in v1), and multi-round auth
+/// (Postgres/MySQL/MongoDB SCRAM/handshake) needs connection handles,
+/// which are a later batch — one-shot covers Redis AUTH+commands
+/// pipelined in a single payload. Unlike `http_request`, private and
+/// loopback destinations are allowed by design (databases live there);
+/// the network capability gate is the control, and untrusted mode
+/// denies the builtin entirely.
+fn tcp_exchange_guest(name: &str, args: &[Value], binary: bool) -> Result<Value, String> {
+    tcp_exchange_guest_mode(name, args, binary, untrusted_mode())
+}
+
+fn tcp_exchange_guest_mode(
+    name: &str,
+    args: &[Value],
+    binary: bool,
+    restricted: bool,
+) -> Result<Value, String> {
+    require_capability_for_mode("network access", restricted)?;
+    if args.len() != 3 && args.len() != 4 {
+        return Err(format!(
+            "{name} expects host, port, payload, and optional options, got {} arguments",
+            args.len()
+        ));
+    }
+    let Value::Text(host) = &args[0] else {
+        return Err(format!("{name} expects a text host"));
+    };
+    if host.is_empty()
+        || host.len() > 253
+        || host.chars().any(|c| {
+            c.is_whitespace() || c.is_control() || matches!(c, '/' | '\\' | '@' | '[' | ']')
+        })
+    {
+        return Err(format!(
+            "{name} expects a bare host name or IP address (no scheme, brackets, or path)"
+        ));
+    }
+    let port = match &args[1] {
+        Value::Number(value) if (1..=u16::MAX as i64).contains(value) => *value as u16,
+        _ => return Err(format!("{name} expects a numeric port from 1 to 65535")),
+    };
+    let Value::Text(payload) = &args[2] else {
+        return Err(format!("{name} expects a text payload"));
+    };
+    let payload_bytes: Vec<u8> = if binary {
+        if payload.len() > MAX_TCP_PAYLOAD_BYTES * 4 / 3 + 4 {
+            return Err(format!(
+                "{name} payload exceeds the {MAX_TCP_PAYLOAD_BYTES} byte limit"
+            ));
+        }
+        let decoded = BASE64
+            .decode(payload)
+            .map_err(|_| format!("{name} payload is not valid base64"))?;
+        // One canonical spelling, same rule as base64url_decode.
+        if BASE64.encode(&decoded) != *payload {
+            return Err(format!("{name} payload is not canonical base64"));
+        }
+        decoded
+    } else {
+        payload.as_bytes().to_vec()
+    };
+    if payload_bytes.len() > MAX_TCP_PAYLOAD_BYTES {
+        return Err(format!(
+            "{name} payload exceeds the {MAX_TCP_PAYLOAD_BYTES} byte limit"
+        ));
+    }
+    let mut options = TcpExchangeOptions::default();
+    if let Some(options_value) = args.get(3) {
+        let Value::Map(fields) = options_value else {
+            return Err(format!("{name} options must be a map"));
+        };
+        for (key, value) in fields {
+            match (key.as_str(), value) {
+                ("timeout_ms", Value::Number(ms)) if (100..=60_000).contains(ms) => {
+                    options.timeout = Duration::from_millis(*ms as u64);
+                }
+                ("max_bytes", Value::Number(limit))
+                    if (1..=MAX_TCP_PAYLOAD_BYTES as i64).contains(limit) =>
+                {
+                    options.max_bytes = *limit as usize;
+                }
+                ("idle_timeout_ms", Value::Number(0)) => options.idle_timeout = None,
+                ("idle_timeout_ms", Value::Number(ms)) if (1..=60_000).contains(ms) => {
+                    options.idle_timeout = Some(Duration::from_millis(*ms as u64));
+                }
+                ("expect_bytes", Value::Number(count))
+                    if (0..=MAX_TCP_PAYLOAD_BYTES as i64).contains(count) =>
+                {
+                    options.expect_bytes = *count as usize;
+                }
+                ("read_until_close", Value::Bool(flag)) => options.read_until_close = *flag,
+                ("shutdown_write", Value::Bool(flag)) => options.shutdown_write = *flag,
+                (
+                    "timeout_ms" | "max_bytes" | "idle_timeout_ms" | "expect_bytes"
+                    | "read_until_close" | "shutdown_write",
+                    _,
+                ) => {
+                    return Err(format!("{name} option {key} has an invalid value"));
+                }
+                _ => return Err(format!("{name} unknown option: {key}")),
+            }
+        }
+    }
+    if options.expect_bytes > options.max_bytes {
+        return Err(format!("{name} expect_bytes must not exceed max_bytes"));
+    }
+    let response = tcp_exchange_bounded(host, port, &payload_bytes, options)
+        .map_err(|error| error.replacen("tcp_exchange:", &format!("{name}:"), 1))?;
+    if binary {
+        Ok(Value::Text(BASE64.encode(response)))
+    } else {
+        String::from_utf8(response).map(Value::Text).map_err(|_| {
+            format!("{name} response is not UTF-8 text; use tcp_exchange_b64 for binary protocols")
+        })
+    }
+}
+
 fn parse_url(value: &str) -> Result<Value, String> {
     if value.len() > MAX_URL_BYTES {
         return Err(format!(
@@ -4165,6 +4419,132 @@ pub(crate) fn direct_external_builtin_with_context(
             check_crypto_input("constant_time_equals", right)?;
             Ok(Some(Value::Bool(constant_time_equals(left, right))))
         }
+        "password_hash" => {
+            require_capability("crypto access")?;
+            if args.len() != 1 {
+                return Err(format!(
+                    "password_hash expects 1 argument, got {}",
+                    args.len()
+                ));
+            }
+            let Value::Text(password) = &args[0] else {
+                return Err("password_hash expects text".into());
+            };
+            Ok(Some(Value::Text(password_builtin::password_hash(
+                password,
+            )?)))
+        }
+        "password_verify" => {
+            require_capability("crypto access")?;
+            if args.len() != 2 {
+                return Err(format!(
+                    "password_verify expects 2 arguments, got {}",
+                    args.len()
+                ));
+            }
+            let Value::Text(password) = &args[0] else {
+                return Err("password_verify expects a text password".into());
+            };
+            let Value::Text(stored) = &args[1] else {
+                return Err("password_verify expects a text stored hash".into());
+            };
+            Ok(Some(Value::Bool(password_builtin::password_verify(
+                password, stored,
+            ))))
+        }
+        "password_needs_rehash" => {
+            require_capability("crypto access")?;
+            if args.len() != 1 {
+                return Err(format!(
+                    "password_needs_rehash expects 1 argument, got {}",
+                    args.len()
+                ));
+            }
+            let Value::Text(stored) = &args[0] else {
+                return Err("password_needs_rehash expects text".into());
+            };
+            Ok(Some(Value::Bool(password_builtin::password_needs_rehash(
+                stored,
+            ))))
+        }
+        "random_bytes" => {
+            require_capability("crypto access")?;
+            if args.len() != 1 {
+                return Err(format!(
+                    "random_bytes expects 1 argument, got {}",
+                    args.len()
+                ));
+            }
+            let count = match &args[0] {
+                Value::Number(value) if (1..=1024).contains(value) => *value as usize,
+                _ => return Err("random_bytes expects a count from 1 to 1024".into()),
+            };
+            // base64url text (no padding): session-id ready, URL-safe.
+            Ok(Some(Value::Text(
+                BASE64URL.encode(password_builtin::random_bytes(count)?),
+            )))
+        }
+        // Byte-list <-> base64 helpers: guest code has no bytes type, so
+        // binary protocol frames (Postgres/MySQL/MongoDB) are built as a
+        // list of byte numbers, encoded once, and sent via
+        // tcp_exchange_b64; responses decode back to byte numbers for
+        // length/type parsing in pure Zepa. Pure functions, no capability.
+        "base64_encode_bytes" => {
+            if args.len() != 1 {
+                return Err(format!(
+                    "base64_encode_bytes expects 1 argument, got {}",
+                    args.len()
+                ));
+            }
+            let Value::List(items) = &args[0] else {
+                return Err("base64_encode_bytes expects a list of byte numbers".into());
+            };
+            if items.len() > MAX_TCP_PAYLOAD_BYTES {
+                return Err(format!(
+                    "base64_encode_bytes input exceeds the {MAX_TCP_PAYLOAD_BYTES} byte limit"
+                ));
+            }
+            let mut bytes = Vec::with_capacity(items.len());
+            for item in items {
+                match item {
+                    Value::Number(value) if (0..=255).contains(value) => bytes.push(*value as u8),
+                    _ => {
+                        return Err("base64_encode_bytes expects byte numbers from 0 to 255".into())
+                    }
+                }
+            }
+            Ok(Some(Value::Text(BASE64.encode(bytes))))
+        }
+        "base64_decode_bytes" => {
+            if args.len() != 1 {
+                return Err(format!(
+                    "base64_decode_bytes expects 1 argument, got {}",
+                    args.len()
+                ));
+            }
+            let Value::Text(value) = &args[0] else {
+                return Err("base64_decode_bytes expects text".into());
+            };
+            if value.len() > MAX_TCP_PAYLOAD_BYTES * 4 / 3 + 4 {
+                return Err(format!(
+                    "base64_decode_bytes input exceeds the {MAX_TCP_PAYLOAD_BYTES} byte limit"
+                ));
+            }
+            let decoded = BASE64
+                .decode(value)
+                .map_err(|_| "base64_decode_bytes failed: invalid base64".to_string())?;
+            if BASE64.encode(&decoded) != *value {
+                return Err("base64_decode_bytes failed: non-canonical encoding".into());
+            }
+            Ok(Some(Value::List(
+                decoded
+                    .into_iter()
+                    .map(|byte| Value::Number(byte as i64))
+                    .collect(),
+            )))
+        }
+        "tcp_exchange" => Ok(Some(tcp_exchange_guest("tcp_exchange", args, false)?)),
+        "tcp_exchange_b64" => Ok(Some(tcp_exchange_guest("tcp_exchange_b64", args, true)?)),
         "process_run" => Ok(Some(process_run(args)?)),
         "http_get" => {
             if args.len() != 1 {
@@ -7018,9 +7398,9 @@ mod tests {
         http_serve_on_listener, http_serve_once, http_serve_parse_options,
         http_serve_with_context_mode, infer_runtime_substitution, json_to_value,
         process_timeout_error, process_timeout_ms, require_capability_for_mode,
-        validate_network_destination_for_mode, value_to_json, web_path_matches, web_query_params,
-        web_route_path_is_valid, web_serve_on_listener, web_validate_route_table,
-        web_validate_routes, MAX_HTTP_REQUEST_BYTES,
+        tcp_exchange_guest_mode, validate_network_destination_for_mode, value_to_json,
+        web_path_matches, web_query_params, web_route_path_is_valid, web_serve_on_listener,
+        web_validate_route_table, web_validate_routes, MAX_HTTP_REQUEST_BYTES,
     };
     use crate::ast::parse_program;
     use crate::value::{MAX_RUNTIME_COLLECTION_ITEMS, MAX_RUNTIME_TEXT_BYTES};
@@ -10361,5 +10741,407 @@ let routes = [{"method": "GET", "path": "/", "handler": "home"}, {"method": "GET
             Some(&Value::Text("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9".into()))
         );
         assert_eq!(vars.get("verified"), Some(&Value::Bool(true)));
+    }
+
+    fn crypto_bool(name: &str, args: &[Value]) -> bool {
+        match direct_external_builtin(name, args)
+            .expect("crypto builtin should succeed")
+            .expect("crypto builtin should be handled")
+        {
+            Value::Bool(value) => value,
+            other => panic!("{name} should return bool, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn password_hash_argon2id_phc_round_trip_and_rejections() {
+        let stored = crypto_text(
+            "password_hash",
+            &[Value::Text("correct horse battery staple".into())],
+        );
+        // PHC shape frozen by the web package (OWASP minimum params).
+        assert!(
+            stored.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"),
+            "{stored}"
+        );
+        assert!(crypto_bool(
+            "password_verify",
+            &[
+                Value::Text("correct horse battery staple".into()),
+                Value::Text(stored.clone())
+            ],
+        ));
+        // Wrong password, malformed stored value, tampered hash: false,
+        // never an error (login path must not leak which part failed).
+        assert!(!crypto_bool(
+            "password_verify",
+            &[
+                Value::Text("wrong password".into()),
+                Value::Text(stored.clone())
+            ],
+        ));
+        for malformed in [
+            "garbage",
+            "",
+            "$argon2id$v=19$m=19456,t=2,p=1$AAAA",
+            "$bcrypt$v=19$m=19456,t=2,p=1$AAAA$AAAA",
+            // Hostile params are capped before computing (no DoS).
+            "$argon2id$v=19$m=999999999,t=2,p=1$AAAA$AAAA",
+            "$argon2id$v=19$m=19456,t=999,p=1$AAAA$AAAA",
+        ] {
+            assert!(
+                !crypto_bool(
+                    "password_verify",
+                    &[
+                        Value::Text("correct horse battery staple".into()),
+                        Value::Text(malformed.into())
+                    ],
+                ),
+                "malformed stored hash must not verify: {malformed}"
+            );
+        }
+        let mut tampered = stored.clone();
+        tampered.replace_range(tampered.len() - 2.., "AA");
+        if tampered == stored {
+            tampered.replace_range(tampered.len() - 2.., "BB");
+        }
+        assert!(!crypto_bool(
+            "password_verify",
+            &[
+                Value::Text("correct horse battery staple".into()),
+                Value::Text(tampered)
+            ],
+        ));
+        // Random salt per hash; needs_rehash tracks the frozen params.
+        let again = crypto_text(
+            "password_hash",
+            &[Value::Text("correct horse battery staple".into())],
+        );
+        assert_ne!(stored, again);
+        assert!(!crypto_bool(
+            "password_needs_rehash",
+            &[Value::Text(stored)]
+        ));
+        for stale in [
+            "$argon2id$v=19$m=8192,t=1,p=1$AAAA$AAAA",
+            "$argon2id$v=16$m=19456,t=2,p=1$AAAA$AAAA",
+            "legacy-salt$deadbeef",
+            "garbage",
+        ] {
+            assert!(
+                crypto_bool("password_needs_rehash", &[Value::Text(stale.into())]),
+                "stale stored hash must need rehash: {stale}"
+            );
+        }
+        // Empty / oversized passwords and bad arity/types fail closed.
+        for args in [
+            vec![Value::Text(String::new())],
+            vec![Value::Text("x".repeat(1025))],
+            vec![Value::Number(1)],
+            vec![],
+        ] {
+            assert!(direct_external_builtin("password_hash", &args).is_err());
+        }
+        assert!(direct_external_builtin("password_verify", &[Value::Text("x".into())]).is_err());
+    }
+
+    #[test]
+    fn password_verify_reference_kat_phc_vector() {
+        // Reference Argon2id KAT vector (argon2 crate tests/kat.rs,
+        // password "password", salt "somesalt"): proves PHC interop
+        // with hashes produced outside this runtime.
+        let stored = "$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc";
+        assert!(crypto_bool(
+            "password_verify",
+            &[Value::Text("password".into()), Value::Text(stored.into())],
+        ));
+        assert!(!crypto_bool(
+            "password_verify",
+            &[Value::Text("passwore".into()), Value::Text(stored.into())],
+        ));
+    }
+
+    #[test]
+    fn random_bytes_base64url_length_and_validation() {
+        let one = crypto_text("random_bytes", &[Value::Number(32)]);
+        let two = crypto_text("random_bytes", &[Value::Number(32)]);
+        assert_eq!(one.len(), 43); // 32 bytes, base64url without padding
+        assert!(one
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')));
+        assert_ne!(one, two);
+        assert_eq!(crypto_text("random_bytes", &[Value::Number(1)]).len(), 2);
+        for bad in [0, -1, 1025] {
+            assert!(direct_external_builtin("random_bytes", &[Value::Number(bad)]).is_err());
+        }
+        assert!(direct_external_builtin("random_bytes", &[Value::Text("32".into())]).is_err());
+    }
+
+    #[test]
+    fn password_and_random_run_from_guest_program() {
+        let program = parse_program(
+            "let stored: text = password_hash(\"s3cret pass\")\n\
+             let ok: bool = password_verify(\"s3cret pass\", stored)\n\
+             let bad: bool = password_verify(\"nope\", stored)\n\
+             let session: text = random_bytes(32)\n",
+        )
+        .expect("valid password guest program");
+        let mut vars = HashMap::<String, Value>::new();
+        let mut funcs = HashMap::<String, Rc<Function>>::new();
+        execute_ast_program(&program, &mut vars, &mut funcs, Path::new("."))
+            .expect("password guest program should execute");
+        assert_eq!(vars.get("ok"), Some(&Value::Bool(true)));
+        assert_eq!(vars.get("bad"), Some(&Value::Bool(false)));
+        match vars.get("session") {
+            Some(Value::Text(session)) => assert_eq!(session.len(), 43),
+            other => panic!("session id should be text, got {other:?}"),
+        }
+    }
+
+    fn tcp_options(pairs: &[(&str, Value)]) -> Value {
+        Value::Map(
+            pairs
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.clone()))
+                .collect(),
+        )
+    }
+
+    /// Fake Redis (RESP2) proof: the server keeps the connection open
+    /// after replying, like real Redis, so the exchange must return on
+    /// the idle framing instead of waiting for EOF or the deadline.
+    #[test]
+    fn tcp_exchange_redis_resp_ping_and_pipelined_auth() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 64];
+            let mut read = 0;
+            // AUTH + PING pipelined in one payload (one-shot framing).
+            let expected = b"*2\r\n$4\r\nAUTH\r\n$6\r\nsecret\r\n*1\r\n$4\r\nPING\r\n";
+            while read < expected.len() {
+                let count = stream.read(&mut request[read..]).unwrap();
+                assert!(count > 0, "client closed early");
+                read += count;
+            }
+            assert_eq!(&request[..read], expected);
+            stream.write_all(b"+OK\r\n+PONG\r\n").unwrap();
+            // Keep the connection open like Redis does.
+            thread::sleep(Duration::from_millis(600));
+        });
+        let started = std::time::Instant::now();
+        let response = direct_external_builtin(
+            "tcp_exchange",
+            &[
+                Value::Text("127.0.0.1".into()),
+                Value::Number(port as i64),
+                Value::Text("*2\r\n$4\r\nAUTH\r\n$6\r\nsecret\r\n*1\r\n$4\r\nPING\r\n".into()),
+                tcp_options(&[
+                    ("timeout_ms", Value::Number(5000)),
+                    ("idle_timeout_ms", Value::Number(50)),
+                ]),
+            ],
+        )
+        .expect("tcp_exchange should succeed")
+        .expect("tcp_exchange should be handled");
+        assert_eq!(response, Value::Text("+OK\r\n+PONG\r\n".into()));
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "idle framing must not wait for EOF/deadline: {:?}",
+            started.elapsed()
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn tcp_exchange_b64_binary_round_trip_and_text_rejection() {
+        // Binary frame with NUL / 0xFF bytes: the Postgres/MySQL/MongoDB
+        // base64 convention. The server echoes the exact frame back.
+        let frame: Vec<u8> = vec![0x00, 0x00, 0x00, 0x08, 0x04, 0xd2, 0x16, 0x2f, 0xff, 0x00];
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let expected = frame.clone();
+        let server = thread::spawn(move || {
+            // 1) b64 exchange: exact binary frame echoed back.
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = vec![0_u8; expected.len()];
+            stream.read_exact(&mut request).unwrap();
+            assert_eq!(request, expected);
+            stream.write_all(&expected).unwrap();
+            // 2) text exchange: same binary reply, client must refuse it.
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 4];
+            stream.read_exact(&mut request).unwrap();
+            assert_eq!(&request, b"ping");
+            stream.write_all(&expected).unwrap();
+        });
+        let payload_b64 = base64::engine::general_purpose::STANDARD.encode(&frame);
+        let response = direct_external_builtin(
+            "tcp_exchange_b64",
+            &[
+                Value::Text("127.0.0.1".into()),
+                Value::Number(port as i64),
+                Value::Text(payload_b64.clone()),
+                tcp_options(&[("expect_bytes", Value::Number(frame.len() as i64))]),
+            ],
+        )
+        .expect("tcp_exchange_b64 should succeed")
+        .expect("tcp_exchange_b64 should be handled");
+        assert_eq!(response, Value::Text(payload_b64));
+        // The text variant refuses non-UTF-8 responses and points at b64.
+        let error = direct_external_builtin(
+            "tcp_exchange",
+            &[
+                Value::Text("127.0.0.1".into()),
+                Value::Number(port as i64),
+                Value::Text("ping".into()),
+                tcp_options(&[("expect_bytes", Value::Number(frame.len() as i64))]),
+            ],
+        )
+        .expect_err("binary response must not decode as text");
+        assert!(error.contains("tcp_exchange_b64"), "{error}");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn tcp_exchange_bounds_validation_and_untrusted_denial() {
+        // Untrusted mode denies before any socket work.
+        let denied = tcp_exchange_guest_mode(
+            "tcp_exchange",
+            &[
+                Value::Text("127.0.0.1".into()),
+                Value::Number(6379),
+                Value::Text("PING\r\n".into()),
+            ],
+            false,
+            true,
+        )
+        .expect_err("untrusted tcp_exchange must be denied");
+        assert!(denied.contains("network access is disabled"), "{denied}");
+        assert!(require_capability_for_mode("crypto access", true)
+            .expect_err("untrusted crypto must be denied")
+            .contains("crypto access is disabled"));
+
+        // Validation: bad port, scheme host, unknown/invalid options,
+        // non-canonical base64 — all errors, no connection attempted.
+        for args in [
+            vec![
+                Value::Text("127.0.0.1".into()),
+                Value::Number(0),
+                Value::Text("x".into()),
+            ],
+            vec![
+                Value::Text("redis://127.0.0.1".into()),
+                Value::Number(6379),
+                Value::Text("x".into()),
+            ],
+            vec![
+                Value::Text("127.0.0.1".into()),
+                Value::Number(6379),
+                Value::Text("x".into()),
+                tcp_options(&[("bogus", Value::Number(1))]),
+            ],
+            vec![
+                Value::Text("127.0.0.1".into()),
+                Value::Number(6379),
+                Value::Text("x".into()),
+                tcp_options(&[("timeout_ms", Value::Number(50))]),
+            ],
+            vec![
+                Value::Text("127.0.0.1".into()),
+                Value::Number(6379),
+                Value::Text("x".into()),
+                tcp_options(&[
+                    ("max_bytes", Value::Number(4)),
+                    ("expect_bytes", Value::Number(8)),
+                ]),
+            ],
+        ] {
+            assert!(
+                direct_external_builtin("tcp_exchange", &args).is_err(),
+                "tcp_exchange must reject {args:?}"
+            );
+        }
+        assert!(direct_external_builtin(
+            "tcp_exchange_b64",
+            &[
+                Value::Text("127.0.0.1".into()),
+                Value::Number(6379),
+                Value::Text("QR".into()), // non-canonical / unpadded
+            ],
+        )
+        .is_err());
+
+        // Oversized response and silent-peer deadline are hard errors.
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.write_all(b"0123456789").unwrap();
+            thread::sleep(Duration::from_millis(300));
+            let (mut stream, _) = listener.accept().unwrap();
+            thread::sleep(Duration::from_millis(600));
+            let _ = stream.write_all(b"late");
+        });
+        let oversized = direct_external_builtin(
+            "tcp_exchange",
+            &[
+                Value::Text("127.0.0.1".into()),
+                Value::Number(port as i64),
+                Value::Text(String::new()),
+                tcp_options(&[("max_bytes", Value::Number(4))]),
+            ],
+        )
+        .expect_err("oversized response must fail");
+        assert!(oversized.contains("exceeds 4 byte limit"), "{oversized}");
+        let timed_out = direct_external_builtin(
+            "tcp_exchange",
+            &[
+                Value::Text("127.0.0.1".into()),
+                Value::Number(port as i64),
+                Value::Text(String::new()),
+                tcp_options(&[("timeout_ms", Value::Number(200))]),
+            ],
+        )
+        .expect_err("silent peer must hit the deadline");
+        assert!(timed_out.contains("deadline"), "{timed_out}");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn base64_byte_list_helpers_round_trip_binary_frames() {
+        // Postgres SSLRequest frame shape: length + magic, with NULs.
+        let frame = Value::List(
+            [0, 0, 0, 8, 4, 210, 22, 47, 255]
+                .into_iter()
+                .map(Value::Number)
+                .collect(),
+        );
+        let encoded = crypto_text("base64_encode_bytes", &[frame]);
+        assert_eq!(encoded, "AAAACATSFi//");
+        let decoded = direct_external_builtin("base64_decode_bytes", &[Value::Text(encoded)])
+            .expect("base64_decode_bytes should succeed")
+            .expect("base64_decode_bytes should be handled");
+        assert_eq!(
+            decoded,
+            Value::List(
+                [0, 0, 0, 8, 4, 210, 22, 47, 255]
+                    .into_iter()
+                    .map(Value::Number)
+                    .collect()
+            )
+        );
+        for bad in [
+            Value::List(vec![Value::Number(256)]),
+            Value::List(vec![Value::Number(-1)]),
+            Value::List(vec![Value::Text("x".into())]),
+            Value::Text("not-a-list".into()),
+        ] {
+            assert!(direct_external_builtin("base64_encode_bytes", &[bad]).is_err());
+        }
+        assert!(
+            direct_external_builtin("base64_decode_bytes", &[Value::Text("QR".into())]).is_err()
+        );
     }
 }

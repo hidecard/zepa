@@ -842,61 +842,162 @@ pub struct ProcessOutput {
     pub stderr: String,
 }
 
+/// Options for one bounded TCP request/response exchange. Framing is the
+/// caller's choice because guest code has no bytes type and protocols
+/// differ: read to EOF (`read_until_close`), stop after `expect_bytes`,
+/// stop after `idle_timeout` of silence once data arrived (RESP-style
+/// servers that keep the connection open), or any combination. With all
+/// three off the exchange is fire-and-forget after the write.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TcpExchangeOptions {
+    pub timeout: Duration,
+    pub max_bytes: usize,
+    pub read_until_close: bool,
+    pub idle_timeout: Option<Duration>,
+    pub expect_bytes: usize,
+    pub shutdown_write: bool,
+}
+
+impl Default for TcpExchangeOptions {
+    fn default() -> Self {
+        Self {
+            timeout: Duration::from_secs(5),
+            max_bytes: 1024 * 1024,
+            read_until_close: true,
+            idle_timeout: None,
+            expect_bytes: 0,
+            shutdown_write: false,
+        }
+    }
+}
+
+/// One bounded TCP exchange over `std::net` only (no new crates). The
+/// overall deadline covers connect + write + read; the response is
+/// capped at `max_bytes` (exceeding it is an error, never truncation).
+/// Errors carry a stable `tcp_exchange:` prefix and never include
+/// payload bytes. There is no TLS: callers must treat the peer as
+/// loopback/VPC-trusted, exactly like `http_serve`.
+pub(crate) fn tcp_exchange_bounded(
+    host: &str,
+    port: u16,
+    request: &[u8],
+    options: TcpExchangeOptions,
+) -> Result<Vec<u8>, String> {
+    let deadline = Instant::now() + options.timeout;
+    let endpoints: Vec<std::net::SocketAddr> = (host, port)
+        .to_socket_addrs()
+        .map_err(|error| format!("tcp_exchange: address resolution failed: {error}"))?
+        .collect();
+    if endpoints.is_empty() {
+        return Err("tcp_exchange: address resolution returned no endpoints".to_owned());
+    }
+    let mut stream = None;
+    let mut last_error = String::new();
+    for endpoint in &endpoints {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match TcpStream::connect_timeout(endpoint, remaining) {
+            Ok(connected) => {
+                stream = Some(connected);
+                break;
+            }
+            Err(error) => last_error = error.to_string(),
+        }
+    }
+    let mut stream = stream.ok_or_else(|| {
+        if last_error.is_empty() {
+            "tcp_exchange: connect exceeded deadline".to_owned()
+        } else {
+            format!("tcp_exchange: connect failed: {last_error}")
+        }
+    })?;
+    stream
+        .set_nonblocking(true)
+        .map_err(|error| format!("tcp_exchange: non-blocking setup failed: {error}"))?;
+    let mut sent = 0;
+    while sent < request.len() {
+        match stream.write(&request[sent..]) {
+            Ok(0) => return Err("tcp_exchange: peer closed during write".to_owned()),
+            Ok(count) => sent += count,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err("tcp_exchange: write exceeded deadline".to_owned());
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(format!("tcp_exchange: write failed: {error}")),
+        }
+    }
+    if options.shutdown_write {
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+    }
+    let mut response = Vec::new();
+    let mut buffer = [0_u8; 8192];
+    let mut last_data = Instant::now();
+    loop {
+        if options.expect_bytes > 0 && response.len() >= options.expect_bytes {
+            break;
+        }
+        if !options.read_until_close && options.idle_timeout.is_none() && options.expect_bytes == 0
+        {
+            break; // fire-and-forget framing
+        }
+        if let Some(idle) = options.idle_timeout {
+            if !response.is_empty() && last_data.elapsed() >= idle {
+                break;
+            }
+        }
+        match stream.read(&mut buffer) {
+            Ok(0) => break, // peer closed: complete response
+            Ok(count) => {
+                if response.len().saturating_add(count) > options.max_bytes {
+                    return Err(format!(
+                        "tcp_exchange: response exceeds {} byte limit",
+                        options.max_bytes
+                    ));
+                }
+                response.extend_from_slice(&buffer[..count]);
+                last_data = Instant::now();
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err("tcp_exchange: read exceeded deadline".to_owned());
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(format!("tcp_exchange: read failed: {error}")),
+        }
+    }
+    Ok(response)
+}
+
 fn nonblocking_tcp_exchange(
     address: &str,
     request: &[u8],
     limits: AdapterLimits,
 ) -> Result<Vec<u8>, String> {
-    let endpoint = address
-        .to_socket_addrs()
-        .map_err(|error| format!("tcp address resolution failed: {error}"))?
-        .next()
-        .ok_or_else(|| "tcp address resolution returned no endpoints".to_owned())?;
-    let deadline = Instant::now() + limits.socket_timeout;
-    let stream = TcpStream::connect_timeout(&endpoint, limits.socket_timeout)
-        .map_err(|error| format!("tcp connect failed: {error}"))?;
-    stream
-        .set_nonblocking(true)
-        .map_err(|error| format!("tcp non-blocking setup failed: {error}"))?;
-    let mut stream = stream;
-    let mut sent = 0;
-    while sent < request.len() {
-        match stream.write(&request[sent..]) {
-            Ok(0) => return Err("tcp peer closed during write".to_owned()),
-            Ok(count) => sent += count,
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                if Instant::now() >= deadline {
-                    return Err("tcp write exceeded deadline".to_owned());
-                }
-                thread::sleep(Duration::from_millis(1));
-            }
-            Err(error) => return Err(format!("tcp write failed: {error}")),
-        }
-    }
-    let mut response = Vec::new();
-    let mut buffer = [0_u8; 8192];
-    loop {
-        match stream.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(count) => {
-                if response.len().saturating_add(count) > limits.max_socket_bytes {
-                    return Err(format!(
-                        "tcp response exceeds {} byte limit",
-                        limits.max_socket_bytes
-                    ));
-                }
-                response.extend_from_slice(&buffer[..count]);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                if Instant::now() >= deadline {
-                    return Err("tcp read exceeded deadline".to_owned());
-                }
-                thread::sleep(Duration::from_millis(1));
-            }
-            Err(error) => return Err(format!("tcp read failed: {error}")),
-        }
-    }
-    Ok(response)
+    let (host, port) = address
+        .rsplit_once(':')
+        .and_then(|(host, port)| port.parse::<u16>().ok().map(|port| (host, port)))
+        .ok_or_else(|| "tcp_exchange: address must be host:port".to_owned())?;
+    let host = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    tcp_exchange_bounded(
+        host,
+        port,
+        request,
+        TcpExchangeOptions {
+            timeout: limits.socket_timeout,
+            max_bytes: limits.max_socket_bytes,
+            ..TcpExchangeOptions::default()
+        },
+    )
 }
 
 fn run_process_bounded(
@@ -1380,7 +1481,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             block_on(response),
-            Ok(Err("tcp response exceeds 4 byte limit".to_owned()))
+            Ok(Err("tcp_exchange: response exceeds 4 byte limit".to_owned()))
         );
         server.join().unwrap();
     }

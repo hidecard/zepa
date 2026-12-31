@@ -19,8 +19,9 @@ Zepa's standard library is organized into stable public domains. The runtime dis
 | `logging` | Deterministic structured log records and JSON lines | `log_record`, `log_json` |
 | `runtime` | Assertions, bounded memory diagnostics, lifecycle counters, and capability reporting | `assert`, `memory_stats` |
 | `async` | Deterministic executor-backed tasks, cancellation, timeout, and capability reporting | `spawn`, `task_join`, `task_is_ready`, `task_cancel`, `task_join_timeout`, `async_capabilities` |
-| `network` | URL handling, bounded HTTP requests, and a local one-request server | `url_parse`, `url_encode`, `url_decode`, `http_get`, `http_request`, `http_serve_once`, `web_serve`, `http_serve`, `http_serve_options` |
+| `network` | URL handling, bounded HTTP requests, and a local one-request server | `url_parse`, `url_encode`, `url_decode`, `http_get`, `http_request`, `http_serve_once`, `web_serve`, `http_serve`, `http_serve_options`, `tcp_exchange`, `tcp_exchange_b64` |
 | `process` | Non-shell process execution | `process_run` |
+| `crypto` | Argon2id password hashing and CSPRNG bytes | `password_hash`, `password_verify`, `password_needs_rehash`, `random_bytes` |
 
 All public builtins use explicit argument validation and return structured runtime errors rather than silently accepting invalid input. The `runtime` domain exposes `assert(condition, message)` for fail-fast validation and `memory_stats()` with live-object, object allocation/deallocation, validation/cleanup lifecycle, logical budget, value-size-limit, and deferred-capability fields, including `cycle_policy=explicit_clear_object_fields`. Logical budget failures use stable `ZEPA-MEMORY-001` diagnostics. Public weak references are reported as unsupported and tracing collection as not implemented. Public builtin boundaries reject oversized or excessively deep/cyclic value graphs deterministically. Filesystem, JSON, and HTTP response operations use documented 8 MiB safety limits. `web_static` confines a requested asset to a declared root, returns text assets directly, and returns supported binary assets through a bounded base64 response boundary. `web_static_spa(asset, root, fallback)` serves the requested asset when present and otherwise serves the validated fallback document, making client-side React/Vue/Svelte routes explicit without running a JavaScript toolchain. `web_validate_request(body, schema)` accepts a bounded JSON object or map, limits schemas to 64 fields, checks declared primitive types, rejects unknown or missing fields, and returns `ResultOk` or a bounded `ResultErr` map for request errors. The native Web server centrally maps safe Result errors to JSON responses while preserving direct response-map compatibility. URL inputs are limited to 8 KiB. `process_run` invokes a program directly without shell interpretation, accepts only a text command and list of text arguments, captures UTF-8 stdout/stderr, and rejects output larger than 1 MiB. Its deadline is configurable: `process_run(command, args, timeout_ms)` takes an optional positive integer millisecond deadline (cap 3600000) which wins over the `ZEPA_PROCESS_TIMEOUT_MS` environment variable (legacy `ZAP_PROCESS_TIMEOUT_MS`); with neither, the deadline is 10000 ms, and expiry fails with `process_run exceeded the N second limit` (or `millisecond` for non-whole-second deadlines). HTTP requests accept only `http` and `https` URLs and use bounded connect, read, and write timeouts. `http_serve_once` binds to `127.0.0.1`, serves exactly one HTTP request, and enforces a 64 KiB request limit, an 8 MiB response limit, and a 10-second wait limit. The stdio primitives support protocol servers: `stdin_read_line()` returns one line without its newline (or `none` at end of input), `stdin_read_exact(n)` returns exactly `n` UTF-8 bytes (the LSP Content-Length unit; `none` at clean end of input, an error on a partial read), `stdout_write(text)` writes raw bytes with no added newline and returns the byte count, and `stdout_flush()` flushes. Each call is bounded to 8 MiB and all four are disabled in untrusted mode. `env_get` provides a deterministic text fallback without mutating the process environment. `config_dir` resolves the platform configuration directory using XDG configuration rules on Unix-like systems, `Application Support` on macOS, and `APPDATA`/`LOCALAPPDATA` on Windows. `config_path` accepts only one relative file name and rejects path separators and traversal components. The `time` APIs use UTC and integer millisecond precision: `utc_now()` returns `unix_seconds` and `unix_millis`; `duration_parts(milliseconds)` returns signed `days`, `hours`, `minutes`, `seconds`, `millis`, and `milliseconds`; and `duration_between(end_millis, start_millis)` decomposes the checked difference `end_millis - start_millis`. Overflow is reported as a runtime error rather than wrapping. The `logging` APIs are pure record builders: `log_record(level, message, fields)` returns a map with `level`, `message`, and `fields`, while `log_json(level, message, fields)` returns one canonical JSON line with alphabetically ordered field names. Levels are limited to `trace`, `debug`, `info`, `warn`, and `error`; messages are limited to 8 KiB, fields to 64 entries, field names to 256 bytes, and encoded output to 64 KiB. These APIs do not write to process streams, which keeps output deterministic and lets applications choose their own sink.
 
@@ -59,3 +60,42 @@ The current release line exposes these APIs as direct builtins. Every listed dom
 The request map is `{method, path, query, query_params, query_string, headers, body, params, user, request_id, remote_addr, scheme}`: `path` excludes the query string, `query`/`query_params` are the parsed map (same semantics as the web package `web_parse_query`: raw keys, percent-decoded values, `+` literal, last value wins), `query_string` is the raw string, headers are lower-cased, `scheme` is `"http"`. The response map is `{status, body, headers}` (or `body_base64` instead of `body`); the host recomputes `content-length` and sends `connection: close`.
 
 Limits: header block 64 KiB, at most 100 headers, body 1 MiB by default (option range 1 KiB–8 MiB, over-limit answers `413`), read/write timeout 10 s by default (100 ms–60 s), malformed or transfer-encoded requests answer `400`, and a handler error answers `500 {"error":"handler_error"}` without leaking the error text while the server stays up. A non-loopback `host` prints a development-server warning. Honest limits: no TLS, no concurrency (one request at a time), no keep-alive, no chunked request bodies, no graceful Ctrl-C shutdown yet — put a reverse proxy in front for production. See `examples/http_serve_hello.zp`.
+
+## Password hashing and random bytes (`password_*`, `random_bytes`)
+
+`password_hash(password)` returns an argon2id PHC string
+(`$argon2id$v=19$m=19456,t=2,p=1$...`, OWASP minimum: 19 MiB, t=2, p=1,
+32-byte output, 16-byte CSPRNG salt) from the RustCrypto `argon2` crate —
+password hashing is never hand-rolled. Passwords must be 1–1024 bytes.
+`password_verify(password, stored)` returns `true`/`false` only: a wrong
+password, a malformed stored string, and oversized stored parameters
+(capped at m ≤ 256 MiB, t ≤ 10, p ≤ 8 before computing, so a hostile
+stored string cannot DoS login) all return `false` without leaking which.
+`password_needs_rehash(stored)` is `true` for legacy/other-algorithm or
+below-floor hashes, so login can verify-then-upgrade.
+`random_bytes(n)` (1–1024) returns base64url text from the OS CSPRNG —
+`random_bytes(32)` is a session id. All four need the crypto-access
+capability (denied in untrusted mode, because hashing is a CPU/memory
+surface) and fail closed in the no-host/WASM build.
+
+## TCP exchange (`tcp_exchange`, `tcp_exchange_b64`)
+
+`tcp_exchange(host, port, payload[, options])` sends one payload and
+returns the response text; `tcp_exchange_b64` is the same exchange with
+standard base64 (padded, canonical — the `body_base64` convention) in
+both directions, which is how binary database frames cross a runtime
+with no bytes type. Options: `timeout_ms` (100–60000, default 5000,
+overall deadline), `max_bytes` (1–8388608, default 1048576; exceeding it
+is an error, never truncation), `read_until_close` (default `true`),
+`idle_timeout_ms` (default 0 = off; return after that much silence once
+data arrived — Redis keeps the connection open, so RESP callers set
+this), `expect_bytes` (default 0 = off), and `shutdown_write` (default
+`false`). Unknown options are errors before any socket work. The
+network-access capability is required; unlike `http_request`, loopback
+and private destinations are allowed by design because databases live
+there. Redis works today (RESP is text; AUTH + commands pipeline in one
+payload). Honest limits: one request/response per connection, **no TLS
+for database connections in v1** (loopback/VPC only), and multi-round
+auth (Postgres/MySQL/MongoDB handshake/SCRAM) needs connection handles,
+a later batch — those drivers are not live yet. Guest frame helpers: `base64_encode_bytes([0, 0, 0, 8, ...])` builds a frame from byte numbers and `base64_decode_bytes(text)` returns byte numbers for length/type parsing, both canonical standard base64 with the same 8 MiB cap. See
+`examples/redis_tcp_hello.zp`.

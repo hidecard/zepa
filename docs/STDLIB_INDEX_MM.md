@@ -19,8 +19,9 @@ Zepa ၏ standard library ကို အများပြည်သူအသု�
 | `logging` | Deterministic structured log record နှင့် JSON line များ | `log_record`, `log_json` |
 | `runtime` | Assertion၊ bounded memory diagnostics၊ lifecycle counter နှင့် capability reporting | `assert`, `memory_stats` |
 | `async` | Deterministic executor-backed task၊ cancellation၊ timeout နှင့် capability reporting | `spawn`, `task_join`, `task_is_ready`, `task_cancel`, `task_join_timeout`, `async_capabilities` |
-| `network` | URL စီမံခြင်း၊ ကန့်သတ်ထားသော HTTP request နှင့် local server | `url_parse`, `url_encode`, `url_decode`, `http_get`, `http_request`, `http_serve_once`, `web_serve`, `http_serve`, `http_serve_options` |
+| `network` | URL စီမံခြင်း၊ ကန့်သတ်ထားသော HTTP request နှင့် local server | `url_parse`, `url_encode`, `url_decode`, `http_get`, `http_request`, `http_serve_once`, `web_serve`, `http_serve`, `http_serve_options`, `tcp_exchange`, `tcp_exchange_b64` |
 | `process` | Shell မသုံးသော process execution | `process_run` |
+| `crypto` | Argon2id password hashing နှင့် CSPRNG bytes | `password_hash`, `password_verify`, `password_needs_rehash`, `random_bytes` |
 
 Public builtin အားလုံးသည် argument များကို တိကျစွာ စစ်ဆေးပြီး မမှန်ကန်သော input များကို မျက်ကွယ်မပြုဘဲ structured runtime error ပြန်ပေးပါသည်။ `runtime` domain တွင် fail-fast validation အတွက် `assert(condition, message)` နှင့် live object၊ object allocation/deallocation၊ validation/cleanup lifecycle၊ logical budget၊ value-size limit နှင့် deferred capability fields များပါသော `memory_stats()` ကို ပေးထားပါသည်။ `memory_stats()` သည် `cycle_policy=explicit_clear_object_fields` ကိုလည်း ဖော်ပြသည်။ Logical budget failure များသည် stable `ZEPA-MEMORY-001` diagnostic ကို အသုံးပြုပါသည်။ Public weak reference များကို unsupported နှင့် tracing collection ကို not implemented ဟု ဖော်ပြထားပါသည်။ Public builtin boundary များသည် oversized သို့မဟုတ် အလွန်နက်ရှိုင်း/စက်ဝိုင်းပါသော value graph များကို deterministic အတိုင်း ငြင်းပယ်ပါသည်။ Filesystem၊ JSON နှင့် HTTP response operation များတွင် 8 MiB safety limit ကို အသုံးပြုပါသည်။ `web_static` သည် requested asset ကို သတ်မှတ်ထားသော root အတွင်းတွင်သာ ချုပ်ထားပြီး text asset ကို တိုက်ရိုက်ပြန်ပေးကာ supported binary asset များကို bounded base64 response boundary မှတစ်ဆင့် ပြန်ပေးပါသည်။ `web_static_spa(asset, root, fallback)` သည် asset ရှိလျှင် ထို asset ကို serve လုပ်ပြီး မရှိလျှင် validated fallback document ကို serve လုပ်သဖြင့် JavaScript toolchain ကို run မလုပ်ဘဲ React/Vue/Svelte client-side route များကို explicit လုပ်နိုင်ပါသည်။ `web_validate_request(body, schema)` သည် bounded JSON object သို့မဟုတ် map ကို လက်ခံပြီး schema field 64 ခုအထိ ကန့်သတ်ကာ declared primitive type များကို စစ်ဆေးပါသည်။ Unknown/missing field များကို reject လုပ်ပြီး request error အတွက် `ResultOk` သို့မဟုတ် bounded `ResultErr` map ကို ပြန်ပေးပါသည်။ Native Web server သည် safe Result error များကို JSON response အဖြစ် centrally ပြောင်းပေးပြီး direct response-map compatibility ကို ဆက်လက်ထိန်းထားပါသည်။ URL input များကို 8 KiB အထိသာ ခွင့်ပြုပါသည်။ `process_run` သည် shell interpretation မလုပ်ဘဲ program ကို တိုက်ရိုက်ခေါ်ယူပြီး text command နှင့် text argument list ကိုသာ လက်ခံကာ UTF-8 stdout/stderr ကို ဖမ်းယူပါသည်။ Output 1 MiB ကျော်လျှင် ငြင်းပယ်ပါသည်။ Deadline ကို ပြင်ဆင်နိုင်ပါသည်- `process_run(command, args, timeout_ms)` တွင် optional positive integer millisecond deadline (cap 3600000) ပေးနိုင်ပြီး ၎င်းသည် `ZEPA_PROCESS_TIMEOUT_MS` environment variable (legacy `ZAP_PROCESS_TIMEOUT_MS`) ထက် ဦးစားပေးပါသည်။ နှစ်ခုစလုံး မရှိပါက deadline သည် 10000 ms ဖြစ်ပြီး ကျော်လွန်ပါက `process_run exceeded the N second limit` (whole-second မဟုတ်ပါက `millisecond`) ဖြင့် fail ဖြစ်ပါသည်။ HTTP request များသည် `http` နှင့် `https` URL များကိုသာ လက်ခံပြီး connect၊ read နှင့် write timeout များကို ကန့်သတ်ထားပါသည်။ `http_serve_once` သည် `127.0.0.1` loopback တွင် bind လုပ်ကာ request တစ်ခုတည်းကိုသာ serve ပြီး request 64 KiB၊ response 8 MiB နှင့် wait time 10 စက္ကန့် ကန့်သတ်ချက်များကို အသုံးပြုပါသည်။ Stdio primitive များသည် protocol server များအတွက် ဖြစ်သည်- `stdin_read_line()` သည် newline မပါသော စာကြောင်းတစ်ကြောင်း (input ကုန်လျှင် `none`) ပြန်ပေးသည်၊ `stdin_read_exact(n)` သည် UTF-8 byte အတိအကျ `n` ခု (LSP Content-Length unit; input သန့်ရှင်းစွာ ကုန်လျှင် `none`၊ တစ်ဝက်တစ်ပျက် ဖတ်ရလျှင် error) ပြန်ပေးသည်၊ `stdout_write(text)` သည် newline မထည့်ဘဲ raw byte ရေးပြီး byte အရေအတွက် ပြန်ပေးသည်၊ `stdout_flush()` သည် flush လုပ်သည်။ Call တစ်ခုချင်းစီ 8 MiB အထိ ကန့်သတ်ထားပြီး လေးခုလုံး untrusted mode တွင် ပိတ်ထားသည်။ `env_get` သည် process environment ကို မပြောင်းလဲဘဲ default text တန်ဖိုး ပြန်ပေးပါသည်။ `config_dir` သည် Unix-like system များတွင် XDG configuration စည်းမျဉ်း၊ macOS တွင် `Application Support` နှင့် Windows တွင် `APPDATA`/`LOCALAPPDATA` ကို အသုံးပြုပါသည်။ `config_path` သည် relative file name တစ်ခုတည်းကိုသာ လက်ခံပြီး path separator နှင့် traversal component များကို ငြင်းပယ်ပါသည်။ `time` API များသည် UTC နှင့် integer millisecond precision ကို အသုံးပြုပါသည်။ `utc_now()` သည် `unix_seconds` နှင့် `unix_millis` ကို ပြန်ပေးသည်။ `duration_parts(milliseconds)` သည် sign ကို ထိန်းသိမ်းထားသော `days`၊ `hours`၊ `minutes`၊ `seconds`၊ `millis` နှင့် `milliseconds` များကို ပြန်ပေးသည်။ `duration_between(end_millis, start_millis)` သည် စစ်ဆေးထားသော `end_millis - start_millis` ကွာခြားချက်ကို ခွဲခြမ်းပေးသည်။ Overflow ဖြစ်ပါက wrap မလုပ်ဘဲ runtime error ပြန်ပေးပါသည်။ `logging` API များသည် pure record builder များဖြစ်ပါသည်။ `log_record(level, message, fields)` သည် `level`၊ `message` နှင့် `fields` ပါသော map ကို ပြန်ပေးပြီး `log_json(level, message, fields)` သည် field name များကို အက္ခရာစဉ်အလိုက် စီထားသော canonical JSON line တစ်ကြောင်းကို ပြန်ပေးပါသည်။ Level များကို `trace`၊ `debug`၊ `info`၊ `warn` နှင့် `error` များသာ ခွင့်ပြုထားပြီး message ကို 8 KiB၊ fields ကို 64 ခု၊ field name ကို 256 bytes နှင့် encoded output ကို 64 KiB အထိ ကန့်သတ်ထားပါသည်။ ဤ API များသည် process stream များသို့ တိုက်ရိုက်မရေးသဖြင့် output သည် deterministic ဖြစ်ပြီး application က မိမိလိုအပ်သော sink ကို ရွေးချယ်နိုင်ပါသည်။
 
@@ -59,3 +60,46 @@ say served["path"]
 Request map သည် `{method, path, query, query_params, query_string, headers, body, params, user, request_id, remote_addr, scheme}` ဖြစ်ပါသည်။ `path` တွင် query string မပါဝင်ပါ၊ `query`/`query_params` သည် parse လုပ်ထားသော map (web package `web_parse_query` နှင့် အဓိပ္ပာယ်တူသည်- key ကို မူလအတိုင်း၊ value ကို percent-decode၊ `+` ကို မူလအတိုင်း၊ နောက်ဆုံးတန်ဖိုး အနိုင်ရသည်)၊ `query_string` သည် မူလ string၊ header များသည် lower-case၊ `scheme` သည် `"http"` ဖြစ်ပါသည်။ Response map သည် `{status, body, headers}` (သို့မဟုတ် `body` အစား `body_base64`) ဖြစ်ပြီး host က `content-length` ကို ပြန်တွက်ကာ `connection: close` ပို့ပါသည်။
 
 ကန့်သတ်ချက်များ- header block 64 KiB၊ header အများဆုံး 100 ခု၊ body ပုံမှန် 1 MiB (option range 1 KiB–8 MiB၊ ကျော်လွန်လျှင် `413`)၊ read/write timeout ပုံမှန် 10 စက္ကန့် (100 ms–60 s)၊ မမှန်သော သို့မဟုတ် transfer-encoded request များအတွက် `400`၊ handler error အတွက် error စာသား မပေါက်ကြားဘဲ `500 {"error":"handler_error"}` ပြန်ပြီး server ဆက်လက် အလုပ်လုပ်ပါသည်။ Loopback မဟုတ်သော `host` သုံးလျှင် development-server သတိပေးချက် ထုတ်ပြပါသည်။ ရိုးသားသော ကန့်သတ်ချက်များ- TLS မရှိ၊ concurrency မရှိ (တစ်ကြိမ်လျှင် request တစ်ခု)၊ keep-alive မရှိ၊ chunked request body မရ၊ graceful Ctrl-C shutdown မရသေးပါ — production အတွက် reverse proxy ရှေ့တွင် ထားပါ။ `examples/http_serve_hello.zp` ကို ကြည့်ပါ။
+
+## Password hashing နှင့် random bytes (`password_*`, `random_bytes`)
+
+`password_hash(password)` က argon2id PHC string
+(`$argon2id$v=19$m=19456,t=2,p=1$...`, OWASP minimum: 19 MiB, t=2, p=1,
+32-byte output, 16-byte CSPRNG salt) ကို RustCrypto `argon2` crate ကနေ
+ပြန်ပေးပါတယ် — password hashing ကို ကိုယ်တိုင် လက်ရေးမရေးပါ။ Password
+က 1–1024 bytes ဖြစ်ရပါမယ်။ `password_verify(password, stored)` က
+`true`/`false` ပဲ ပြန်ပေးပါတယ်: password မှားတာ၊ stored string ပျက်နေတာ၊
+stored parameter အလွန်ကြီးတာ (မ compute ခင် m ≤ 256 MiB, t ≤ 10, p ≤ 8
+ကန့်သတ်ထားလို့ hostile stored string က login ကို DoS လုပ်မရပါ) အားလုံး
+`false` ပဲ ပြန်ပြီး ဘယ်ဟာလဲ မပေါက်ကြားပါ။
+`password_needs_rehash(stored)` က legacy/other-algorithm သို့မဟုတ်
+floor အောက် hash တွေအတွက် `true` ဖြစ်လို့ login မှာ
+verify-then-upgrade လုပ်နိုင်ပါတယ်။ `random_bytes(n)` (1–1024) က OS
+CSPRNG ကနေ base64url text ပြန်ပေးပါတယ် — `random_bytes(32)` က session
+id ပါ။ လေးခုလုံး crypto-access capability လိုအပ်ပြီး (hashing က
+CPU/memory surface ဖြစ်လို့ untrusted mode မှာ ပိတ်ထားပါတယ်)
+no-host/WASM build မှာ fail closed ဖြစ်ပါတယ်။
+
+## TCP exchange (`tcp_exchange`, `tcp_exchange_b64`)
+
+`tcp_exchange(host, port, payload[, options])` က payload တစ်ခုပို့ပြီး
+response text ပြန်ပေးပါတယ်။ `tcp_exchange_b64` က standard base64
+(padded, canonical — `body_base64` convention) နဲ့ နှစ်ဖက်လုံး
+ပို့/လက်ခံတာဖြစ်ပြီး bytes type မရှိတဲ့ runtime မှာ binary database
+frame တွေ ဒီလိုဖြတ်ပါတယ်။ Options: `timeout_ms` (100–60000, default
+5000, overall deadline), `max_bytes` (1–8388608, default 1048576;
+ကျော်ရင် truncation မဟုတ်ဘဲ error ပါ), `read_until_close` (default
+`true`), `idle_timeout_ms` (default 0 = ပိတ်; data ရောက်ပြီးနောက်
+အဲဒီလောက် တိတ်နေရင် ပြန်လာပါတယ် — Redis က connection ကို
+ဖွင့်ထားတတ်လို့ RESP caller တွေ ဒါကို သတ်မှတ်ရပါတယ်),
+`expect_bytes` (default 0 = ပိတ်), `shutdown_write` (default `false`)။
+မသိသော option တွေက socket မစခင် error ဖြစ်ပါတယ်။ Network-access
+capability လိုအပ်ပြီး `http_request` နဲ့မတူဘဲ loopback/private
+destination တွေကို တမင်ခွင့်ပြုထားပါတယ် (database တွေ အဲဒီမှာနေလို့ပါ)။
+Redis က ဒီနေ့ အလုပ်လုပ်ပါတယ် (RESP က text ဖြစ်ပြီး AUTH + command
+တွေကို payload တစ်ခုတည်းမှာ pipeline လုပ်နိုင်ပါတယ်)။ ရိုးသားသော
+ကန့်သတ်ချက်များ: connection တစ်ခုမှာ request/response တစ်ကြိမ်ပဲ၊
+**v1 မှာ database connection အတွက် TLS မပါပါ** (loopback/VPC သာ)၊
+multi-round auth (Postgres/MySQL/MongoDB handshake/SCRAM) က connection
+handle လိုအပ်ပြီး နောက် batch မှာပါ — အဲဒီ driver တွေ မရသေးပါ။ Guest frame helper များ: `base64_encode_bytes([0, 0, 0, 8, ...])` က byte number တွေကနေ frame ဆောက်ပြီး `base64_decode_bytes(text)` က length/type parse လုပ်ဖို့ byte number တွေ ပြန်ပေးပါတယ်၊ နှစ်ခုလုံး canonical standard base64, 8 MiB cap အတူတူပါ။
+`examples/redis_tcp_hello.zp` ကို ကြည့်ပါ။
