@@ -1541,13 +1541,30 @@ jobs:
         env:
           ZEPA_FIXPOINT_OUT: target/seed-fixpoint-${{ matrix.target }}
         run: |
-          seed_path="target/seeds/${{ matrix.target }}/zepa"
-          if [[ "${{ runner.os }}" == "Windows" ]]; then
-            seed_path="target/seeds/${{ matrix.target }}/zepa.exe"
+          # Probe what "Produce Zepa-produced seed binary" actually
+          # wrote instead of assuming one name: produce_zepa_seed.py
+          # writes zepa.exe on Windows and zepa elsewhere, into
+          # target/seeds/<target>/ (never a bare zepa-seed, and it
+          # does not populate any .seed-fixpoint/stage1 dir). Listing
+          # the dir makes an empty/missing stage visible in the log.
+          seed_dir="target/seeds/${{ matrix.target }}"
+          echo "seed1 dir $seed_dir:"; ls -la "$seed_dir" || true
+          seed_path=""
+          for cand in "$seed_dir/zepa.exe" "$seed_dir/zepa" \
+                      "$seed_dir/zepa-seed.exe" "$seed_dir/zepa-seed"; do
+            if [[ -f "$cand" ]]; then seed_path="$cand"; break; fi
+          done
+          if [[ -z "$seed_path" ]]; then
+            echo "ERROR: stage1/seed1 binary missing in $seed_dir (checked zepa.exe, zepa, zepa-seed.exe, zepa-seed)"
+            exit 1
           fi
           echo "seed1: $seed_path (ZEPA_CC=${ZEPA_CC:-<unset, script defaults to cc>})"
-          test -x "$seed_path"
-          ZEPA_SEED1_BIN="$GITHUB_WORKSPACE/$seed_path" \
+          # $PWD is a POSIX path in Git Bash (/d/a/<repo>/<repo>);
+          # $GITHUB_WORKSPACE is D:\a\<repo>\<repo> on Windows, which
+          # the fixpoint script treated as a relative path and
+          # prefixed with the repo root, so seed1 looked missing on
+          # Windows only (CI #1432). Pass the POSIX form.
+          ZEPA_SEED1_BIN="$PWD/$seed_path" \
             bash scripts/bootstrap/verify_b4_seed_fixpoint.sh
 
       - name: Upload seed fixpoint evidence
