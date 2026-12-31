@@ -79,12 +79,12 @@ jobs:
                   unmerged = [l for l in out('git','diff','--name-only','--diff-filter=U').splitlines() if l]
                   print('UNMERGED:', unmerged)
                   for f in unmerged:
-                      if f == 'crates/zepa-seed/src/seed_entry.zp':
+                      if f.endswith('seed_entry.zp'):
                           resolve_theirs(f)
                       else:
                           sys.exit('unexpected conflict ' + f)
                   print('grep env refs in seed_entry:')
-                  for i,l in enumerate(open('crates/zepa-seed/src/seed_entry.zp',encoding='utf-8'),1):
+                  for i,l in enumerate(open('bootstrap/b4/seed_entry.zp',encoding='utf-8'),1):
                       if 'ZEPA_CC' in l or 'ZEPA_SQLITE' in l or 'env(' in l:
                           print(i, l.rstrip())
               append_changelog(path)
