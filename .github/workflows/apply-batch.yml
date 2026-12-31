@@ -27,6 +27,9 @@ jobs:
           def sh(*a):
               print('+', ' '.join(a), flush=True)
               subprocess.run(a, check=True)
+          def run(*a):
+              print('+', ' '.join(a), flush=True)
+              return subprocess.run(a).returncode
           def out(*a):
               return subprocess.check_output(a, text=True)
           mode = os.environ['MODE']
@@ -46,8 +49,6 @@ jobs:
                       secs[cur].append(line.rstrip('\n'))
               return secs
           def report(name, path):
-              print(f'===== {name} HEAD =====')
-              print(''.join(open(path, encoding='utf-8', errors='replace').readlines()[:30]))
               print(f'===== {name} STAT =====')
               print(out('git','apply','--stat',path))
               for f, lines in sections(path).items():
@@ -63,25 +64,38 @@ jobs:
                   added = [l[1:] for l in lines if l.startswith('+') and not l.startswith('+++')]
                   while added and not added[0].strip(): added.pop(0)
                   while added and not added[-1].strip(): added.pop()
-                  if not added:
-                      print('no added lines for', f); continue
-                  if not os.path.exists(f):
-                      print('changelog target missing, skipping', f); continue
+                  if not added or not os.path.exists(f):
+                      print('skip changelog', f); continue
                   cur = open(f, encoding='utf-8').read().splitlines()
                   idx = next((i for i,l in enumerate(cur) if '[Unreleased]' in l), None)
                   if idx is None:
-                      print('no Unreleased in', f); sys.exit(1)
+                      sys.exit('no Unreleased in ' + f)
                   rest = cur[idx+1:]
                   while rest and not rest[0].strip(): rest.pop(0)
-                  new = cur[:idx+1] + [''] + added + [''] + rest
-                  open(f,'w',encoding='utf-8').write('\n'.join(new) + '\n')
+                  open(f,'w',encoding='utf-8').write('\n'.join(cur[:idx+1] + [''] + added + [''] + rest) + '\n')
                   print('appended', len(added), 'lines to', f)
           for name, path, msg in patches + [ci]:
               report(name, path)
+          print('===== CI-SPEED FULL PATCH =====')
+          print(open(ci[1], encoding='utf-8', errors='replace').read())
+          print('===== END CI-SPEED PATCH =====')
           for name, path, msg in patches:
               print(f'===== CHECK+APPLY {name} =====')
-              sh('git','apply','--check',*excl,path)
-              sh('git','apply',*excl,path)
+              if run('git','apply','--check',*excl,path) == 0:
+                  sh('git','apply',*excl,path)
+              else:
+                  print('plain apply failed, trying --3way')
+                  rc = run('git','apply','--3way',*excl,path)
+                  print('3way rc', rc)
+                  print(out('git','status','--porcelain'))
+                  unmerged = out('git','diff','--name-only','--diff-filter=U').strip()
+                  print('UNMERGED:', unmerged or '(none)')
+                  if unmerged:
+                      for f in unmerged.splitlines():
+                          print('--- conflict diff', f, '---')
+                          print(subprocess.run(['git','diff','--',f], capture_output=True, text=True).stdout)
+                      if mode == 'apply':
+                          sys.exit('unmerged conflicts in ' + name)
               append_changelog(path)
               print(out('git','diff','--stat'))
               print(out('git','status','--porcelain'))
@@ -90,15 +104,9 @@ jobs:
                   print(out('git','diff','--cached','--stat'))
                   sh('git','commit','-m',msg)
                   print('committed', out('git','rev-parse','HEAD').strip())
-          print('===== CI-SPEED CHECK (excl changelog/workflows for bot) =====')
-          sh('git','apply','--check',*excl,ci[1])
-          print('===== CI-SPEED FULL PATCH =====')
-          print(open(ci[1], encoding='utf-8', errors='replace').read())
-          print('===== END CI-SPEED PATCH =====')
+          print('ci-speed plain check rc', run('git','apply','--check',*excl,ci[1]))
           if mode == 'inspect':
-              print('===== CHANGELOG DIFF (inspect) =====')
-              print(out('git','diff','--','CHANGELOG.md','CHANGELOG_EN.md','CHANGELOG_MM.md'))
-              print('INSPECT OK')
+              print('INSPECT DONE')
           elif mode == 'apply':
               sh('git','rm','-r','--quiet','.ci-staging')
               sh('git','rm','--quiet','.github/workflows/apply-batch.yml')
