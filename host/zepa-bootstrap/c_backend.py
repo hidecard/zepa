@@ -3866,7 +3866,12 @@ def compile_c(c_path, out_path, compiler=None, extra_args=None):
             bat_lines.append(
                 f'"{cc}" /Brepro /nologo {_msvc_opt} /Fo:"{object_path}" /Fe:"{out_path}" "{c_path}" /link /Brepro'
                 + ((" " + (_env("ZEPA_SQLITE_LIB") or "winsqlite3.lib"))
-                   if _c_needs_sqlite(c_path) else ""))
+                   if _c_needs_sqlite(c_path) else "")
+                # http_* programs also carry a #pragma comment(lib,
+                # "ws2_32.lib") in the emitted C; name it on the link
+                # line too so the seed link does not depend on the
+                # pragma alone (duplicate lib entries are harmless).
+                + (" ws2_32.lib" if _c_needs_ws2(c_path) else ""))
             with open(bat_path, "w", newline="\r\n") as fh:
                 fh.write("\n".join(bat_lines) + "\n")
             args = ["cmd", "/c", bat_path]

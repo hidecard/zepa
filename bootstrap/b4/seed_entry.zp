@@ -358,14 +358,17 @@ export fn seed_test_command(args):
 #   --emit-only                               emit only, default .c path
 #   --cc <compiler>                           single command/path token
 # Link argv mirrors host compile_c: <cc> -O0 -o <exe> <out.c>, plus
-# -lsqlite3 only when the emitted C carries the exact db marker line.
-# One retry on "cannot find -lsqlite3", platform-correct like host
-# compile_c: Windows has no libsqlite3 dev symlink, no .so, and
-# MinGW ships no winsqlite3 import library, so link the system
-# winsqlite3.dll directly (GNU ld accepts a DLL path) when it exists
-# at the fixed System32 location; elsewhere -l:libsqlite3.so.0 (the
-# Linux runtime-only fallback). -O0 because optimizer passes are
-# superlinear on the giant single-main emitted C (compile_c notes).
+# -lsqlite3 (or $ZEPA_SQLITE_LIB) only when the emitted C carries
+# the exact db marker line and -lws2_32 on Windows only when it
+# carries the exact http marker line. On "cannot find -lsqlite3"
+# one retry swaps in the platform sqlite fallback (Linux
+# runtime-only -l:libsqlite3.so.0; Windows the system
+# winsqlite3.dll, mirroring host compile_c) and MUST keep
+# -lws2_32: the seed subject needs both db_* and http_* since
+# batch6, so a retry that drops ws2_32 fails the Windows fixpoint
+# link with undefined WSAStartup/socket/... references. -O0 because
+# optimizer passes are superlinear on the giant single-main emitted
+# C (compile_c notes).
 #
 # Declared divergences from host find_c_compiler/compile_c, each
 # blocked on a missing seed primitive, not silently approximated:
@@ -472,10 +475,28 @@ export fn seed_cc_timeout_ms():
         return 3600000
     return value
 
+export fn seed_sqlite_fallback_arg():
+    # Platform sqlite link fallback, mirroring host compile_c: the
+    # Linux runtime-only versioned .so, or on Windows the system
+    # winsqlite3.dll linked directly (MinGW ships neither a
+    # libsqlite3 nor a winsqlite3 import library; CI #1319).
+    if seed_exe_suffix() != ".exe":
+        return "-l:libsqlite3.so.0"
+    let root = seed_env_or_empty("SystemRoot")
+    if root == "":
+        root = "C:/Windows"
+    let dll = replace(root, "\", "/") + "/System32/winsqlite3.dll"
+    if exists(dll):
+        return dll
+    return "-lwinsqlite3"
+
 export fn seed_build_link(compiler, c_path, exe_path, need_sqlite, need_ws2):
+    let sqlite_arg = seed_env_or_empty("ZEPA_SQLITE_LIB")
+    if sqlite_arg == "":
+        sqlite_arg = "-lsqlite3"
     let cc_args = ["-O0", "-o", exe_path, c_path]
     if need_sqlite:
-        cc_args = append(cc_args, "-lsqlite3")
+        cc_args = append(cc_args, sqlite_arg)
     if need_ws2 and seed_exe_suffix() == ".exe":
         cc_args = append(cc_args, "-lws2_32")
     let result = none
@@ -488,11 +509,10 @@ export fn seed_build_link(compiler, c_path, exe_path, need_sqlite, need_ws2):
         if contains(str(start_error), "second limit"):
             return {"error_lines": ["error: cc_timeout:" + str(start_error), "the cc deadline (ZEPA_PROCESS_TIMEOUT_MS, default 120s) was exceeded and this link needs longer; raise ZEPA_PROCESS_TIMEOUT_MS or link externally (host compile_c)"], "exit_code": 1, "ok": false}
         return {"error_lines": ["error: cc_start_failed:" + str(start_error), "no C compiler could be started as " + compiler + "; pass --cc <compiler> (single command/path, no shell) or use --emit-c for the external link step"], "exit_code": 1, "ok": false}
-    if result["status"] != 0 and need_sqlite and contains(result["stderr"], "cannot find -lsqlite3"):
-        let sqlite_lib = "-l:libsqlite3.so.0"
-        if exists("C:/Windows/System32/winsqlite3.dll"):
-            sqlite_lib = "C:/Windows/System32/winsqlite3.dll"
-        let retry_args = ["-O0", "-o", exe_path, c_path, sqlite_lib]
+    if result["status"] != 0 and need_sqlite and sqlite_arg == "-lsqlite3" and contains(result["stderr"], "cannot find -lsqlite3"):
+        let retry_args = ["-O0", "-o", exe_path, c_path, seed_sqlite_fallback_arg()]
+        if need_ws2 and seed_exe_suffix() == ".exe":
+            retry_args = append(retry_args, "-lws2_32")
         let retry_error = none
         try:
             result = process_run(compiler, retry_args, seed_cc_timeout_ms())
