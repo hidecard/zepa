@@ -1,9 +1,6 @@
 name: temp-apply-patch
 on:
-  push:
-    branches: [master]
-    paths:
-      - .github/workflows/temp-apply-patch.yml
+  workflow_dispatch:
 permissions:
   contents: write
 concurrency: temp-apply-patch
@@ -15,17 +12,47 @@ jobs:
         with:
           ref: master
           fetch-depth: 0
-      - name: Diagnose PATCH.diff conflicts
+      - name: Apply PATCH.diff and push to master
         run: |
-          set -uo pipefail
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git apply --stat PATCH.diff
           git apply --3way PATCH.diff || true
-          echo "=== unmerged ==="
-          git diff --name-only --diff-filter=U
-          echo "=== status ==="
+          echo "unmerged: $(git diff --name-only --diff-filter=U)"
+          test "$(git diff --name-only --diff-filter=U)" = "native/src/project.rs"
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path("native/src/project.rs")
+          out = []
+          state = 0
+          conflicts = 0
+          for line in p.read_text().splitlines(True):
+              if line.startswith("<<<<<<<"):
+                  state = 1
+                  conflicts += 1
+                  continue
+              if state == 1 and line.startswith("======="):
+                  state = 2
+                  continue
+              if state == 2 and line.startswith(">>>>>>>"):
+                  state = 0
+                  continue
+              if state == 1:
+                  continue
+              out.append(line)
+          assert state == 0, state
+          assert conflicts == 2, conflicts
+          text = "".join(out)
+          assert "<<<<<<<" not in text and ">>>>>>>" not in text
+          p.write_text(text)
+          print(f"resolved {conflicts} conflicts taking patch side")
+          PY
+          cargo fmt --manifest-path native/Cargo.toml
+          rm PATCH.diff .github/workflows/temp-apply-patch.yml
+          git add -A
           git status --short
-          echo "=== conflicts ==="
-          grep -n -B 8 -A 30 '^<<<<<<<' native/src/project.rs || true
-          echo "=== combined diff ==="
-          git diff -- native/src/project.rs | head -n 300
-          exit 1
+          git diff --cached --stat
+          git diff --cached --check
+          git commit -m "Apply PATCH.diff"
+          git push origin HEAD:master
