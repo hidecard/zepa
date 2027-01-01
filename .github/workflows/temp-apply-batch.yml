@@ -1,0 +1,24 @@
+name: temp-apply-batch
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - name: Apply batch.patch and remove temp
+        run: |
+          set -eux
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git apply --check --verbose batch.patch
+          git apply --index batch.patch
+          git commit -m 'fix: apply batch patch [skip ci]'
+          git rm -q batch.patch .github/workflows/temp-apply-batch.yml
+          git commit -m 'ci: remove temp apply-batch [skip ci]'
+          git push origin HEAD:master
