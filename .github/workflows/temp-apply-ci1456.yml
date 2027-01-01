@@ -1,0 +1,28 @@
+name: Temp Apply ci1456
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - name: Apply patch and push to master
+        run: |
+          set -euo pipefail
+          test -f ci1456-windows-cc-timeout-vm-usage.patch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git apply --stat ci1456-windows-cc-timeout-vm-usage.patch
+          git apply --check ci1456-windows-cc-timeout-vm-usage.patch
+          git apply ci1456-windows-cc-timeout-vm-usage.patch
+          rm ci1456-windows-cc-timeout-vm-usage.patch .github/workflows/temp-apply-ci1456.yml
+          git add -A
+          git status --short
+          git diff --cached --stat
+          git commit -m "ci: raise windows cc timeout to 600s and report vm usage [skip ci]"
+          git push origin HEAD:master
