@@ -26,11 +26,21 @@ jobs:
           s = s.replace('retry_args = ["-O0", "-o"', 'retry_args = ["-O0", "-g0", "-o"')
           p.write_text(s)
           patch = pathlib.Path('ci1456-windows-cc-timeout-vm-usage.patch').read_text().splitlines()
+          keys = ('seed_help', 'seed_no_args', 'seed_unknown', 'seed_run_no_file', 'help:', 'usage:')
           pairs = []
-          for i, line in enumerate(patch):
-              if line.startswith('-seed_help') or line.startswith('-seed_usage') or line.startswith('-help:') or line.startswith('-usage:'):
-                  pairs.append((line[1:], patch[i+1][1:]))
-          print('usage pairs', len(pairs))
+          i = 0
+          while i < len(patch):
+              if patch[i].startswith('-') and any(patch[i][1:].startswith(k) for k in keys):
+                  olds = []
+                  while i < len(patch) and patch[i].startswith('-') and any(patch[i][1:].startswith(k) for k in keys):
+                      olds.append(patch[i][1:]); i += 1
+                  news = []
+                  while i < len(patch) and patch[i].startswith('+') and any(patch[i][1:].startswith(k) for k in keys):
+                      news.append(patch[i][1:]); i += 1
+                  pairs.extend(zip(olds, news))
+              else:
+                  i += 1
+          print('usage pairs', len(pairs), [o.split(':')[0] for o, n in pairs])
           f = pathlib.Path('scripts/bootstrap/verify_b4_vm_opcode_coverage.sh')
           lines = f.read_text().splitlines()
           def mid(a, b):
@@ -43,20 +53,18 @@ jobs:
               return a[n:len(a)-m if m else len(a)], b[n:len(b)-m if m else len(b)]
           for old, new in pairs:
               key = old.split(':')[0] + ':'
-              idx = [i for i, l in enumerate(lines) if l.startswith(key)]
+              idx = [j for j, l in enumerate(lines) if l.startswith(key)]
               if len(idx) != 1:
                   print('key count', key, idx); sys.exit(1)
-              i = idx[0]
+              j = idx[0]
               om, nm = mid(old, new)
               print(key, 'old_mid=', repr(om), 'new_mid=', repr(nm))
-              if om and om in lines[i]:
-                  lines[i] = lines[i].replace(om, nm, 1)
-              elif nm and nm in lines[i]:
+              if om and om in lines[j]:
+                  lines[j] = lines[j].replace(om, nm, 1)
+              elif nm and nm in lines[j]:
                   print(key, 'already has new')
-              elif not om:
-                  print('empty old_mid, master=', repr(lines[i])); sys.exit(1)
               else:
-                  print('master lacks old_mid, master=', repr(lines[i])); sys.exit(1)
+                  print('cannot resolve', key, 'master=', repr(lines[j])); sys.exit(1)
           f.write_text('\n'.join(lines) + '\n')
           PY
           find . -name '*.rej' -print -delete
