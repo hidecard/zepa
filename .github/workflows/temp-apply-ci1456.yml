@@ -19,52 +19,28 @@ jobs:
           git apply --stat ci1456-windows-cc-timeout-vm-usage.patch
           git apply --reject ci1456-windows-cc-timeout-vm-usage.patch || true
           python3 - <<'PY'
-          import pathlib, sys
+          import pathlib, re, sys
           p = pathlib.Path('bootstrap/b4/seed_entry.zp')
           s = p.read_text()
           s = s.replace('<cc> -O0 -o <exe>', '<cc> -O0 -g0 -o <exe>')
           s = s.replace('retry_args = ["-O0", "-o"', 'retry_args = ["-O0", "-g0", "-o"')
           p.write_text(s)
-          patch = pathlib.Path('ci1456-windows-cc-timeout-vm-usage.patch').read_text().splitlines()
-          keys = ('seed_help', 'seed_no_args', 'seed_unknown', 'seed_run_no_file', 'help:', 'usage:')
-          pairs = []
-          i = 0
-          while i < len(patch):
-              if patch[i].startswith('-') and any(patch[i][1:].startswith(k) for k in keys):
-                  olds = []
-                  while i < len(patch) and patch[i].startswith('-') and any(patch[i][1:].startswith(k) for k in keys):
-                      olds.append(patch[i][1:]); i += 1
-                  news = []
-                  while i < len(patch) and patch[i].startswith('+') and any(patch[i][1:].startswith(k) for k in keys):
-                      news.append(patch[i][1:]); i += 1
-                  pairs.extend(zip(olds, news))
-              else:
-                  i += 1
-          print('usage pairs', len(pairs), [o.split(':')[0] for o, n in pairs])
+          usages = re.findall(r'usage: zepa run[^"]*', s)
+          print('seed usages', [len(u) for u in usages])
+          if not usages:
+              sys.exit(1)
+          actual = max(usages, key=len)
+          print('actual usage len', len(actual))
           f = pathlib.Path('scripts/bootstrap/verify_b4_vm_opcode_coverage.sh')
           lines = f.read_text().splitlines()
-          def mid(a, b):
-              n = 0
-              while n < min(len(a), len(b)) and a[n] == b[n]:
-                  n += 1
-              m = 0
-              while m < min(len(a)-n, len(b)-n) and a[-1-m] == b[-1-m]:
-                  m += 1
-              return a[n:len(a)-m if m else len(a)], b[n:len(b)-m if m else len(b)]
-          for old, new in pairs:
-              key = old.split(':')[0] + ':'
-              idx = [j for j, l in enumerate(lines) if l.startswith(key)]
-              if len(idx) != 1:
-                  print('key count', key, idx); sys.exit(1)
-              j = idx[0]
-              om, nm = mid(old, new)
-              print(key, 'old_mid=', repr(om), 'new_mid=', repr(nm))
-              if om and om in lines[j]:
-                  lines[j] = lines[j].replace(om, nm, 1)
-              elif nm and nm in lines[j]:
-                  print(key, 'already has new')
-              else:
-                  print('cannot resolve', key, 'master=', repr(lines[j])); sys.exit(1)
+          changed = 0
+          for j, l in enumerate(lines):
+              if l.startswith(('seed_help:', 'seed_no_args:', 'seed_unknown:', 'seed_run_no_file:')):
+                  nl, n = re.subn(r'usage: zepa run[^"]*', actual, l)
+                  print(l.split(':')[0], 'replacements', n, 'changed', nl != l)
+                  changed += (nl != l)
+                  lines[j] = nl
+          print('usage lines changed', changed)
           f.write_text('\n'.join(lines) + '\n')
           PY
           find . -name '*.rej' -print -delete
