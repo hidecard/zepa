@@ -1,5 +1,6 @@
 name: temp-apply-tagged
 on:
+  workflow_dispatch:
   push:
     branches: [master]
     paths: ['.github/workflows/temp-apply-tagged.yml']
