@@ -15,17 +15,17 @@ jobs:
         with:
           ref: master
           fetch-depth: 0
-      - name: Apply PATCH.diff and push to master
+      - name: Diagnose PATCH.diff conflicts
         run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          set -uo pipefail
           git apply --stat PATCH.diff
-          git apply --3way PATCH.diff
-          test -z "$(git diff --name-only --diff-filter=U)"
-          rm PATCH.diff .github/workflows/temp-apply-patch.yml
-          git add -A
+          git apply --3way PATCH.diff || true
+          echo "=== unmerged ==="
+          git diff --name-only --diff-filter=U
+          echo "=== status ==="
           git status --short
-          git diff --cached --stat
-          git commit -m "Apply PATCH.diff"
-          git push origin HEAD:master
+          echo "=== conflicts ==="
+          grep -n -B 8 -A 30 '^<<<<<<<' native/src/project.rs || true
+          echo "=== combined diff ==="
+          git diff -- native/src/project.rs | head -n 300
+          exit 1
