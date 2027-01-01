@@ -1,0 +1,25 @@
+name: Apply parity patch temp
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - name: Apply patch and remove temp files
+        run: |
+          set -eux
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git apply zepa-parity-fix.patch
+          rm -f zepa-parity-fix.patch .github/workflows/apply-parity-temp.yml
+          git add -A
+          git status --short
+          git diff --cached --stat
+          git commit -m "Apply parity fix"
+          git push origin HEAD:master
