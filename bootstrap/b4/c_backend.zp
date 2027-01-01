@@ -228,6 +228,8 @@ export fn c_backend_emit_header():
     lines = append(lines, "#endif")
     lines = append(lines, "#include <windows.h>")
     lines = append(lines, "#include <direct.h>")
+    lines = append(lines, "#include <io.h>")
+    lines = append(lines, "#include <fcntl.h>")
     lines = append(lines, "#else")
     lines = append(lines, "#include <sys/stat.h>")
     lines = append(lines, "#include <unistd.h>")
@@ -481,6 +483,26 @@ export fn c_backend_emit_header():
     lines = append(lines, "static long zepa_has_env_builtin(long name) { if (!zepa_is_string(name)) zepa_fail(\"has_env expects a text key\"); return getenv(zepa_string_get(name)) != NULL; }")
     lines = append(lines, "static long zepa_env_get_builtin(long name, long fallback) { if (!zepa_is_string(name) || !zepa_is_string(fallback)) zepa_fail(\"env_get expects two text arguments\"); const char *value = getenv(zepa_string_get(name)); return zepa_string_new(value ? value : zepa_string_get(fallback)); }")
     lines = append(lines, "static long zepa_stderr_write(long value) { if (!zepa_is_string(value)) zepa_fail(\"stderr_write expects text\"); const char *text = zepa_string_get(value); size_t len = strlen(text); if (len > 8388608) zepa_fail(\"stderr_write exceeds the 8388608 byte limit\"); if (len > 0 && fwrite(text, 1, len, stderr) != len) zepa_fail(\"stderr_write failed\"); fflush(stderr); return (long)len; }")
+    # Batch5 primitives (LSP/tooling): codepoints + stdio. Semantics
+    # mirror the Rust evaluator: stdin_read_line strips LF/CRLF and
+    # returns none (0) at EOF, stdin_read_exact(n) reads exactly n
+    # bytes (none at EOF before any byte, fail on partial), both
+    # capped at 8 MiB; stdout_write returns bytes written without a
+    # newline, stdout_flush flushes. Windows streams are switched to
+    # binary mode once so LSP Content-Length framing is byte-exact.
+    # codepoints decodes UTF-8; an invalid byte yields its byte
+    # value (Rust text is always valid UTF-8, so this only surfaces
+    # for C-side strings built from raw file bytes).
+    lines = append(lines, "static long zepa_codepoints(long value) { if (!zepa_is_string(value)) zepa_fail(\"codepoints expects text\"); const unsigned char *s = (const unsigned char *)zepa_string_get(value); long out = zepa_list_new(); size_t i = 0; while (s[i] != 0) { unsigned long cp; size_t n; if (s[i] < 0x80) { cp = s[i]; n = 1; } else if ((s[i] & 0xE0) == 0xC0 && (s[i + 1] & 0xC0) == 0x80) { cp = ((unsigned long)(s[i] & 0x1F) << 6) | (unsigned long)(s[i + 1] & 0x3F); n = 2; } else if ((s[i] & 0xF0) == 0xE0 && (s[i + 1] & 0xC0) == 0x80 && (s[i + 2] & 0xC0) == 0x80) { cp = ((unsigned long)(s[i] & 0x0F) << 12) | ((unsigned long)(s[i + 1] & 0x3F) << 6) | (unsigned long)(s[i + 2] & 0x3F); n = 3; } else if ((s[i] & 0xF8) == 0xF0 && (s[i + 1] & 0xC0) == 0x80 && (s[i + 2] & 0xC0) == 0x80 && (s[i + 3] & 0xC0) == 0x80) { cp = ((unsigned long)(s[i] & 0x07) << 18) | ((unsigned long)(s[i + 1] & 0x3F) << 12) | ((unsigned long)(s[i + 2] & 0x3F) << 6) | (unsigned long)(s[i + 3] & 0x3F); n = 4; } else { cp = s[i]; n = 1; } zepa_list_append(out, (long)cp); i += n; } return out; }")
+    lines = append(lines, "static void zepa_stdio_binary(void) {")
+    lines = append(lines, "#if defined(_WIN32)")
+    lines = append(lines, "  static int done = 0; if (!done) { done = 1; _setmode(_fileno(stdin), _O_BINARY); _setmode(_fileno(stdout), _O_BINARY); }")
+    lines = append(lines, "#endif")
+    lines = append(lines, "}")
+    lines = append(lines, "static long zepa_stdin_read_line(void) { zepa_stdio_binary(); zepa_buf buf = {NULL, 0, 0}; int c; int any = 0; int saw_newline = 0; while ((c = fgetc(stdin)) != EOF) { any = 1; if (c == '\\n') { saw_newline = 1; break; } char ch = (char)c; zepa_buf_add_len(&buf, &ch, 1); if (buf.len > 8388608) { free(buf.data); zepa_fail(\"stdin_read_line exceeds the 8388608 byte limit\"); } } if (!any) { free(buf.data); return 0; } if (saw_newline && buf.len > 0 && buf.data[buf.len - 1] == '\\r') { buf.len -= 1; buf.data[buf.len] = 0; } return zepa_buf_finish(&buf); }")
+    lines = append(lines, "static long zepa_stdin_read_exact(long count) { if (count < 0 || count > 8388608) zepa_fail(\"stdin_read_exact byte count must be between 0 and 8388608\"); zepa_stdio_binary(); if (count == 0) return zepa_string_new(\"\"); char *data = (char *)zepa_xrealloc(NULL, (size_t)count + 1); size_t filled = 0; while (filled < (size_t)count) { size_t got = fread(data + filled, 1, (size_t)count - filled, stdin); if (got == 0) { if (filled == 0) { free(data); return 0; } free(data); zepa_fail(\"stdin_read_exact reached end of input before the requested byte count\"); } filled += got; } data[count] = 0; long out = zepa_string_new_len(data, (size_t)count); free(data); return out; }")
+    lines = append(lines, "static long zepa_stdout_write(long value) { if (!zepa_is_string(value)) zepa_fail(\"stdout_write expects text\"); zepa_stdio_binary(); const char *text = zepa_string_get(value); size_t len = strlen(text); if (len > 8388608) zepa_fail(\"stdout_write exceeds the 8388608 byte limit\"); if (len > 0 && fwrite(text, 1, len, stdout) != len) zepa_fail(\"stdout_write failed\"); return (long)len; }")
+    lines = append(lines, "static long zepa_stdout_flush(void) { if (fflush(stdout) != 0) zepa_fail(\"stdout_flush failed\"); return 0; }")
     lines = append(lines, "static long zepa_platform_builtin(void) {")
     lines = append(lines, "#if defined(_WIN32)")
     lines = append(lines, "  return zepa_string_new(\"windows\");")
@@ -1290,10 +1312,10 @@ export fn c_backend_emit_process_header():
     return lines
 
 export fn c_backend_builtin_manifest():
-    return ["abs", "argc", "assert", "argv", "async", "await", "char_at", "contains", "diagnostic", "ends_with", "equal", "error", "exit", "error_message", "exists", "from_json", "has_key", "identity", "is_error", "is_none", "is_some", "join", "json", "keys", "len", "len_str", "list_dir", "map_get", "map_set", "none", "option_is_none", "option_is_some", "option_unwrap_or", "push", "range", "read_file", "read_text", "replace", "reverse", "some", "sort", "split", "starts_with", "str", "int", "substring", "trim", "type", "unwrap", "values", "write_file", "write_text", "sha256", "hmac_sha256", "hmac_sha256_base64url", "base64url_encode", "base64url_decode", "constant_time_equals", "db_open", "db_exec", "db_query", "db_close", "process_run", "env", "has_env", "env_get", "stderr_write", "platform", "exe_suffix", "read_bytes", "write_bytes", "sha256_bytes", "sha256_file", "make_dir", "remove_file", "remove_dir", "rename_path"]
+    return ["abs", "argc", "assert", "argv", "async", "await", "char_at", "contains", "diagnostic", "ends_with", "equal", "error", "exit", "error_message", "exists", "from_json", "has_key", "identity", "is_error", "is_none", "is_some", "join", "json", "keys", "len", "len_str", "list_dir", "map_get", "map_set", "none", "option_is_none", "option_is_some", "option_unwrap_or", "push", "range", "read_file", "read_text", "replace", "reverse", "some", "sort", "split", "starts_with", "str", "int", "substring", "trim", "type", "unwrap", "values", "write_file", "write_text", "sha256", "hmac_sha256", "hmac_sha256_base64url", "base64url_encode", "base64url_decode", "constant_time_equals", "db_open", "db_exec", "db_query", "db_close", "process_run", "env", "has_env", "env_get", "stderr_write", "platform", "exe_suffix", "read_bytes", "write_bytes", "sha256_bytes", "sha256_file", "make_dir", "remove_file", "remove_dir", "rename_path", "codepoints", "stdin_read_line", "stdin_read_exact", "stdout_write", "stdout_flush"]
 
 export fn c_backend_builtin_arity(name):
-    if name == "argc" or name == "argv" or name == "none" or name == "platform" or name == "exe_suffix":
+    if name == "argc" or name == "argv" or name == "none" or name == "platform" or name == "exe_suffix" or name == "stdin_read_line" or name == "stdout_flush":
         return 0
     if name == "replace" or name == "substring" or name == "map_set" or name == "db_exec" or name == "db_query":
         return 3
@@ -1303,7 +1325,7 @@ export fn c_backend_builtin_arity(name):
         return 1
     if name == "char_at" or name == "contains" or name == "ends_with" or name == "equal" or name == "has_key" or name == "join" or name == "option_unwrap_or" or name == "push" or name == "range" or name == "split" or name == "starts_with" or name == "write_file" or name == "write_text" or name == "diagnostic" or name == "map_get" or name == "process_run" or name == "env_get" or name == "write_bytes" or name == "rename_path":
         return 2
-    if name == "async" or name == "await" or name == "error" or name == "error_message" or name == "is_error" or name == "is_none" or name == "is_some" or name == "keys" or name == "len_str" or name == "option_is_none" or name == "option_is_some" or name == "reverse" or name == "some" or name == "str" or name == "int" or name == "unwrap" or name == "values" or name == "json" or name == "read_file" or name == "read_text" or name == "exists" or name == "list_dir" or name == "exit" or name == "from_json" or name == "sort" or name == "trim" or name == "type" or name == "abs" or name == "identity" or name == "len" or name == "db_open" or name == "db_close" or name == "env" or name == "has_env" or name == "stderr_write" or name == "read_bytes" or name == "sha256_bytes" or name == "sha256_file" or name == "make_dir" or name == "remove_file" or name == "remove_dir":
+    if name == "async" or name == "await" or name == "error" or name == "error_message" or name == "is_error" or name == "is_none" or name == "is_some" or name == "keys" or name == "len_str" or name == "option_is_none" or name == "option_is_some" or name == "reverse" or name == "some" or name == "str" or name == "int" or name == "unwrap" or name == "values" or name == "json" or name == "read_file" or name == "read_text" or name == "exists" or name == "list_dir" or name == "exit" or name == "from_json" or name == "sort" or name == "trim" or name == "type" or name == "abs" or name == "identity" or name == "len" or name == "db_open" or name == "db_close" or name == "env" or name == "has_env" or name == "stderr_write" or name == "read_bytes" or name == "sha256_bytes" or name == "sha256_file" or name == "make_dir" or name == "remove_file" or name == "remove_dir" or name == "codepoints" or name == "stdin_read_exact" or name == "stdout_write":
         return 1
     return 0 - 1
 
@@ -1474,6 +1496,16 @@ export fn c_backend_emit_builtin_call(name, argc):
         return ["zepa_push(zepa_remove_dir(zepa_pop()));"]
     if name == "rename_path":
         return ["{ long to = zepa_pop(); long from = zepa_pop(); zepa_push(zepa_rename_path(from, to)); }"]
+    if name == "codepoints":
+        return ["zepa_push(zepa_codepoints(zepa_pop()));"]
+    if name == "stdin_read_line":
+        return ["zepa_push(zepa_stdin_read_line());"]
+    if name == "stdin_read_exact":
+        return ["zepa_push(zepa_stdin_read_exact(zepa_pop()));"]
+    if name == "stdout_write":
+        return ["zepa_push(zepa_stdout_write(zepa_pop()));"]
+    if name == "stdout_flush":
+        return ["zepa_push(zepa_stdout_flush());"]
     if name == "process_run":
         if argc == 3:
             return ["{ long zepa_process_timeout = zepa_pop(); long zepa_process_args = zepa_pop(); long zepa_process_command = zepa_pop(); zepa_push(zepa_process_run(zepa_process_command, zepa_process_args, zepa_process_timeout, 1)); }"]

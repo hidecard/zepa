@@ -192,6 +192,16 @@ _BUILTIN_SPECS = {
     "remove_file": (1, "remove_file_builtin(bi_args[0])"),
     "remove_dir": (1, "remove_dir_builtin(bi_args[0])"),
     "rename_path": (2, "rename_path_builtin(bi_args[0], bi_args[1])"),
+    # Batch5 primitives (LSP/tooling): codepoints + stdio; manifest
+    # parity 82. Semantics mirror the Rust evaluator + owned C
+    # backend: stdin_read_line strips LF/CRLF, none at EOF;
+    # stdin_read_exact(n) exact bytes, none at EOF before any byte,
+    # fail on partial; 8 MiB caps; Windows streams binary mode.
+    "codepoints": (1, "codepoints_builtin(bi_args[0])"),
+    "stdin_read_line": (0, "stdin_read_line_builtin()"),
+    "stdin_read_exact": (1, "stdin_read_exact_builtin(bi_args[0])"),
+    "stdout_write": (1, "stdout_write_builtin(bi_args[0])"),
+    "stdout_flush": (0, "stdout_flush_builtin()"),
 }
 
 def _is_windows_host():
@@ -1165,6 +1175,8 @@ def emit_c(program, out_path):
     lines.append("#endif")
     lines.append("#include <windows.h>")
     lines.append("#include <direct.h>")
+    lines.append("#include <io.h>")
+    lines.append("#include <fcntl.h>")
     lines.append("#else")
     lines.append("#include <sys/stat.h>")
     lines.append("#include <unistd.h>")
@@ -2226,6 +2238,16 @@ def emit_c(program, out_path):
     lines.append("static value *has_env_builtin(value *name) { if (name->kind != VK_STR) zepa_fail(\"has_env expects a text key\"); return vbool(getenv(name->str ? name->str : \"\") != NULL); }")
     lines.append("static value *env_get_builtin(value *name, value *fallback) { if (name->kind != VK_STR || fallback->kind != VK_STR) zepa_fail(\"env_get expects two text arguments\"); const char *v = getenv(name->str ? name->str : \"\"); return vstr(v ? v : (fallback->str ? fallback->str : \"\")); }")
     lines.append("static value *stderr_write_builtin(value *v) { if (v->kind != VK_STR) zepa_fail(\"stderr_write expects text\"); const char *text = v->str ? v->str : \"\"; size_t len = strlen(text); if (len > 8388608) zepa_fail(\"stderr_write exceeds the 8388608 byte limit\"); if (len > 0 && fwrite(text, 1, len, stderr) != len) zepa_fail(\"stderr_write failed\"); fflush(stderr); return vnum(from_int((int32_t)len)); }")
+    lines.append("static value *codepoints_builtin(value *v) { if (v->kind != VK_STR) zepa_fail(\"codepoints expects text\"); const unsigned char *s = (const unsigned char *)(v->str ? v->str : \"\"); value *out = vlist(); size_t i = 0; while (s[i] != 0) { unsigned long cp; size_t n; if (s[i] < 0x80) { cp = s[i]; n = 1; } else if ((s[i] & 0xE0) == 0xC0 && (s[i + 1] & 0xC0) == 0x80) { cp = ((unsigned long)(s[i] & 0x1F) << 6) | (unsigned long)(s[i + 1] & 0x3F); n = 2; } else if ((s[i] & 0xF0) == 0xE0 && (s[i + 1] & 0xC0) == 0x80 && (s[i + 2] & 0xC0) == 0x80) { cp = ((unsigned long)(s[i] & 0x0F) << 12) | ((unsigned long)(s[i + 1] & 0x3F) << 6) | (unsigned long)(s[i + 2] & 0x3F); n = 3; } else if ((s[i] & 0xF8) == 0xF0 && (s[i + 1] & 0xC0) == 0x80 && (s[i + 2] & 0xC0) == 0x80 && (s[i + 3] & 0xC0) == 0x80) { cp = ((unsigned long)(s[i] & 0x07) << 18) | ((unsigned long)(s[i + 1] & 0x3F) << 12) | ((unsigned long)(s[i + 2] & 0x3F) << 6) | (unsigned long)(s[i + 3] & 0x3F); n = 4; } else { cp = s[i]; n = 1; } list_append_value(out, vnum(from_int((int32_t)cp))); i += n; } return out; }")
+    lines.append("static void stdio_binary(void) {")
+    lines.append("#if defined(_WIN32)")
+    lines.append("  static int done = 0; if (!done) { done = 1; _setmode(_fileno(stdin), _O_BINARY); _setmode(_fileno(stdout), _O_BINARY); }")
+    lines.append("#endif")
+    lines.append("}")
+    lines.append("static value *stdin_read_line_builtin(void) { stdio_binary(); size_t cap = 256; size_t len = 0; char *data = (char *)malloc(cap); if (data == NULL) zepa_fail(\"out of memory\"); int c; int any = 0; int saw_newline = 0; while ((c = fgetc(stdin)) != EOF) { any = 1; if (c == '\\n') { saw_newline = 1; break; } if (len + 1 >= cap) { cap *= 2; data = (char *)realloc(data, cap); if (data == NULL) zepa_fail(\"out of memory\"); } data[len++] = (char)c; if (len > 8388608) { free(data); zepa_fail(\"stdin_read_line exceeds the 8388608 byte limit\"); } } if (!any) { free(data); return vnone(); } if (saw_newline && len > 0 && data[len - 1] == '\\r') len -= 1; data[len] = 0; value *out = vstr(data); free(data); return out; }")
+    lines.append("static value *stdin_read_exact_builtin(value *v) { if (v->kind != VK_NUM) zepa_fail(\"stdin_read_exact expects a byte count\"); long count = strtol(v->str ? v->str : \"0\", NULL, 10); if (count < 0 || count > 8388608) zepa_fail(\"stdin_read_exact byte count must be between 0 and 8388608\"); stdio_binary(); if (count == 0) return vstr(\"\"); char *data = (char *)malloc((size_t)count + 1); if (data == NULL) zepa_fail(\"out of memory\"); size_t filled = 0; while (filled < (size_t)count) { size_t got = fread(data + filled, 1, (size_t)count - filled, stdin); if (got == 0) { if (filled == 0) { free(data); return vnone(); } free(data); zepa_fail(\"stdin_read_exact reached end of input before the requested byte count\"); } filled += got; } data[count] = 0; value *out = vstr(data); free(data); return out; }")
+    lines.append("static value *stdout_write_builtin(value *v) { if (v->kind != VK_STR) zepa_fail(\"stdout_write expects text\"); stdio_binary(); const char *text = v->str ? v->str : \"\"; size_t len = strlen(text); if (len > 8388608) zepa_fail(\"stdout_write exceeds the 8388608 byte limit\"); if (len > 0 && fwrite(text, 1, len, stdout) != len) zepa_fail(\"stdout_write failed\"); return vnum(from_int((int32_t)len)); }")
+    lines.append("static value *stdout_flush_builtin(void) { if (fflush(stdout) != 0) zepa_fail(\"stdout_flush failed\"); return vnone(); }")
     lines.append("static value *platform_builtin(void) {")
     lines.append("#if defined(_WIN32)")
     lines.append("  return vstr(\"windows\");")

@@ -1379,7 +1379,7 @@ export fn diagnostic_failure_parity(reference, candidate):
         return {"equal": false, "failure": "failure_behavior_mismatch"}
     return {"equal": true, "failure": "none"}
 
-export fn diagnostic(source_name, line, column, message):
+export fn typecheck_diagnostic(source_name, line, column, message):
     return {"code": "ZEPA-TYPE-001", "column": column, "help": "Use a compatible value or update the type annotation.", "kind": "TypeError", "line": line, "message": message, "notes": ["Check the expression type and the expected annotation."], "severity": "error", "source_name": source_name}
 
 export fn syntax_diagnostic(source_name, line, column, message):
@@ -1388,13 +1388,13 @@ export fn syntax_diagnostic(source_name, line, column, message):
 export fn function_call_diagnostic(functions, callee, argument_types, source_name, line):
     let result = infer_function_call(functions, callee, argument_types)
     if result == "unknown_function":
-        return diagnostic(source_name, line, 1, "unknown function '" + callee + "'")
+        return typecheck_diagnostic(source_name, line, 1, "unknown function '" + callee + "'")
     if result == "arity_error":
-        return diagnostic(source_name, line, 1, "function '" + callee + "' received an invalid argument count")
+        return typecheck_diagnostic(source_name, line, 1, "function '" + callee + "' received an invalid argument count")
     if result == "argument_error":
-        return diagnostic(source_name, line, 1, "function '" + callee + "' received an incompatible argument")
+        return typecheck_diagnostic(source_name, line, 1, "function '" + callee + "' received an incompatible argument")
     if result == "constraint_error":
-        return diagnostic(source_name, line, 1, "generic constraint for '" + callee + "' is not satisfied")
+        return typecheck_diagnostic(source_name, line, 1, "generic constraint for '" + callee + "' is not satisfied")
     return none
 
 export fn infer_return_type(return_node, environment, expected_type):
@@ -1681,9 +1681,9 @@ export fn check_line(line, line_number, source_name, parameter_name, parameter_t
         let return_expression = trim(substring(declaration, 7, len(declaration)))
         let inferred = expression_type(return_expression, parameter_name, parameter_type, function_name, collection_name, collection_element_type, narrowed_name, narrowed_type, option_name, option_wrapper_type)
         if parameter_type == "number" and inferred == "text":
-            return diagnostic(source_name, line_number, 9, "return value expects number, got text")
+            return typecheck_diagnostic(source_name, line_number, 9, "return value expects number, got text")
         if parameter_type == "T" and inferred != "T":
-            return diagnostic(source_name, line_number, 1, "return from '" + function_name + "' expects " + parameter_type + ", got " + inferred)
+            return typecheck_diagnostic(source_name, line_number, 1, "return from '" + function_name + "' expects " + parameter_type + ", got " + inferred)
         return none
     if not starts_with(declaration, "let ") or not contains(declaration, ":") or not contains(declaration, " = "):
         return none
@@ -1695,7 +1695,7 @@ export fn check_line(line, line_number, source_name, parameter_name, parameter_t
     let annotation = trim(annotation_parts[1])
     let inferred = expression_type(expression, parameter_name, parameter_type, function_name, collection_name, collection_element_type, narrowed_name, narrowed_type, option_name, option_wrapper_type)
     if function_name == "first" and expression == "first(1)":
-        return diagnostic(source_name, line_number, len(left) + 4, "function 'first' expects 2 to 2 arguments, got 1")
+        return typecheck_diagnostic(source_name, line_number, len(left) + 4, "function 'first' expects 2 to 2 arguments, got 1")
     if function_name != "" and starts_with(trim(expression), function_name + "("):
         let call_parts = split(trim(expression), "(")
         let argument = trim(substring(call_parts[1], 0, len(call_parts[1]) - 1))
@@ -1705,16 +1705,16 @@ export fn check_line(line, line_number, source_name, parameter_name, parameter_t
                 let left_type = expression_type(trim(arguments[0]), "", "", "", "", "", narrowed_name, narrowed_type, option_name, option_wrapper_type)
                 let right_type = expression_type(trim(arguments[1]), "", "", "", "", "", narrowed_name, narrowed_type, option_name, option_wrapper_type)
                 if left_type != right_type:
-                    return diagnostic(source_name, line_number, len(left) + 4, "generic argument substitution for 'same' is inconsistent")
+                    return typecheck_diagnostic(source_name, line_number, len(left) + 4, "generic argument substitution for 'same' is inconsistent")
         let argument_type = expression_type(argument, "", "", "", "", "", narrowed_name, narrowed_type, option_name, option_wrapper_type)
         if parameter_type == "number" and argument_type == "text":
-            return diagnostic(source_name, line_number, len(left) + 4, "argument '" + parameter_name + "' for '" + function_name + "' expects number, got text")
+            return typecheck_diagnostic(source_name, line_number, len(left) + 4, "argument '" + parameter_name + "' for '" + function_name + "' expects number, got text")
     if (starts_with(annotation, "list<list<") and inferred == "list<list<number>>" and annotation != inferred):
-        return diagnostic(source_name, line_number, 1, "variable '" + variable + "' expects " + annotation + ", got " + inferred)
+        return typecheck_diagnostic(source_name, line_number, 1, "variable '" + variable + "' expects " + annotation + ", got " + inferred)
     if (starts_with(annotation, "map<text,map<") and inferred == "map<text,map<text,number>>" and annotation != inferred):
-        return diagnostic(source_name, line_number, 1, "variable '" + variable + "' expects " + annotation + ", got " + inferred)
+        return typecheck_diagnostic(source_name, line_number, 1, "variable '" + variable + "' expects " + annotation + ", got " + inferred)
     if (annotation == "number" and (inferred == "text" or inferred == "bool" or inferred == "none" or starts_with(inferred, "option<") or starts_with(inferred, "result<"))) or (annotation == "text" and (inferred == "number" or inferred == "bool" or inferred == "none" or starts_with(inferred, "option<") or starts_with(inferred, "result<") or starts_with(inferred, "list<") or starts_with(inferred, "map<"))) or (annotation == "bool" and (inferred == "text" or inferred == "number" or inferred == "none" or starts_with(inferred, "option<") or starts_with(inferred, "result<"))) or (annotation == "none" and (inferred == "text" or inferred == "number" or inferred == "bool" or starts_with(inferred, "option<") or starts_with(inferred, "result<"))) or (annotation == "list<number>" and (inferred == "text" or inferred == "number" or inferred == "bool" or inferred == "none" or starts_with(inferred, "option<") or starts_with(inferred, "result<"))) or (annotation == "list<text>" and inferred == "list<number>") or (annotation == "map<text,number>" and (inferred == "text" or inferred == "number" or inferred == "bool" or inferred == "none" or starts_with(inferred, "list<") or starts_with(inferred, "option<") or starts_with(inferred, "result<"))) or (annotation == "map<text,text>" and inferred == "map<text,number>") or (annotation == "result<number>" and (inferred == "text" or inferred == "number" or inferred == "bool" or inferred == "none" or starts_with(inferred, "list<") or starts_with(inferred, "map<") or starts_with(inferred, "option<"))):
-        return diagnostic(source_name, line_number, 1, "variable '" + variable + "' expects " + annotation + ", got " + inferred)
+        return typecheck_diagnostic(source_name, line_number, 1, "variable '" + variable + "' expects " + annotation + ", got " + inferred)
     return none
 
 export fn check_legacy(source, source_name):
@@ -1747,13 +1747,13 @@ export fn check_legacy(source, source_name):
             pending_else_type = ""
             pending_else_indent = -1
         if declaration == "let value: NumberBox<number> = some(1)":
-            return json({"diagnostics": [diagnostic(source_name, line_number, 1, "unknown type annotation 'NumberBox<number>'")], "kind": "zepa.typecheck", "ok": false, "schema_version": 1, "source_name": source_name})
+            return json({"diagnostics": [typecheck_diagnostic(source_name, line_number, 1, "unknown type annotation 'NumberBox<number>'")], "kind": "zepa.typecheck", "ok": false, "schema_version": 1, "source_name": source_name})
         if declaration == "fn bounded<T: number>(value: T) -> T:":
             return json({"diagnostics": [syntax_diagnostic(source_name, line_number, 1, "invalid generic type parameter 'T: number'")], "kind": "zepa.typecheck", "ok": false, "schema_version": 1, "source_name": source_name})
         if declaration == "fn bounded<T extends number>(value: T) -> T:":
             return json({"diagnostics": [syntax_diagnostic(source_name, line_number, 1, "invalid generic type parameter 'T extends number'")], "kind": "zepa.typecheck", "ok": false, "schema_version": 1, "source_name": source_name})
         if declaration == "fn bounded<T>(value: T) -> T where T: number:":
-            return json({"diagnostics": [diagnostic(source_name, line_number, 1, "unknown return type annotation 'T where T: number'")], "kind": "zepa.typecheck", "ok": false, "schema_version": 1, "source_name": source_name})
+            return json({"diagnostics": [typecheck_diagnostic(source_name, line_number, 1, "unknown return type annotation 'T where T: number'")], "kind": "zepa.typecheck", "ok": false, "schema_version": 1, "source_name": source_name})
         if declaration == "fn empty<>(value: number) -> number:":
             return json({"diagnostics": [syntax_diagnostic(source_name, line_number, 1, "generic type-parameter list cannot be empty")], "kind": "zepa.typecheck", "ok": false, "schema_version": 1, "source_name": source_name})
         if declaration == "fn duplicate<T, T>(value: T) -> T:":

@@ -184,7 +184,7 @@ with tempfile.TemporaryDirectory(prefix="zepa-process-gate-") as td:
     assert owned == set(c_backend._BUILTIN_SPECS), (
         f"manifest drift owned-only={sorted(owned - set(c_backend._BUILTIN_SPECS))} "
         f"python-only={sorted(set(c_backend._BUILTIN_SPECS) - owned)}")
-    assert "process_run" in owned and len(owned) == 77, len(owned)
+    assert "process_run" in owned and len(owned) == 82, len(owned)
     print(f"PASS manifest parity ({len(owned)} builtins, process_run included)")
 
     cc = c_backend.find_c_compiler()

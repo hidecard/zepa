@@ -1,0 +1,941 @@
+# Zepa-owned seed tooling, full self-host batch 5 (local pre-do).
+#
+# Ports the tooling surface of the Rust reference CLI
+# (native/src/cli.rs + bootstrap.rs + lsp.rs + project.rs
+# run_conformance at the audited base) into the seed subject, on
+# the batch5 primitives (codepoints, stdin_read_line,
+# stdin_read_exact, stdout_write, stdout_flush -- added to the
+# owned C backend, the Python host backend and the seed VM in this
+# batch; the Rust evaluator already had them):
+#
+#   inspect --bytecode <file.json>
+#   async-check
+#   bootstrap status | vm-demo | tokens <file> | ast <file> |
+#       typed-ir <file> | diagnostics <file>
+#   driver status | check|build|run|test <file.zp>
+#   conformance [dir]
+#   explain route <path> [dir] [--json]
+#   lsp            (stdio JSON-RPC; see tool_lsp_serve below)
+#
+# Why not import bootstrap/b4/compiler_driver.zp / b1 parser / b2
+# typecheck into the seed subject? They compile through the seed
+# frontend slice, but they are written for the Rust host value
+# model, where none / false / 0 are distinct. The owned C runtime
+# uses bare longs (false/none/0 share 0, documented in
+# c_backend.zp), so the native-compiled parser misdiagnoses
+# trivial source ("inconsistent dedent at line 1" for `say 1`,
+# because indentation_stack_find returns 0 and 0 == none) and
+# json() renders false/none as 0, corrupting AST/typed-IR/driver
+# artifacts. Verified locally in this batch. Until the owned
+# runtime gains tagged values, driver/bootstrap artifacts here are
+# produced by the seed frontend slice and labelled seed scope;
+# tokens use the owned b1 lexer (manual JSON strings, byte-exact
+# schema), diagnostics use seed_diagnose_source.
+#
+# Declared divergences from Rust, never silent:
+# - bootstrap ast: statement-level seed AST (kind/scope labelled),
+#   not the canonical B0 AST node shapes.
+# - bootstrap typed-ir: candidate schema_version 4 seed nodes,
+#   not the Rust reference-only schema_version 1 inference.
+# - driver check: seed frontend syntax check, not parse+typecheck;
+#   artifacts carry bytecode bytes only (no typed_ir artifact).
+#   Envelope shape, status and exit codes mirror Rust.
+# - lsp: lifecycle/framing/incremental sync from lsp_core.zp plus
+#   diagnostic/formatting/documentSymbol/workspaceSymbol providers
+#   here; completion/hover/definition/rename/codeAction/
+#   signatureHelp/references/documentHighlight/prepareRename are
+#   NOT advertised and answer -32601. Capabilities are trimmed to
+#   what is implemented, unlike the Rust server's full set.
+# - conformance: process_run capture caps (1 MiB/stream in the
+#   owned runtime) and a per-case deadline (ZEPA_PROCESS_TIMEOUT_MS
+#   or 120s) where Rust has neither; output normalization and
+#   policy decisions mirror Rust exactly.
+# - explain route: routes() runs on the seed VM slice; a routes
+#   module outside the slice fails closed with the seed error.
+# self_hosted stays false; dev/web/db remain Rust-owned (batch 6).
+
+import "bootstrap/b1/lexer.zp"
+import "bootstrap/b4/lsp_core.zp"
+
+export fn tool_result(lines, exit_code):
+    return {"exit_code": exit_code, "lines": lines}
+
+export fn tool_error(prefix, message):
+    return tool_result([prefix + message], 1)
+
+export fn tool_read_source(path, operation):
+    # Mirrors read_limited_text failure shape without the OS error
+    # text (no errno primitive): "<operation> failed: ...".
+    if not exists(path):
+        return {"error": operation + " failed: file_not_found:" + path, "ok": false, "text": ""}
+    let text = read_text(path)
+    if type(text) != "text":
+        return {"error": operation + " failed: read_failed:" + path, "ok": false, "text": ""}
+    return {"error": none, "ok": true, "text": text}
+
+export fn tool_pad_index(index):
+    let text = str(index)
+    let padded = text
+    while len(padded) < 4:
+        padded = "0" + padded
+    return padded
+
+# ---- inspect --bytecode --------------------------------------------
+# Exact Rust shape: kind/schema/count lines, then "%04d <json>" per
+# instruction with sorted keys. The tagged reg_json_* parser keeps
+# bool/null distinct, so rendering matches serde_json.
+
+export fn tool_inspect_command(args):
+    if len(args) != 3 or args[1] != "--bytecode":
+        return tool_result(["error: inspect requires --bytecode <file.json>", seed_usage()], 2)
+    let path = args[2]
+    let read = tool_read_source(path, "bytecode artifact read")
+    if not read["ok"]:
+        return tool_error("Zepa inspect error: ", read["error"])
+    let parsed = reg_json_parse(read["text"])
+    if not parsed["ok"]:
+        return tool_error("Zepa inspect error: ", "invalid bytecode JSON: " + parsed["error"])
+    let artifact = parsed["value"]
+    if artifact["t"] != "obj":
+        return tool_error("Zepa inspect error: ", "bytecode artifact must be a JSON object")
+    let kind = reg_obj_get(artifact, "kind")
+    if kind == none or kind["t"] != "str" or (kind["v"] != "zepa.bytecode" and kind["v"] != "zap.bytecode"):
+        return tool_error("Zepa inspect error: ", "bytecode artifact kind must be zepa.bytecode")
+    let schema = reg_obj_get(artifact, "schema_version")
+    if schema == none or schema["t"] != "num" or reg_digits_value(schema["v"]) < 0:
+        return tool_error("Zepa inspect error: ", "bytecode artifact schema_version is missing or invalid")
+    if reg_digits_value(schema["v"]) != 1:
+        return tool_error("Zepa inspect error: ", "unsupported bytecode schema " + schema["v"] + "; expected 1")
+    let instructions = reg_obj_get(artifact, "instructions")
+    if instructions == none or instructions["t"] != "arr":
+        return tool_error("Zepa inspect error: ", "bytecode artifact instructions must be an array")
+    let lines = ["kind=zepa.bytecode", "schema_version=1", "instruction_count=" + str(len(instructions["v"]))]
+    let index = 0
+    for instruction in instructions["v"]:
+        lines = append(lines, tool_pad_index(index) + " " + reg_json_compact(instruction))
+        index = index + 1
+    return tool_result(lines, 0)
+
+# ---- async-check ----------------------------------------------------
+# Rust spawns an empty future and prints the ready line. The seed
+# proves its async/await slice end to end on the owned VM first.
+
+export fn tool_async_check_command(args):
+    if len(args) != 1:
+        return tool_result(["error: async-check takes no arguments", seed_usage()], 2)
+    let result = runner_run_source("say await(async(40 + 2))\n")
+    if result["exit_code"] != 0 or len(result["output"]) != 1 or vm_to_text(result["output"][0]) != "42":
+        let detail = result["error"]
+        if detail == none:
+            detail = "unexpected async result"
+        return tool_error("Zepa async-check error: ", detail)
+    return tool_result(["async runtime foundation ready"], 0)
+
+# ---- statement classification (ast / typed-ir / LSP symbols) -------
+
+export fn tool_take_identifier(text):
+    let name = ""
+    let i = 0
+    while i < len(text):
+        let ch = char_at(text, i)
+        if seed_is_ident_continue(ch):
+            name = name + ch
+            i = i + 1
+        else:
+            return name
+    return name
+
+export fn tool_classify_statement(text):
+    # text is the trimmed line. Returns {kind, name, detail} with
+    # kind "" for non-declaration statements.
+    let rest = text
+    let exported = false
+    if starts_with(rest, "export "):
+        exported = true
+        rest = trim(substring(rest, 7, len(rest)))
+    if starts_with(rest, "async fn "):
+        return {"detail": "async function", "exported": exported, "kind": "function", "name": tool_take_identifier(substring(rest, 9, len(rest)))}
+    if starts_with(rest, "fn "):
+        return {"detail": "function", "exported": exported, "kind": "function", "name": tool_take_identifier(substring(rest, 3, len(rest)))}
+    if starts_with(rest, "def "):
+        return {"detail": "function", "exported": exported, "kind": "function", "name": tool_take_identifier(substring(rest, 4, len(rest)))}
+    if starts_with(rest, "class "):
+        return {"detail": "class", "exported": exported, "kind": "class", "name": tool_take_identifier(substring(rest, 6, len(rest)))}
+    if starts_with(rest, "let "):
+        return {"detail": "binding", "exported": exported, "kind": "declaration", "name": tool_take_identifier(substring(rest, 4, len(rest)))}
+    if starts_with(rest, "module "):
+        return {"detail": "module", "exported": exported, "kind": "module", "name": tool_take_identifier(substring(rest, 7, len(rest)))}
+    if starts_with(rest, "import "):
+        let target = trim(substring(rest, 7, len(rest)))
+        if starts_with(target, "\""):
+            let closing = proj_index_of(substring(target, 1, len(target)), "\"")
+            if closing >= 0:
+                return {"detail": "import", "exported": exported, "kind": "import", "name": substring(target, 1, closing + 1)}
+            return {"detail": "import", "exported": exported, "kind": "import", "name": substring(target, 1, len(target))}
+        return {"detail": "import", "exported": exported, "kind": "import", "name": tool_take_identifier(target)}
+    return {"detail": "", "exported": exported, "kind": "", "name": ""}
+
+export fn tool_top_level_statements(source):
+    # One entry per non-empty top-level (indent 0) line:
+    # {line, column, length, text, kind, name, detail, exported}.
+    let statements = []
+    let number = 0
+    for raw_line in proj_lines(source):
+        number = number + 1
+        let line = raw_line
+        if ends_with(line, "\r"):
+            line = substring(line, 0, len(line) - 1)
+        let text = trim(line)
+        if text != "" and not starts_with(text, "#"):
+            let indent = len(line) - len(trim(line))
+            # trim() also strips trailing space; recompute leading
+            # indent by scanning spaces/tabs directly.
+            indent = 0
+            while indent < len(line) and (char_at(line, indent) == " " or char_at(line, indent) == "\t"):
+                indent = indent + 1
+            if indent == 0:
+                let classified = tool_classify_statement(text)
+                statements = append(statements, {"column": 1, "detail": classified["detail"], "exported": classified["exported"], "kind": classified["kind"], "length": len(text), "line": number, "name": classified["name"], "text": text})
+    return statements
+
+export fn tool_diagnostics_json_items(diagnostics, source_name):
+    # zepa.diagnostics item shape (bootstrap.rs diagnostic_json).
+    let items = []
+    for diag in diagnostics:
+        items = append(items, reg_jobj([["code", reg_jstr(diag["code"])], ["column", reg_jnum(str(diag["column"]))], ["help", reg_jstr("check the surrounding syntax and delimiters")], ["line", reg_jnum(str(diag["line"]))], ["message", reg_jstr(diag["message"])], ["severity", reg_jstr("error")], ["source_name", reg_jstr(source_name)]]))
+    return items
+
+# ---- bootstrap -------------------------------------------------------
+
+export fn tool_bootstrap_status():
+    # Exact bootstrap.rs status_json shape (sorted keys via the
+    # tagged renderer). Version mirrors seed_version's number.
+    let artifact = reg_jobj([["bootstrap_stage", reg_jstr("B0")], ["compiler_version", reg_jstr("2.13.0")], ["language_version", reg_jstr("2.13.0")], ["reference_owner", reg_jstr("native Rust implementation")], ["schemas", reg_jobj([["ast", reg_jnum("1")], ["diagnostic", reg_jnum("1")], ["lockfile", reg_jnum("1")], ["manifest", reg_jnum("1")], ["token", reg_jnum("1")], ["typed_ir", reg_jnum("1")]])], ["self_hosted", reg_jbool(false)], ["stdlib_version", reg_jstr("2.13.0")]])
+    return tool_result([reg_json_compact(artifact)], 0)
+
+export fn tool_bootstrap_vm_demo():
+    # Rust runs bytecode [const 2, const 3, multiply, halt] on its
+    # VM; the seed runs the equivalent guest program on the owned
+    # VM and renders the same artifact.
+    let result = runner_run_source("say 2 * 3\n")
+    if result["exit_code"] != 0 or len(result["output"]) != 1:
+        let detail = result["error"]
+        if detail == none:
+            detail = "vm-demo failed"
+        return tool_error("Zepa bootstrap VM error: ", detail)
+    let artifact = reg_jobj([["kind", reg_jstr("zepa.bytecode_result")], ["schema_version", reg_jnum("1")], ["value", reg_jnum(vm_to_text(result["output"][0]))]])
+    return tool_result([reg_json_compact(artifact)], 0)
+
+export fn tool_bootstrap_tokens(path):
+    let read = tool_read_source(path, "bootstrap source read")
+    if not read["ok"]:
+        return tool_error("Zepa bootstrap token error: ", read["error"])
+    let artifact = lex(read["text"], path)
+    let parsed = reg_json_parse(artifact)
+    if parsed["ok"]:
+        let kind = reg_obj_get(parsed["value"], "kind")
+        if kind != none and kind["t"] == "str" and kind["v"] == "zepa.diagnostics":
+            let diagnostics = reg_obj_get(parsed["value"], "diagnostics")
+            let message = "tokenize failed"
+            if diagnostics != none and diagnostics["t"] == "arr" and len(diagnostics["v"]) > 0:
+                let first = reg_obj_get(diagnostics["v"][0], "message")
+                if first != none and first["t"] == "str":
+                    message = first["v"]
+            return tool_error("Zepa bootstrap token error: ", message)
+    return tool_result([artifact], 0)
+
+export fn tool_bootstrap_diagnostics(path):
+    # Rust diagnostics_json never fails: read/parse problems become
+    # a diagnostic item and the exit code stays 0.
+    let read = tool_read_source(path, "bootstrap source read")
+    let items = []
+    if not read["ok"]:
+        items = tool_diagnostics_json_items([{"code": "ZEPA-LEX-001", "column": 0, "line": 0, "message": read["error"]}], path)
+    else:
+        let diagnostics = seed_diagnose_source(read["text"])
+        if len(diagnostics) > 0:
+            items = tool_diagnostics_json_items([diagnostics[0]], path)
+    let artifact = reg_jobj([["diagnostics", reg_jarr(items)], ["kind", reg_jstr("zepa.diagnostics")], ["schema_version", reg_jnum("1")], ["source_name", reg_jstr(path)]])
+    return tool_result([reg_json_compact(artifact)], 0)
+
+export fn tool_bootstrap_ast(path):
+    let read = tool_read_source(path, "bootstrap source read")
+    if not read["ok"]:
+        return tool_error("Zepa bootstrap AST error: ", read["error"])
+    let diagnostics = seed_diagnose_source(read["text"])
+    if len(diagnostics) > 0:
+        return tool_error("Zepa bootstrap AST error: ", diagnostics[0]["message"] + " at " + str(diagnostics[0]["line"]) + ":" + str(diagnostics[0]["column"]))
+    let statements = []
+    for statement in tool_top_level_statements(read["text"]):
+        let kind = statement["kind"]
+        if kind == "":
+            kind = "expression"
+        let fields = [["kind", reg_jstr(kind)], ["span", reg_jobj([["column", reg_jnum(str(statement["column"]))], ["length", reg_jnum(str(statement["length"]))], ["line", reg_jnum(str(statement["line"]))]])]]
+        if statement["name"] != "":
+            fields = append(fields, ["name", reg_jstr(statement["name"])])
+        if statement["kind"] == "declaration" or statement["kind"] == "function" or statement["kind"] == "class":
+            fields = append(fields, ["exported", reg_jbool(statement["exported"])])
+        statements = append(statements, reg_jobj(fields))
+    let artifact = reg_jobj([["ast", reg_jobj([["statements", reg_jarr(statements)]])], ["kind", reg_jstr("zepa.ast")], ["schema_version", reg_jnum("1")], ["scope", reg_jstr("seed_frontend")], ["source_name", reg_jstr(path)]])
+    return tool_result([reg_json_compact(artifact)], 0)
+
+export fn tool_bootstrap_typed_ir(path):
+    let read = tool_read_source(path, "bootstrap source read")
+    if not read["ok"]:
+        return tool_error("Zepa bootstrap typed IR error: ", read["error"])
+    let diagnostics = seed_diagnose_source(read["text"])
+    if len(diagnostics) > 0:
+        return tool_error("Zepa bootstrap typed IR error: ", diagnostics[0]["message"] + " at " + str(diagnostics[0]["line"]) + ":" + str(diagnostics[0]["column"]))
+    let nodes = []
+    for statement in tool_top_level_statements(read["text"]):
+        if statement["kind"] != "":
+            let inferred = "unknown"
+            if statement["kind"] == "declaration":
+                let eq = proj_index_of(statement["text"], "=")
+                if eq >= 0:
+                    inferred = proj_literal_type(substring(statement["text"], eq + 1, len(statement["text"])))
+            nodes = append(nodes, reg_jobj([["inferred_type", reg_jstr(inferred)], ["kind", reg_jstr(statement["kind"])], ["name", reg_jstr(statement["name"])], ["span", reg_jobj([["column", reg_jnum(str(statement["column"]))], ["length", reg_jnum(str(statement["length"]))], ["line", reg_jnum(str(statement["line"]))]])]]))
+    let artifact = reg_jobj([["candidate_only", reg_jbool(true)], ["coverage", reg_jstr("seed_frontend_statements")], ["diagnostics", reg_jarr([])], ["ir", reg_jobj([["nodes", reg_jarr(nodes)]])], ["kind", reg_jstr("zepa.typed_ir")], ["schema_version", reg_jnum("4")], ["scope", reg_jstr("seed_frontend")], ["source_name", reg_jstr(path)]])
+    return tool_result([reg_json_compact(artifact)], 0)
+
+export fn tool_bootstrap_command(args):
+    if len(args) == 2 and args[1] == "status":
+        return tool_bootstrap_status()
+    if len(args) == 2 and args[1] == "vm-demo":
+        return tool_bootstrap_vm_demo()
+    if len(args) == 3:
+        if args[1] == "tokens":
+            return tool_bootstrap_tokens(args[2])
+        if args[1] == "ast":
+            return tool_bootstrap_ast(args[2])
+        if args[1] == "typed-ir":
+            return tool_bootstrap_typed_ir(args[2])
+        if args[1] == "diagnostics":
+            return tool_bootstrap_diagnostics(args[2])
+    return tool_result(["Zepa bootstrap usage error: expected status, tokens, ast, typed-ir, or diagnostics"], 2)
+
+# ---- driver ----------------------------------------------------------
+# Envelope mirrors compiler_driver.zp driver_result via the Rust
+# run_driver_command: JSON on stdout, status != ok also raises, so
+# ZEPA-DRIVER-004 goes to stderr and the exit code is 1.
+
+export fn tool_driver_status():
+    let seed = proj_env("ZEPA_BOOTSTRAP_BIN")
+    let seed_value = reg_jnull()
+    if seed != "" and proj_is_file(seed):
+        seed_value = reg_jstr(replace(seed, "\\", "/"))
+    let artifact = reg_jobj([["contract_id", reg_jstr("ZEPA-COMPILER-DRIVER")], ["contract_schema_version", reg_jnum("1")], ["contract_status", reg_jstr("candidate")], ["delegation_ready", reg_jbool(false)], ["driver_source", reg_jstr("bootstrap/b4/compiler_driver.zp")], ["full_language_owner", reg_jstr("native Rust implementation")], ["seed", seed_value], ["seed_required", reg_jbool(true)], ["self_hosted", reg_jbool(false)], ["status", reg_jstr("candidate_driver_boundary")], ["supported_commands", reg_jarr([reg_jstr("check"), reg_jstr("build"), reg_jstr("run"), reg_jstr("test")])]])
+    return tool_result([reg_json_compact(artifact)], 0)
+
+export fn tool_driver_envelope(command, source_name, status, diagnostics, artifacts, execution_error, output):
+    let error_value = reg_jnull()
+    if execution_error != none:
+        error_value = reg_jstr(execution_error)
+    let output_items = []
+    for value in output:
+        output_items = append(output_items, reg_jstr(vm_to_text(value)))
+    let fields = [["artifacts", reg_jarr(artifacts)], ["command", reg_jstr(command)], ["diagnostics", reg_jarr(diagnostics)], ["execution", reg_jobj([["error", error_value], ["output", reg_jarr(output_items)]])], ["native_independent", reg_jbool(false)], ["schema_version", reg_jnum("1")], ["scope", reg_jstr("seed_frontend")], ["source_name", reg_jstr(source_name)], ["status", reg_jstr(status)]]
+    if command == "test" and status == "ok":
+        fields = append(fields, ["passed", reg_jnum("1")])
+        fields = append(fields, ["tests", reg_jnum("1")])
+    return reg_json_compact(reg_jobj(fields))
+
+export fn tool_driver_bytecode_artifact(source):
+    let resolved = runner_resolve_imports(source, [])
+    if resolved["error"] != none:
+        return {"bytes": "", "error": resolved["error"], "ok": false}
+    let checked = seed_compile_program_checked(resolved["source"])
+    if not checked["ok"]:
+        return {"bytes": "", "error": "syntax_error:" + str(checked["diagnostics"][0]["line"]) + ":" + checked["diagnostics"][0]["message"], "ok": false}
+    return {"bytes": json(checked["program"]), "error": none, "ok": true}
+
+export fn tool_driver_command(args):
+    if len(args) == 2 and args[1] == "status":
+        return tool_driver_status()
+    if len(args) == 3 and (args[1] == "check" or args[1] == "build" or args[1] == "run" or args[1] == "test"):
+        let command = args[1]
+        let path = args[2]
+        let read = tool_read_source(path, "driver source read")
+        if not read["ok"]:
+            return tool_result(["ZEPA-DRIVER-003: " + read["error"]], 1)
+        let source_name = replace(path, "\\", "/")
+        let diagnostics = seed_diagnose_source(read["text"])
+        if len(diagnostics) > 0:
+            let items = tool_diagnostics_json_items(diagnostics, source_name)
+            let envelope = tool_driver_envelope(command, source_name, "error", items, [], "parse_error", [])
+            return tool_result([envelope, "ZEPA-DRIVER-004: driver command failed"], 1)
+        if command == "check":
+            return tool_result([tool_driver_envelope(command, source_name, "ok", [], [], none, [])], 0)
+        let bytecode = tool_driver_bytecode_artifact(read["text"])
+        if not bytecode["ok"]:
+            let envelope = tool_driver_envelope(command, source_name, "error", [], [], bytecode["error"], [])
+            return tool_result([envelope, "ZEPA-DRIVER-004: driver command failed"], 1)
+        let artifacts = [reg_jobj([["bytes", reg_jstr(bytecode["bytes"])], ["kind", reg_jstr("bytecode")]])]
+        if command == "build":
+            return tool_result([tool_driver_envelope(command, source_name, "ok", [], artifacts, none, [])], 0)
+        let result = runner_run_file(path)
+        if result["exit_code"] != 0:
+            let detail = result["error"]
+            if detail == none:
+                detail = "exit:" + str(result["exit_code"])
+            let envelope = tool_driver_envelope(command, source_name, "error", [], artifacts, detail, result["output"])
+            return tool_result([envelope, "ZEPA-DRIVER-004: driver command failed"], 1)
+        return tool_result([tool_driver_envelope(command, source_name, "ok", [], artifacts, none, result["output"])], 0)
+    let requested = "<missing-command>"
+    if len(args) > 1:
+        requested = join(seed_tail(args, 1, []), " ")
+    return tool_result(["ZEPA-DRIVER-002: command `" + requested + "` is blocked; only `zepa driver status` is available until a verified Zepa seed and complete Zepa ownership are installed"], 2)
+
+# ---- conformance -----------------------------------------------------
+# Port of project.rs run_conformance: manifest cases run under the
+# native binary and the legacy Python interpreter, stdout is
+# normalized (CR stripped, blank lines dropped) and hashed, and
+# the policy decides PASS/FAIL per case.
+
+export fn tool_conformance_normalize(text):
+    let kept = []
+    for line in split(text, "\n"):
+        let clean = line
+        if ends_with(clean, "\r"):
+            clean = substring(clean, 0, len(clean) - 1)
+        if trim(clean) != "":
+            kept = append(kept, clean)
+    return join(kept, "\n")
+
+export fn tool_conformance_run(command, arguments):
+    # Returns {status, stdout, error}; a start failure is an error,
+    # like Rust run_engine's io error propagation.
+    let result = none
+    let start_error = none
+    try:
+        result = process_run(command, arguments, seed_cc_timeout_ms())
+    catch host_error:
+        start_error = host_error
+    if start_error != none:
+        return {"error": str(start_error), "status": -1, "stdout": ""}
+    return {"error": none, "status": result["status"], "stdout": result["stdout"]}
+
+export fn tool_conformance_command(args):
+    let dir = "."
+    if len(args) == 2:
+        dir = args[1]
+    let manifest = proj_join(dir, "conformance/p0-01/matrix.tsv")
+    if not exists(manifest):
+        return tool_error("Zepa conformance error: ", "conformance manifest not found: " + manifest)
+    let native_bin = none
+    for candidate in ["native/target/release/zepa", "native/target/release/zepa.exe", "native/target/debug/zepa", "native/target/debug/zepa.exe", "bin/zepa", "bin/zepa.exe", "native/target/release/zap", "native/target/release/zap.exe", "native/target/debug/zap", "native/target/debug/zap.exe", "bin/zap", "bin/zap.exe"]:
+        if native_bin == none and exists(proj_join(dir, candidate)):
+            native_bin = proj_join(dir, candidate)
+    if native_bin == none:
+        return tool_error("Zepa conformance error: ", "native binary not found; build native/Cargo.toml or set ZEPA_BIN (legacy ZAP_BIN is also read)")
+    let legacy_python = none
+    let python_candidates = ["python3", "python"]
+    if proj_env("ZEPA_LEGACY_PYTHON") != "":
+        python_candidates = append([proj_env("ZEPA_LEGACY_PYTHON")], "python3")
+        python_candidates = append(python_candidates, "python")
+    for candidate in python_candidates:
+        if legacy_python == none:
+            let probe = tool_conformance_run(candidate, ["--version"])
+            if probe["error"] == none and probe["status"] == 0:
+                legacy_python = candidate
+    if legacy_python == none:
+        return tool_error("Zepa conformance error: ", "legacy Python interpreter not found (tried python3, python)")
+    let legacy_zepa = proj_join(dir, "legacy/zap.py")
+    if not exists(legacy_zepa):
+        return tool_error("Zepa conformance error: ", "legacy Zepa not found: " + legacy_zepa)
+    let cases = []
+    for raw_line in proj_lines(read_text(manifest)):
+        let line = trim(raw_line)
+        if line != "" and not starts_with(line, "#"):
+            let parts = split(line, "\t")
+            if len(parts) != 3:
+                return tool_error("Zepa conformance error: ", "invalid manifest line: " + line)
+            cases = append(cases, parts)
+    let lines = []
+    let failures = 0
+    for case_parts in cases:
+        let case_id = case_parts[0]
+        let policy = case_parts[1]
+        let fixture = case_parts[2]
+        let source = proj_join(dir, "conformance/p0-01/" + fixture)
+        if not exists(source):
+            return tool_error("Zepa conformance error: ", "missing fixture: " + source)
+        let native_run = tool_conformance_run(native_bin, ["run", source])
+        if native_run["error"] != none:
+            return tool_error("Zepa conformance error: ", native_run["error"])
+        let legacy_run = tool_conformance_run(legacy_python, [legacy_zepa, "run", source])
+        if legacy_run["error"] != none:
+            return tool_error("Zepa conformance error: ", legacy_run["error"])
+        let native_digest = sha256(tool_conformance_normalize(native_run["stdout"]))
+        let legacy_digest = sha256(tool_conformance_normalize(legacy_run["stdout"]))
+        let decision = "FAIL"
+        if policy == "common":
+            if native_run["status"] == 0 and legacy_run["status"] == 0 and native_digest == legacy_digest:
+                decision = "PASS"
+        else:
+            if policy == "native-only":
+                if native_run["status"] == 0 and legacy_run["status"] != 0:
+                    decision = "PASS"
+            else:
+                if policy == "rejected":
+                    if native_run["status"] != 0 and legacy_run["status"] != 0:
+                        decision = "PASS"
+                else:
+                    return tool_error("Zepa conformance error: ", "unknown policy `" + policy + "` for " + case_id)
+        lines = append(lines, "p0-01: " + case_id + " (" + policy + ") native=" + str(native_run["status"]) + " legacy=" + str(legacy_run["status"]) + " decision=" + decision)
+        if decision != "PASS":
+            failures = failures + 1
+            lines = append(lines, "conformance: output drift or policy violation in " + case_id)
+    if failures > 0:
+        lines = append(lines, "Zepa conformance error: p0-01 conformance failed: " + str(failures) + " case(s)")
+        return tool_result(lines, 1)
+    lines = append(lines, "p0-01 conformance passed")
+    return tool_result(lines, 0)
+
+# ---- explain route ---------------------------------------------------
+# Port of cli.rs parse_web_explain_args + load_web_routes +
+# print_web_route_explanation and evaluator.rs web_path_matches /
+# web_validate_route_table. routes() executes on the seed VM; the
+# route table crosses back as JSON text printed by an appended
+# say, so handler callables arrive as their VM text form -- the
+# seed slice has no callable JSON, hence handler display may
+# differ from Rust Value::show for callable handlers (declared).
+
+export fn tool_web_route_path_valid(value):
+    if value == "/":
+        return true
+    if value == "" or not starts_with(value, "/") or len(value) > 2048:
+        return false
+    let parts = split(value, "/")
+    let index = 0
+    for part in parts:
+        if part == "" and index != 0:
+            return false
+        if starts_with(part, ":"):
+            let name = substring(part, 1, len(part))
+            if name == "" or contains(name, ":") or contains(name, "*"):
+                return false
+        if starts_with(part, "*"):
+            let name = substring(part, 1, len(part))
+            if index != len(parts) - 1 or name == "" or contains(name, ":"):
+                return false
+        if contains(part, ".."):
+            return false
+        if contains(part, "*") and not starts_with(part, "*"):
+            return false
+        index = index + 1
+    return true
+
+export fn tool_web_path_matches(pattern, path):
+    # Returns {matched, params} with params a list of [name, value].
+    let pattern_parts = split(pattern, "/")
+    let path_parts = split(path, "/")
+    let has_wildcard = starts_with(pattern_parts[len(pattern_parts) - 1], "*")
+    if has_wildcard:
+        if len(pattern_parts) > len(path_parts):
+            return {"matched": false, "params": []}
+    else:
+        if len(pattern_parts) != len(path_parts):
+            return {"matched": false, "params": []}
+    let fixed_count = len(pattern_parts)
+    if has_wildcard:
+        fixed_count = fixed_count - 1
+    let params = []
+    let index = 0
+    while index < fixed_count:
+        let expected = pattern_parts[index]
+        let actual = path_parts[index]
+        if starts_with(expected, ":"):
+            let name = substring(expected, 1, len(expected))
+            if name == "" or actual == "":
+                return {"matched": false, "params": []}
+            params = append(params, [name, actual])
+        else:
+            if expected != actual:
+                return {"matched": false, "params": []}
+        index = index + 1
+    if has_wildcard:
+        let name = substring(pattern_parts[len(pattern_parts) - 1], 1, len(pattern_parts[len(pattern_parts) - 1]))
+        let rest = []
+        let rest_index = fixed_count
+        while rest_index < len(path_parts):
+            rest = append(rest, path_parts[rest_index])
+            rest_index = rest_index + 1
+        let value = join(rest, "/")
+        if name == "" or value == "":
+            return {"matched": false, "params": []}
+        params = append(params, [name, value])
+    return {"matched": true, "params": params}
+
+export fn tool_is_token(text):
+    let i = 0
+    while i < len(text):
+        let ch = char_at(text, i)
+        if not proj_is_alnum(ch) and ch != "-":
+            return false
+        i = i + 1
+    return len(text) > 0
+
+export fn tool_explain_route_command(args):
+    # args: explain route <path> [dir] [--json]
+    if len(args) < 3:
+        return tool_result(["Zepa Web route explanation usage error: Web route explanation expects a path"], 2)
+    let raw_path = args[2]
+    let query_at = proj_index_of(raw_path, "?")
+    let path = raw_path
+    if query_at >= 0:
+        path = substring(raw_path, 0, query_at)
+    let path_valid = true
+    if path == "" or len(path) > 2048 or not starts_with(path, "/") or contains(path, ".."):
+        path_valid = false
+    if path != "/":
+        let parts = split(path, "/")
+        let index = 0
+        for part in parts:
+            if index != 0 and part == "":
+                path_valid = false
+            index = index + 1
+    if not path_valid:
+        return tool_result(["Zepa Web route explanation usage error: Web route explanation path must be a safe absolute path"], 2)
+    let dir = "."
+    let dir_seen = false
+    let json_output = false
+    let i = 3
+    while i < len(args):
+        let arg = args[i]
+        if arg == "--json":
+            json_output = true
+        else:
+            if starts_with(arg, "-"):
+                return tool_result(["Zepa Web route explanation usage error: unknown Web route explanation option: " + arg], 2)
+            if dir_seen:
+                return tool_result(["Zepa Web route explanation usage error: Web route explanation accepts only one directory"], 2)
+            dir = arg
+            dir_seen = true
+        i = i + 1
+    let manifest = proj_read_manifest(dir, [])
+    if not manifest["ok"]:
+        return tool_error("Zepa Web route explanation error: ", manifest["error"])
+    let text = manifest["text"]
+    if not proj_section_entries(text, "web")["saw"]:
+        return tool_error("Zepa Web route explanation error: ", dir + " is not a Zepa Web project")
+    let validated = proj_validate_project(dir, false, [])
+    if not validated["ok"]:
+        return tool_error("Zepa Web route explanation error: ", validated["error"])
+    let info = "valid Zepa Web project: " + validated["info"]
+    let routes_value = none
+    for entry in proj_section_entries(text, "web")["entries"]:
+        let split_entry = proj_split_once(entry["raw"], "=")
+        if split_entry["found"] and trim(split_entry["left"]) == "routes":
+            routes_value = proj_trim_quotes(trim(split_entry["right"]))
+    if routes_value == none:
+        return tool_error("Zepa Web route explanation error: ", "zepa.toml: Web field `routes` is missing")
+    if not proj_safe_relative(routes_value):
+        return tool_error("Zepa Web route explanation error: ", "zepa.toml: Web field `routes` must be a safe relative path")
+    let routes_path = proj_join(dir, routes_value)
+    let routes_read = tool_read_source(routes_path, "Web routes source read")
+    if not routes_read["ok"]:
+        return tool_error("Zepa Web route explanation error: ", routes_read["error"])
+    let diagnostics = seed_diagnose_source(routes_read["text"])
+    if len(diagnostics) > 0:
+        return tool_error("Zepa Web route explanation error: ", routes_path + ": syntax error: " + diagnostics[0]["message"])
+    if not contains(routes_read["text"], "fn routes("):
+        return tool_error("Zepa Web route explanation error: ", routes_path + ": exported routes() function is missing")
+    let probe = routes_read["text"] + "\nsay json(routes())\n"
+    let resolved = runner_resolve_imports(probe, [routes_path])
+    if resolved["error"] != none:
+        return tool_error("Zepa Web route explanation error: ", routes_path + ": route module execution failed: " + resolved["error"])
+    let result = runner_run_resolved(probe, [routes_path], [])
+    if result["exit_code"] != 0 or len(result["output"]) == 0:
+        let detail = result["error"]
+        if detail == none:
+            detail = "routes() produced no output"
+        return tool_error("Zepa Web route explanation error: ", routes_path + ": routes() failed: " + detail)
+    let table_text = vm_to_text(result["output"][len(result["output"]) - 1])
+    let parsed = reg_json_parse(table_text)
+    if not parsed["ok"] or parsed["value"]["t"] != "arr":
+        return tool_error("Zepa Web route explanation error: ", routes_path + ": routes() must return a list")
+    let routes = parsed["value"]["v"]
+    let registrations = []
+    for route in routes:
+        if route["t"] != "obj":
+            return tool_error("Zepa Web route explanation error: ", routes_path + ": Web route entries must be maps")
+        let method = reg_obj_get(route, "method")
+        if method == none or method["t"] != "str" or method["v"] == "" or not tool_is_token(method["v"]):
+            return tool_error("Zepa Web route explanation error: ", routes_path + ": Web route method must be a valid non-empty token")
+        let route_path = reg_obj_get(route, "path")
+        if route_path == none or route_path["t"] != "str" or not tool_web_route_path_valid(route_path["v"]):
+            return tool_error("Zepa Web route explanation error: ", routes_path + ": Web route path must be a safe absolute path")
+        let handler = reg_obj_get(route, "handler")
+        if handler == none or handler["t"] != "str":
+            return tool_error("Zepa Web route explanation error: ", routes_path + ": Web route handler must be a function or function name")
+        let registration = method["v"] + " " + route_path["v"]
+        if proj_contains_text(registrations, registration):
+            return tool_error("Zepa Web route explanation error: ", routes_path + ": Web route conflict: " + registration + " is registered more than once")
+        registrations = append(registrations, registration)
+    let matches = []
+    let route_index = 0
+    for route in routes:
+        route_index = route_index + 1
+        let route_path = reg_obj_get(route, "path")["v"]
+        let matched = tool_web_path_matches(route_path, path)
+        if matched["matched"]:
+            let param_fields = []
+            for pair in matched["params"]:
+                param_fields = append(param_fields, [pair[0], reg_jstr(pair[1])])
+            matches = append(matches, {"handler": reg_obj_get(route, "handler")["v"], "index": route_index, "method": reg_obj_get(route, "method")["v"], "params": param_fields, "path": route_path})
+    if json_output:
+        let match_items = []
+        for match in matches:
+            match_items = append(match_items, reg_jobj([["handler", reg_jstr(match["handler"])], ["index", reg_jnum(str(match["index"]))], ["method", reg_jstr(match["method"])], ["params", reg_jobj(match["params"])], ["path", reg_jstr(match["path"])]]))
+        let artifact = reg_jobj([["matches", reg_jarr(match_items)], ["path", reg_jstr(path)], ["project", reg_jstr(info)]])
+        return tool_result([reg_json_compact(artifact)], 0)
+    let lines = [info, "route explanation: " + path, "path matches: " + str(len(matches))]
+    for match in matches:
+        let index_text = str(match["index"])
+        if len(index_text) < 2:
+            index_text = " " + index_text
+        lines = append(lines, index_text + ". " + match["method"] + " " + match["path"] + " -> " + match["handler"] + " params=" + reg_json_compact(reg_jobj(match["params"])))
+    return tool_result(lines, 0)
+
+# ---- lsp -------------------------------------------------------------
+# Stdio JSON-RPC server: lsp_core.zp owns framing, lifecycle,
+# document store and incremental sync; this wrapper adds the
+# providers the seed can honestly implement and trims the
+# advertised capabilities to match. Unimplemented providers
+# answer -32601 (lsp_core handle) and are not advertised.
+
+export fn tool_lsp_encoded_column(line, char_count, encoding):
+    let codes = codepoints(line)
+    let column = 0
+    let index = 0
+    while index < char_count and index < len(codes):
+        column = column + char_width(codes[index], encoding)
+        index = index + 1
+    return column
+
+export fn tool_lsp_line_text(text, line_index):
+    let lines = split(text, "\n")
+    if line_index < 0 or line_index >= len(lines):
+        return ""
+    let line = lines[line_index]
+    if ends_with(line, "\r"):
+        return substring(line, 0, len(line) - 1)
+    return line
+
+export fn tool_lsp_diagnostic_items(text, encoding):
+    let items = []
+    if text == "":
+        return items
+    for diag in seed_diagnose_source(text):
+        let line_index = diag["line"] - 1
+        if line_index < 0:
+            line_index = 0
+        let line_text = tool_lsp_line_text(text, line_index)
+        let start_char = diag["column"] - 1
+        if start_char < 0:
+            start_char = 0
+        if start_char > len(line_text):
+            start_char = len(line_text)
+        let start = tool_lsp_encoded_column(line_text, start_char, encoding)
+        let end = tool_lsp_encoded_column(line_text, start_char + 1, encoding)
+        if end <= start:
+            end = start + 1
+        items = append(items, {"code": diag["code"], "data": {"code": diag["code"], "fixIds": [], "help": "check the surrounding syntax and delimiters", "kind": "SyntaxError", "notes": [], "severity": "error"}, "message": diag["message"], "range": {"end": {"character": end, "line": line_index}, "start": {"character": start, "line": line_index}}, "severity": 1, "source": "zepa"})
+    for issue in runner_lint_source(text):
+        let line_index = issue["line"] - 1
+        let line_text = tool_lsp_line_text(text, line_index)
+        let start_char = issue["column"] - 1
+        if start_char < 0:
+            start_char = 0
+        if start_char > len(line_text):
+            start_char = len(line_text)
+        let start = tool_lsp_encoded_column(line_text, start_char, encoding)
+        let end = tool_lsp_encoded_column(line_text, len(line_text), encoding)
+        if end <= start:
+            end = start + 1
+        let fix_ids = []
+        if issue["code"] == "ZEPA-STYLE-001":
+            fix_ids = ["zepa.replace-tabs"]
+        if issue["code"] == "ZEPA-STYLE-002":
+            fix_ids = ["zepa.remove-trailing-whitespace"]
+        items = append(items, {"code": issue["code"], "data": {"code": issue["code"], "fixIds": fix_ids, "help": "", "kind": "StyleWarning", "notes": [], "severity": "warning"}, "message": issue["message"], "range": {"end": {"character": end, "line": line_index}, "start": {"character": start, "line": line_index}}, "severity": 2, "source": "zepa"})
+    return items
+
+export fn tool_lsp_publish(uri, text, encoding, version):
+    let params = {"diagnostics": tool_lsp_diagnostic_items(text, encoding), "uri": uri}
+    if version != none and version != 0:
+        params["version"] = version
+    return {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": params}
+
+export fn tool_lsp_symbol_kind(kind):
+    if kind == "function":
+        return 12
+    if kind == "class":
+        return 5
+    if kind == "declaration":
+        return 13
+    if kind == "module":
+        return 2
+    if kind == "import":
+        return 9
+    return 13
+
+export fn tool_lsp_symbols(uri, text, encoding):
+    let symbols = []
+    for statement in tool_top_level_statements(text):
+        if statement["kind"] != "" and statement["name"] != "":
+            let line_index = statement["line"] - 1
+            let line_text = tool_lsp_line_text(text, line_index)
+            let name_at = proj_index_of(line_text, statement["name"])
+            if name_at < 0:
+                name_at = 0
+            let start = tool_lsp_encoded_column(line_text, name_at, encoding)
+            let end = tool_lsp_encoded_column(line_text, name_at + len(statement["name"]), encoding)
+            let range = {"end": {"character": end, "line": line_index}, "start": {"character": start, "line": line_index}}
+            symbols = append(symbols, {"detail": statement["detail"] + " in " + uri, "kind": tool_lsp_symbol_kind(statement["kind"]), "name": statement["name"], "range": range, "selectionRange": range})
+    return symbols
+
+export fn tool_lsp_document_text(state, uri):
+    if contains(json(state["documents"]), json(uri)):
+        return state["documents"][uri]["text"]
+    return ""
+
+export fn tool_lsp_handle(state, message):
+    # Returns {state, response}; response none sends nothing.
+    let method = message["method"]
+    let has_id = contains(json(message), "\"id\"")
+    if not state["shutdown_requested"]:
+        if method == "textDocument/diagnostic" and has_id:
+            let uri = message["params"]["textDocument"]["uri"]
+            let items = tool_lsp_diagnostic_items(tool_lsp_document_text(state, uri), state["position_encoding"])
+            return {"response": {"id": message["id"], "jsonrpc": "2.0", "result": {"items": items, "kind": "full"}}, "state": state}
+        if method == "textDocument/formatting" and has_id:
+            let uri = message["params"]["textDocument"]["uri"]
+            let source = tool_lsp_document_text(state, uri)
+            let formatted = runner_format_source(source)
+            let edits = []
+            if formatted != source:
+                let lines = split(source, "\n")
+                let end_line = len(lines) - 1
+                if end_line < 0:
+                    end_line = 0
+                let last_line = tool_lsp_line_text(source, end_line)
+                let end_character = tool_lsp_encoded_column(last_line, len(last_line), state["position_encoding"])
+                edits = [{"newText": formatted, "range": {"end": {"character": end_character, "line": end_line}, "start": {"character": 0, "line": 0}}}]
+            return {"response": {"id": message["id"], "jsonrpc": "2.0", "result": edits}, "state": state}
+        if method == "textDocument/documentSymbol" and has_id:
+            let uri = message["params"]["textDocument"]["uri"]
+            let symbols = tool_lsp_symbols(uri, tool_lsp_document_text(state, uri), state["position_encoding"])
+            return {"response": {"id": message["id"], "jsonrpc": "2.0", "result": symbols}, "state": state}
+        if method == "workspace/symbol" and has_id:
+            let query = ""
+            if contains(json(message["params"]), "\"query\""):
+                query = message["params"]["query"]
+            let symbols = []
+            for uri in keys(state["documents"]):
+                for symbol in tool_lsp_symbols(uri, state["documents"][uri]["text"], state["position_encoding"]):
+                    if query == "" or contains(symbol["name"], query):
+                        symbols = append(symbols, {"containerName": symbol["detail"], "kind": symbol["kind"], "location": {"range": symbol["range"], "uri": uri}, "name": symbol["name"]})
+            return {"response": {"id": message["id"], "jsonrpc": "2.0", "result": symbols}, "state": state}
+    let outcome = handle(state, message)
+    state = outcome["state"]
+    let response = outcome["response"]
+    if response != none and method == "initialize":
+        let result = response["result"]
+        result["capabilities"] = {"diagnosticProvider": {"interFileDependencies": false, "workspaceDiagnostics": false}, "documentFormattingProvider": true, "documentSymbolProvider": true, "textDocumentSync": {"change": 2, "openClose": true}, "workspaceSymbolProvider": true}
+        result["serverInfo"] = {"name": "zepa", "version": "2.13.0-seed"}
+        response["result"] = result
+    if response != none and (method == "textDocument/didOpen" or method == "textDocument/didChange"):
+        let uri = message["params"]["textDocument"]["uri"]
+        let version = none
+        if contains(json(state["documents"]), json(uri)):
+            version = state["documents"][uri]["version"]
+        response = tool_lsp_publish(uri, tool_lsp_document_text(state, uri), state["position_encoding"], version)
+    if response != none and method == "textDocument/didClose":
+        let uri = message["params"]["textDocument"]["uri"]
+        response = {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"diagnostics": [], "uri": uri}}
+    return {"response": response, "state": state}
+
+export fn tool_lsp_is_bool_key(key):
+    # Owned-C values conflate false/none/0, so plain json() would
+    # render LSP booleans as 1/0. The renderer below knows the
+    # boolean-typed keys of every message this server emits.
+    return key == "openClose" or key == "interFileDependencies" or key == "workspaceDiagnostics" or key == "documentFormattingProvider" or key == "documentSymbolProvider" or key == "workspaceSymbolProvider" or key == "hoverProvider" or key == "definitionProvider" or key == "resolveProvider" or key == "prepareProvider" or key == "referencesProvider" or key == "documentHighlightProvider"
+
+export fn tool_lsp_render(value, key):
+    if tool_lsp_is_bool_key(key):
+        if value:
+            return "true"
+        return "false"
+    if key == "result" and type(value) == "number" and value == 0:
+        return "null"
+    if type(value) == "text":
+        return reg_json_quote(value)
+    if type(value) == "number":
+        return str(value)
+    if starts_with(json(value), "["):
+        let parts = []
+        for item in value:
+            parts = append(parts, tool_lsp_render(item, ""))
+        return "[" + join(parts, ",") + "]"
+    if type(value) == "map":
+        let parts = []
+        for map_key in keys(value):
+            parts = append(parts, reg_json_quote(map_key) + ":" + tool_lsp_render(value[map_key], map_key))
+        return "{" + join(parts, ",") + "}"
+    return "null"
+
+export fn tool_lsp_frame(response):
+    let body = tool_lsp_render(response, "")
+    return "Content-Length: " + str(utf8_byte_len(body)) + "\r\n\r\n" + body
+
+export fn tool_lsp_serve():
+    # Exit codes mirror lsp_core serve_stdio / Rust run_stdio:
+    # 0 after shutdown+exit or clean EOF, 1 on exit without
+    # shutdown or a malformed frame.
+    let state = new_state()
+    let serving = true
+    while serving:
+        let header = ""
+        let saw_header = false
+        let reading_header = true
+        while reading_header:
+            let line = stdin_read_line()
+            if line == none:
+                if saw_header:
+                    return 1
+                return 0
+            if line == "":
+                reading_header = false
+            else:
+                saw_header = true
+                header = header + line + "\r\n"
+        let length = parse_content_length(header)
+        if length < 0:
+            return 1
+        let body = stdin_read_exact(length)
+        if body == none:
+            return 1
+        let message = none
+        try:
+            message = from_json(body)
+        catch error:
+            return 1
+        if type(message) != "map" or not contains(json(message), "\"method\""):
+            return 1
+        let outcome = tool_lsp_handle(state, message)
+        state = outcome["state"]
+        if outcome["response"] != none:
+            stdout_write(tool_lsp_frame(outcome["response"]))
+            stdout_flush()
+        if state["exit_requested"]:
+            return exit_code(state)
+    return 0
+
+export fn tool_lsp_command(args):
+    # seed_main intercepts the exact `lsp` form before dispatch
+    # (raw stdio, no line protocol); this is the dispatch fallback.
+    if len(args) != 1:
+        return tool_result(["error: lsp takes no arguments", seed_usage()], 2)
+    return tool_result([], tool_lsp_serve())

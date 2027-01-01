@@ -24,12 +24,13 @@ import "bootstrap/b4/seed_lowering.zp"
 import "bootstrap/b4/c_backend.zp"
 import "bootstrap/b4/seed_project.zp"
 import "bootstrap/b4/seed_registry.zp"
+import "bootstrap/b4/seed_tooling.zp"
 
 export fn seed_version():
     return "zepa 2.14.0 (seed)"
 
 export fn seed_usage():
-    return "usage: zepa run <file> [args...] | zepa new <dir> | zepa new <name> [--template hello|cli|api|library] [--path <dir>] [--json] | zepa init <dir> | zepa check [--json] [dir|file.zp] | zepa build [dir] [--locked] | zepa build <file.zp> [--emit-c <out.c>] [-o <exe>] [--cc <compiler>] [--emit-only] | zepa lock [dir] | zepa update [dir] | zepa lock-migrate [dir] | zepa install [--locked] [dir] | zepa clean [dir] [--json] | zepa add <name>[@<req>] [dir] [--yes] [--json] [--no-install] [--registry <url>] | zepa remove <name> [dir] [--json] [--registry <url>] | zepa search <query> [--json] [--registry <url>] [--offline] [--refresh] [--require-signature] | zepa info <name> [--json] [--registry <url>] [--offline] [--refresh] [--require-signature] | zepa publish --dry-run [dir] [--json] [--registry <url>] | zepa registry check|fetch|cache|gc|serve|publish|trust|credential ... | zepa fmt [--check] <file.zp> | zepa lint <file.zp> | zepa test <file_test.zp|dir>... | zepa doctor | zepa --help | zepa --version"
+    return "usage: zepa run <file> [args...] | zepa new <dir> | zepa new <name> [--template hello|cli|api|library] [--path <dir>] [--json] | zepa init <dir> | zepa check [--json] [dir|file.zp] | zepa build [dir] [--locked] | zepa build <file.zp> [--emit-c <out.c>] [-o <exe>] [--cc <compiler>] [--emit-only] | zepa lock [dir] | zepa update [dir] | zepa lock-migrate [dir] | zepa install [--locked] [dir] | zepa clean [dir] [--json] | zepa add <name>[@<req>] [dir] [--yes] [--json] [--no-install] [--registry <url>] | zepa remove <name> [dir] [--json] [--registry <url>] | zepa search <query> [--json] [--registry <url>] [--offline] [--refresh] [--require-signature] | zepa info <name> [--json] [--registry <url>] [--offline] [--refresh] [--require-signature] | zepa publish --dry-run [dir] [--json] [--registry <url>] | zepa registry check|fetch|cache|gc|serve|publish|trust|credential ... | zepa inspect --bytecode <file.json> | zepa async-check | zepa bootstrap status|vm-demo|tokens|ast|typed-ir|diagnostics [file.zp] | zepa driver status|check|build|run|test [file.zp] | zepa conformance [dir] | zepa explain route <path> [dir] [--json] | zepa lsp | zepa fmt [--check] <file.zp> | zepa lint <file.zp> | zepa test <file_test.zp|dir>... | zepa doctor | zepa --help | zepa --version"
 
 export fn seed_result(lines, exit_code):
     return {"exit_code": exit_code, "lines": lines}
@@ -619,8 +620,8 @@ export fn seed_doctor_command(args):
     if parsed["error"] != none:
         return seed_result(["error: " + parsed["error"], seed_usage()], 2)
     if parsed["json"]:
-        return seed_result(["{\"ok\":true,\"schema\":\"zepa.doctor\",\"schema_version\":1,\"scope\":\"seed_frontend\",\"runtime\":\"" + seed_version() + "\",\"self_hosted\":false,\"checks\":[{\"name\":\"runtime\",\"status\":\"ok\",\"detail\":\"" + seed_version() + "\"},{\"name\":\"scope\",\"status\":\"warn\",\"detail\":\"seed frontend+project+registry (local index/file sources; HTTP(S) fails closed, no network primitive); Rust reference owns lsp/web/db\"}]}"], 0)
-    return seed_result([seed_version(), "scope: seed_frontend+project+registry (local index/file sources; HTTP(S) fails closed, no network primitive; Rust reference owns lsp/web/db)", "self_hosted: false"], 0)
+        return seed_result(["{\"ok\":true,\"schema\":\"zepa.doctor\",\"schema_version\":1,\"scope\":\"seed_frontend\",\"runtime\":\"" + seed_version() + "\",\"self_hosted\":false,\"checks\":[{\"name\":\"runtime\",\"status\":\"ok\",\"detail\":\"" + seed_version() + "\"},{\"name\":\"scope\",\"status\":\"warn\",\"detail\":\"seed frontend+project+registry+tooling (local index/file sources; HTTP(S) fails closed, no network primitive; lsp providers diagnostic/formatting/symbols only); Rust reference owns dev/web/db\"}]}"], 0)
+    return seed_result([seed_version(), "scope: seed_frontend+project+registry+tooling (local index/file sources; HTTP(S) fails closed, no network primitive; lsp providers diagnostic/formatting/symbols only; Rust reference owns dev/web/db)", "self_hosted: false"], 0)
 
 export fn seed_dispatch(args):
     if len(args) == 0:
@@ -699,12 +700,40 @@ export fn seed_dispatch(args):
     if command == "registry":
         let registry_result = reg_registry_command(args)
         return seed_result(registry_result["lines"], registry_result["exit_code"])
+    if command == "inspect":
+        let inspect_result = tool_inspect_command(args)
+        return seed_result(inspect_result["lines"], inspect_result["exit_code"])
+    if command == "async-check":
+        let async_result = tool_async_check_command(args)
+        return seed_result(async_result["lines"], async_result["exit_code"])
+    if command == "bootstrap":
+        let bootstrap_result = tool_bootstrap_command(args)
+        return seed_result(bootstrap_result["lines"], bootstrap_result["exit_code"])
+    if command == "driver":
+        let driver_result = tool_driver_command(args)
+        return seed_result(driver_result["lines"], driver_result["exit_code"])
+    if command == "conformance":
+        let conformance_result = tool_conformance_command(args)
+        return seed_result(conformance_result["lines"], conformance_result["exit_code"])
+    if command == "explain":
+        if len(args) >= 2 and args[1] == "route":
+            let explain_result = tool_explain_route_command(args)
+            return seed_result(explain_result["lines"], explain_result["exit_code"])
+        return seed_result(["error: unknown_command:explain", seed_usage()], 2)
+    if command == "lsp":
+        let lsp_result = tool_lsp_command(args)
+        return seed_result(lsp_result["lines"], lsp_result["exit_code"])
     return seed_result(["error: unknown_command:" + command, seed_usage()], 2)
 
 export fn seed_main():
-    let result = seed_dispatch(argv())
+    let arguments = argv()
+    if len(arguments) == 1 and arguments[0] == "lsp":
+        # Raw stdio JSON-RPC: bypass the line protocol so framing
+        # bytes reach stdout untouched.
+        return tool_lsp_serve()
+    let result = seed_dispatch(arguments)
     for line in result["lines"]:
-        if starts_with(line, "error: "):
+        if starts_with(line, "error: ") or starts_with(line, "ZEPA-DRIVER-") or (starts_with(line, "Zepa ") and contains(line, " error: ")) or starts_with(line, "conformance: "):
             let written = 0
             try:
                 written = stderr_write(line + "\n")

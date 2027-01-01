@@ -11,14 +11,14 @@
 # registry. Local index/file sources and local package artifacts work
 # in the seed; HTTP(S) fetch/upload/serve fail closed (no network
 # primitive in the owned runtime), never unknown_command.
+# Batch 5 (seed tooling) removed: inspect, lsp, async-check, driver,
+# bootstrap, conformance, explain (route only; dev/web/db remain).
+# LSP semantic providers beyond diagnostic/formatting/symbols are
+# not advertised and answer -32601; bootstrap ast/typed-ir and
+# driver artifacts are seed-frontend scope (owned-C value model
+# conflates none/false/0, so the b1/b2/driver cores cannot run
+# native-compiled yet). See docs/SELF_HOSTING_TOOLING_EN.md.
 # command	area	batch
 dev	web	6
 web	web	6
-explain	web	6
 db	web	6
-inspect	tooling	5
-lsp	tooling	5
-async-check	tooling	5
-driver	tooling	5
-bootstrap	tooling	5
-conformance	tooling	5

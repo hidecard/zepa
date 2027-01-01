@@ -4,7 +4,7 @@
 # sha256_bytes/sha256_file, make_dir/remove_file/remove_dir/
 # rename_path in the Rust host, the seed VM, and BOTH C backends
 # (Python reference host/zepa-bootstrap/c_backend.py and Zepa-owned
-# bootstrap/b4/c_backend.zp). Manifest parity 77 (63 + 14).
+# bootstrap/b4/c_backend.zp). Manifest parity 82 (63 + 14 + 5 batch5).
 #
 # Contract: env() is "" when unset (has_env distinguishes, env_get
 # takes a fallback); stderr_write returns bytes written; bytes are
@@ -35,7 +35,7 @@ ROOT = Path.cwd()
 sys.path.insert(0, str(ROOT / "host" / "zepa-bootstrap"))
 import c_backend
 
-# Manifest parity: owned list == Python _BUILTIN_SPECS keys (77).
+# Manifest parity: owned list == Python _BUILTIN_SPECS keys (82).
 zp_src = (ROOT / "bootstrap/b4/c_backend.zp").read_text(encoding="utf-8")
 manifest = re.search(r"c_backend_builtin_manifest\(\):\s+return \[(.*?)\]",
                      zp_src, re.S).group(1)
@@ -47,7 +47,7 @@ NEW = {"env", "has_env", "env_get", "stderr_write", "platform",
        "exe_suffix", "read_bytes", "write_bytes", "sha256_bytes",
        "sha256_file", "make_dir", "remove_file", "remove_dir",
        "rename_path"}
-assert NEW <= owned and len(owned) == 77, len(owned)
+assert NEW <= owned and len(owned) == 82, len(owned)
 print(f"PASS manifest parity ({len(owned)} builtins, batch2 primitives included)")
 
 FIXTURE = '''

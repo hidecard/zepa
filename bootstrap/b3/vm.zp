@@ -1835,6 +1835,53 @@ export fn vm_step(state, instruction):
             catch host_error:
                 return vm_fail(arguments["state"], host_error)
             return vm_push(arguments["state"], stderr_written)
+        if name == "codepoints":
+            # Batch5 primitives: delegate to the host (Rust evaluator
+            # / both C backends implement the same contract).
+            if instruction["argc"] != 1:
+                return vm_fail(arguments["state"], "arity_error:codepoints")
+            if type(arguments["values"][0]) != "text":
+                return vm_fail(arguments["state"], "codepoints expects text")
+            let codepoints_value = none
+            try:
+                codepoints_value = codepoints(arguments["values"][0])
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], vm_from_json_value(codepoints_value))
+        if name == "stdin_read_line" or name == "stdout_flush":
+            if instruction["argc"] != 0:
+                return vm_fail(arguments["state"], "arity_error:" + name)
+            let stdio_value = none
+            try:
+                if name == "stdin_read_line":
+                    stdio_value = stdin_read_line()
+                else:
+                    stdio_value = stdout_flush()
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], stdio_value)
+        if name == "stdin_read_exact":
+            if instruction["argc"] != 1:
+                return vm_fail(arguments["state"], "arity_error:stdin_read_exact")
+            if type(arguments["values"][0]) != "number":
+                return vm_fail(arguments["state"], "stdin_read_exact expects a byte count")
+            let exact_value = none
+            try:
+                exact_value = stdin_read_exact(arguments["values"][0])
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], exact_value)
+        if name == "stdout_write":
+            if instruction["argc"] != 1:
+                return vm_fail(arguments["state"], "arity_error:stdout_write")
+            if type(arguments["values"][0]) != "text":
+                return vm_fail(arguments["state"], "stdout_write expects text")
+            let stdout_written = none
+            try:
+                stdout_written = stdout_write(arguments["values"][0])
+            catch host_error:
+                return vm_fail(arguments["state"], host_error)
+            return vm_push(arguments["state"], stdout_written)
         if name == "platform" or name == "exe_suffix":
             if instruction["argc"] != 0:
                 return vm_fail(arguments["state"], "arity_error:" + name)

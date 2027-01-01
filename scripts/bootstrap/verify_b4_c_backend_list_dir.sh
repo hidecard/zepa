@@ -12,7 +12,7 @@
 # matching both C emitters (Python reference
 # host/zepa-bootstrap/c_backend.py and Zepa-owned
 # bootstrap/b4/c_backend.zp), so guest code checks is_error.
-# Manifest parity is 77 (list_dir slice 63 + batch2 primitives 14).
+# Manifest parity is 82 (list_dir slice 63 + batch2 primitives 14 + batch5 stdio/codepoints 5).
 # self_hosted stays false; M5 remains BLOCKED on owned C runtime
 # capacity + stage2/stage3 evidence (seed_self_build_gate.sh).
 #
@@ -48,7 +48,7 @@ def prog(path):
             {"op": "load", "name": "r"}, call("json", 1), {"op": "print"},
             {"op": "halt"}]
 
-# Manifest parity: owned list == Python _BUILTIN_SPECS keys (77).
+# Manifest parity: owned list == Python _BUILTIN_SPECS keys (82).
 zp_src = (ROOT / "bootstrap/b4/c_backend.zp").read_text(encoding="utf-8")
 manifest = re.search(r"c_backend_builtin_manifest\(\):\s+return \[(.*?)\]",
                      zp_src, re.S).group(1)
@@ -56,7 +56,7 @@ owned = set(re.findall(r'"([a-z0-9_]+)"', manifest))
 assert owned == set(c_backend._BUILTIN_SPECS), (
     f"manifest drift owned-only={sorted(owned - set(c_backend._BUILTIN_SPECS))} "
     f"python-only={sorted(set(c_backend._BUILTIN_SPECS) - owned)}")
-assert "list_dir" in owned and "process_run" in owned and len(owned) == 77, len(owned)
+assert "list_dir" in owned and "process_run" in owned and len(owned) == 82, len(owned)
 print(f"PASS manifest parity ({len(owned)} builtins, list_dir + process_run included)")
 
 seed = next((c for c in (os.environ.get("ZEPA_BOOTSTRAP_BIN"),
