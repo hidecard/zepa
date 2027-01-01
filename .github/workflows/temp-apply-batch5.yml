@@ -1,0 +1,26 @@
+name: temp-apply-batch5
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - name: Apply batch5 patch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git apply --stat .ci-staging/batch5-tooling.patch
+          git apply --check .ci-staging/batch5-tooling.patch
+          git apply .ci-staging/batch5-tooling.patch
+          rm .ci-staging/batch5-tooling.patch
+          git add -A
+          git status --short
+          git diff --cached --stat
+          git commit -m "batch5 tooling: lsp/explain/inspect/async-check/driver/bootstrap/conformance in seed (stdio+codepoints primitives, manifest 82)"
+          git push origin HEAD:master
