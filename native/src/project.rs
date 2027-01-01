@@ -1998,8 +1998,11 @@ pub struct ManifestPermissions {
     /// Named environment variables the package may read. The names stay
     /// in the manifest; the index only records the `env` capability.
     pub env: Vec<String>,
-    /// Argon2id password hashing + CSPRNG bytes (`password_hash`,
-    /// `password_verify`, `password_needs_rehash`, `random_bytes`).
+    /// Argon2id password hashing, CSPRNG bytes and binary auth
+    /// helpers (`password_*`, `random_bytes`, `sha256_b64`,
+    /// `hmac_sha256_b64`, `pbkdf2_hmac_sha256_b64`, `sha1_b64`,
+    /// `xor_bytes_b64` for SCRAM/MySQL drivers). ONE crypto entry
+    /// in PUBLISH_CAPABILITY_BUILTINS - do not split it.
     /// A CPU/memory + entropy surface, denied in untrusted mode;
     /// declared so `zepa add` can surface it like network/process.
     pub crypto: bool,
@@ -4038,6 +4041,20 @@ pub(crate) const PUBLISH_CAPABILITY_BUILTINS: &[(&str, &[&str])] = &[
             "random_bytes",
         ],
     ),
+    (
+        "crypto",
+        &[
+            "password_hash",
+            "password_verify",
+            "password_needs_rehash",
+            "random_bytes",
+            "sha256_b64",
+            "hmac_sha256_b64",
+            "pbkdf2_hmac_sha256_b64",
+            "sha1_b64",
+            "xor_bytes_b64",
+        ],
+    ),
 ];
 
 /// Blank out string literals and `#` comments so a capability name
@@ -4507,6 +4524,17 @@ mod package_command_tests {
         );
         assert!(scan_publish_capabilities(
             "let h = password_hash(pw)\nlet v = password_verify(pw, h)\nlet n = password_needs_rehash(h)\nlet s = random_bytes(32)\n",
+            &["crypto".to_string()],
+        )
+        .is_ok());
+        // Binary auth helpers (SCRAM/MySQL drivers) ride crypto too.
+        assert!(scan_publish_capabilities(
+            "let p = pbkdf2_hmac_sha256_b64(pw, salt, 4096)\n",
+            &["network".to_string()],
+        )
+        .is_err());
+        assert!(scan_publish_capabilities(
+            "let a = sha256_b64(d)\nlet b = hmac_sha256_b64(k, m)\nlet c = pbkdf2_hmac_sha256_b64(pw, s, 4096)\nlet e = sha1_b64(d)\nlet f = xor_bytes_b64(a, b)\n",
             &["crypto".to_string()],
         )
         .is_ok());
