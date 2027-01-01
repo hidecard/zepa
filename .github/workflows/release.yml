@@ -163,6 +163,8 @@ jobs:
         env:
           ZEPA_PARITY_OUT: parity-out
         run: |
+          test -f bootstrap/contracts/CLI_PARITY_DIVERGENCES.tsv
+          echo "declared divergence rows: $(grep -vc '^#' bootstrap/contracts/CLI_PARITY_DIVERGENCES.tsv)"
           ZEPA_REF_BIN="$PWD/native/target/release/${{ matrix.binary }}" \
           ZEPA_SEED_BIN="$PWD/seed-out/${{ matrix.binary }}" \
             bash scripts/bootstrap/verify_seed_cli_parity.sh
