@@ -54,6 +54,9 @@ jobs:
           if [ -f native/Cargo.toml ]; then
             cargo fmt --manifest-path native/Cargo.toml
           fi
+          cp .github/workflows/ci.yml ci.yml.new
+          cp .github/workflows/release.yml release.yml.new
+          git checkout HEAD -- .github/workflows/ci.yml .github/workflows/release.yml
           rm -f zepa-rustfree.patch .github/workflows/temp-apply-rustfree.yml
           git add -A
           git status --porcelain
