@@ -8,7 +8,7 @@
 # expectations mirror the Rust reference CLI (cli.rs dev/web/db +
 # database.rs + evaluator.rs web_serve) at the audited base, with
 # declared seed divergences pinned where they exist (relative db
-# paths only, bool/none/0 conflation in JSON). Not CI-wired yet
+# paths only). Not CI-wired yet
 # (ci.yml is Browser-direct); wire next to the fixpoint + seed2
 # repo gates when landed, Linux+Windows.
 set -euo pipefail
@@ -306,7 +306,7 @@ with tempfile.TemporaryDirectory() as tmp:
             headers={"Content-Type": "application/json",
                      "X-Request-Id": "test-create-1"})
         check("dev create user", status == 201
-              and json.loads(body)["created"] == 1  # bool/none/0 conflation, pinned
+              and json.loads(body)["created"] is True  # tagged values: real bool
               and headers.get("X-Request-Id") == "test-create-1",
               f"{status} {headers} {body!r}")
         status, headers, body = http_req(

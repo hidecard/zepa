@@ -4,9 +4,9 @@
 # fixed caps (256 strings x 255 chars, 128 lists x 64 items, 128 maps
 # x 64 entries, 32 frames x 64 locals, 256 stack slots, 64 handlers/
 # closures/options/errors/tasks/modules, 16 captures, 64 call args,
-# 255-byte string-builder truncation). Handles are tagged ranges
-# spaced 2^28 apart (ZEPA_HANDLE_STRIDE) so >1000 lists/maps cannot
-# collide with the next handle type. This gate compiles a guest
+# 255-byte string-builder truncation). Values are tagged 64-bit
+# words (4-bit tag + 60-bit payload, ZEPA_TAG_*) so >1000
+# lists/maps cannot collide with numbers or the next handle type. This gate compiles a guest
 # program that exceeds every old cap through the seed chain, links
 # the emitted C with cc, and pins the exact stdout. self_hosted
 # stays false; this removes the runtime-capacity blocker only.
@@ -90,7 +90,7 @@ try:
                  "string limit exceeded", "list too large", "map too large",
                  "call frame limit exceeded", "local limit exceeded"):
         assert dead not in c_text, f"old cap still emitted: {dead}"
-    assert "ZEPA_HANDLE_STRIDE" in c_text
+    assert "ZEPA_TAG_LIST" in c_text and "ZEPA_HANDLE_STRIDE" not in c_text
     with tempfile.TemporaryDirectory(prefix="zepa-dynamic-runtime-") as td:
         exe = Path(td) / "prog"
         r = subprocess.run([cc, str(c_path), "-o", str(exe), "-lm"],

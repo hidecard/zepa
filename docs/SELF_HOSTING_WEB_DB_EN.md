@@ -58,15 +58,15 @@ Windows links `ws2_32` (MSVC pragma + MinGW link flag in both
 
 `bootstrap/contracts/CLI_SURFACE_GAPS.tsv` shrinks by the last
 three rows (`dev`, `web`, `db`); no gap rows remain. That does not
-make `self_hosted=true`: batch 7 stdlib parity, tagged values,
-Windows CI evidence and the batch 8 ship flip are still owed.
+make `self_hosted=true`: batch 7 stdlib parity, Windows CI
+evidence and the batch 8 ship flip are still owed (tagged values
+have since landed; see SELF_HOSTING_TAGGED_VALUES_EN.md).
 
 ## Declared divergences
 
-- Bool/none/0 conflation (owned bare-long runtime): JSON `true`
-  arrives as number `1`, `json(false)` renders `0`, schema type
-  `"bool"` cannot match JSON booleans. Tagged-values design note
-  is the fix path.
+- Bool/none/0 are distinct (tagged values): JSON `true` arrives
+  as bool, `json(false)` renders `false`, schema type `"bool"`
+  matches JSON booleans.
 - `db_open` accepts only relative `.db`/`.sqlite`/`.sqlite3`
   paths: an absolute project dir or `ZEPA_DATABASE_URL` fails
   closed (Rust accepts both). Read-only plan/inspect on an

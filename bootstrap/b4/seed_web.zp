@@ -14,9 +14,9 @@
 # Declared divergences: routes()/handlers run on the seed VM slice
 # (outside-slice code fails closed); web_static roots resolve
 # against the project dir (base_dir), other guest file IO stays
-# cwd-relative; handler output flushes after each request; bool /
-# none / 0 conflation in the owned runtime (json(false) -> 0)
-# until tagged values land. self_hosted stays false.
+# cwd-relative; handler output flushes after each request.
+# Tagged values keep bool/none/0 distinct in the owned runtime.
+# self_hosted stays false.
 
 export fn web_result(lines, exit_code):
     return {"exit_code": exit_code, "lines": lines}

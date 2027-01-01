@@ -21,14 +21,15 @@
 # typecheck into the seed subject? They compile through the seed
 # frontend slice, but they are written for the Rust host value
 # model, where none / false / 0 are distinct. The owned C runtime
-# uses bare longs (false/none/0 share 0, documented in
-# c_backend.zp), so the native-compiled parser misdiagnoses
-# trivial source ("inconsistent dedent at line 1" for `say 1`,
-# because indentation_stack_find returns 0 and 0 == none) and
-# json() renders false/none as 0, corrupting AST/typed-IR/driver
-# artifacts. Verified locally in this batch. Until the owned
-# runtime gains tagged values, driver/bootstrap artifacts here are
-# produced by the seed frontend slice and labelled seed scope;
+# used bare longs (false/none/0 shared 0), so the native-compiled
+# parser misdiagnosed trivial source ("inconsistent dedent at
+# line 1" for `say 1`) and json() rendered false/none as 0.
+# Tagged values have since landed in the owned runtime
+# (c_backend.zp) and the native-compiled parser/typecheck/driver
+# match the seed VM semantically on the tagged-values gate
+# harness; rewiring this surface to them is separate work, so
+# driver/bootstrap artifacts here are still produced by the seed
+# frontend slice and labelled seed scope;
 # tokens use the owned b1 lexer (manual JSON strings, byte-exact
 # schema), diagnostics use seed_diagnose_source.
 #

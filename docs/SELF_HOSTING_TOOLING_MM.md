@@ -74,15 +74,17 @@ LF/CRLF ဖယ်ပြီး EOF မှာ `none` ပြန်တယ်၊ exac
 
 Seed frontend slice နဲ့ compile ရပေမယ့် `none`/`false`/`0`
 ကွဲတဲ့ Rust host value model အတွက် ရေးထားတာပါ။ Owned C
-runtime က bare long သုံးတယ် (false/none/0 က 0 တစ်ခုတည်း)၊
+runtime က bare long သုံးခဲ့တယ် (false/none/0 က 0 တစ်ခုတည်း)၊
 ဒါကြောင့် native-compiled b1 parser က `say 1` လို trivial
-source ကိုတောင် `inconsistent dedent at line 1` လို့ မှားပြောတယ်
+source ကိုတောင် `inconsistent dedent at line 1` လို့ မှားပြောခဲ့တယ်
 (`indentation_stack_find` က 0 ပြန်ပြီး `0 == none` ဖြစ်လို့)၊
 `json()` ကလည်း false/none ကို 0 လို့ render လုပ်လို့
-AST/typed-IR/driver artifact တွေ ပျက်တယ်။ ဒီ batch မှာ local
-သက်သေပြပြီးသား။ အဖြေမှန်က owned runtime မှာ tagged value
-(batch 7/8 scope) — အဲဒီအထိ driver/bootstrap artifact တွေက
-seed-frontend scope ဖြစ်ပြီး label တပ်ထားတယ်။ Rename တစ်ခုတော့
+AST/typed-IR/driver artifact တွေ ပျက်ခဲ့တယ်။ Tagged values က
+owned runtime မှာ ဝင်ပြီးပြီ (SELF_HOSTING_TAGGED_VALUES_MM.md
+ကြည့်ပါ)၊ native-compiled parser/typecheck/driver က seed VM နဲ့
+semantic ကိုက်တာ gate harness မှာ သက်သေပြပြီးသား — ဒီ surface ကို
+rewire + re-gate မလုပ်မချင်း driver/bootstrap artifact တွေက
+seed-frontend scope ဖြစ်ပြီး label တပ်ထားဆဲပါ။ Rename တစ်ခုတော့
 လုပ်ခဲ့တယ် — b2 `diagnostic()` → `typecheck_diagnostic()`
 (owned C backend မှာ `diagnostic` builtin arity နဲ့ တိုက်လို့)။
 
@@ -90,8 +92,8 @@ seed-frontend scope ဖြစ်ပြီး label တပ်ထားတယ်�
 
 - LSP: အပေါ်က capability trim၊ diagnostics က seed syntax/style
   ပဲ (type diagnostic မပါ)၊ publishDiagnostics မှာ document
-  version 0 ကို absent လို့ သဘောထားတယ် (owned-C none/0
-  conflation)၊ symbol က top-level declaration ပဲ (nested
+  version 0 ကို absent လို့ သဘောထားတယ်၊ symbol က top-level
+  declaration ပဲ (nested
   children မပါ)။
 - `bootstrap ast` statement shape နဲ့ `typed-ir` node တွေက
   canonical B0/Rust-reference artifact မဟုတ်ပါ။

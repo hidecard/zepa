@@ -47,7 +47,8 @@ Seed VM မှာ `list_dir` အတွက် C-host error value detect
 - Rust host: capability gate (environment / stdio / filesystem)
   နဲ့ workspace confinement ရှိတယ်။ C seed နှစ်ခုလုံးမှာ မရှိပါ
   (`read_file` / `list_dir` / `process_run` လိုပဲ)။
-- Owned-C bool က `1`/`0` ပဲ print ထွက်တယ်။
+- Owned-C bool က `true`/`false` print ထွက်တယ် (tagged values၊
+  Python backend နဲ့ seed VM နဲ့ ကိုက်တယ်)။
 - `sha256_file` က Rust မှာ stream လုပ်တယ်၊ C backend နှစ်ခုက
   file တစ်ခုလုံး ဖတ်တယ် (digest အတူတူပဲ၊ memory ပဲ ကွာတယ်)။
 - Publish capability table (`native/src/project.rs`) မှာ နာမည်

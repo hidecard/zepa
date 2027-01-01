@@ -16,7 +16,7 @@
 # Rust host: filesystem/stdio/environment capability gates +
 # workspace confinement; both C seeds have neither (declared
 # divergence, same as read_file/list_dir/process_run). Owned-C
-# bools print 1/0 (bare-long representation, pre-existing).
+# bools print true/false (tagged values).
 # sha256_file streams in Rust, reads whole-file in both C
 # backends; same digest.
 #
@@ -117,8 +117,6 @@ ENV.pop("ZEPA_BATCH2_MISSING_XYZ", None)
 
 def check(label, stdout, stderr, bool_style):
     want = EXPECTED
-    if bool_style == "int":
-        want = want.replace("=true", "=1").replace("=false", "=0")
     got = stdout.replace("\r\n", "\n")
     assert got == want, f"{label} stdout mismatch:\n{got}\n--- want:\n{want}"
     assert stderr.replace("\r\n", "\n") == "stderr-line\n", \
@@ -153,7 +151,7 @@ with tempfile.TemporaryDirectory(prefix="zepa-primitives-gate-") as td:
         assert r.returncode == 0, r.stderr
         check("seed-vm fixture", r.stdout, r.stderr, "bool")
 
-        # Owned C backend: seed build + run (bools print 1/0).
+        # Owned C backend: seed build + run (bools print true/false).
         run_dir = td / "run_owned"; run_dir.mkdir()
         (run_dir / "primitives_fixture.zp").write_text(FIXTURE, encoding="utf-8")
         r = subprocess.run([seed, "build", "primitives_fixture.zp"],
@@ -164,7 +162,7 @@ with tempfile.TemporaryDirectory(prefix="zepa-primitives-gate-") as td:
         r = subprocess.run([str(exe)], cwd=run_dir, env=ENV,
                            capture_output=True, text=True, timeout=120)
         assert r.returncode == 0, r.stderr
-        check("owned-c fixture", r.stdout, r.stderr, "int")
+        check("owned-c fixture", r.stdout, r.stderr, "bool")
 
         # seed_main routes error lines to stderr, usage to stdout.
         r = subprocess.run([seed, "definitely-not-a-command"],

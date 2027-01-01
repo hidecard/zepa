@@ -12,7 +12,8 @@
 #    C-emitted. Objects are handles in both C backends (aliasing
 #    like lists/maps there; the seed VM copies on field_store).
 #  - float const truncation: Python backend preserves 1.5 exactly;
-#    owned backend (bare-long values) rejects non-integer consts
+#    owned backend (tagged values, float tag reserved) rejects
+#    non-integer consts
 #    fail-closed instead of silently truncating via C conversion.
 #  - nested json() recursion in the owned backend.
 #
@@ -87,9 +88,7 @@ CASES = [
      'let b = Box()\nb.inner.deep = 42\nsay b.inner.deep\n',
      "42\n"),
     ("json_nested",
-     # Nested map recurses in both backends; nested list would
-     # alias small ints in the owned bare-long representation
-     # (tagged-runtime blocker), so it is not pinned here.
+     # Nested map recurses in both backends.
      'say json([10, {"a": 40}])\nsay json("zap")\n',
      '[10,{"a":40}]\n"zap"\n'),
 ]

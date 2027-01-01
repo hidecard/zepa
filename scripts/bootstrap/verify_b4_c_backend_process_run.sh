@@ -25,8 +25,7 @@
 # three surfaces to the Rust contract. self_hosted stays false;
 # seed-chain C emission (build command) and list_dir remain.
 #
-# Declared divergences: owned `success` prints as 1/0 (bare-long
-# bool); start-failure OS text after the pinned
+# Declared divergences: start-failure OS text after the pinned
 # "process_run failed to start: " prefix is platform text.
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -88,9 +87,9 @@ with tempfile.TemporaryDirectory(prefix="zepa-process-gate-") as td:
     # (name, bytecode, exit, stdout_python, stdout_owned, stderr_substr, env)
     CASES = [
         ("ok", run_prog(py, [H, "ok"], ["stdout", "status", "success", "stderr"]),
-         0, "out-line\n\n0\ntrue\nerr-line\n\n", "out-line\n\n0\n1\nerr-line\n\n", "", None),
+         0, "out-line\n\n0\ntrue\nerr-line\n\n", "out-line\n\n0\ntrue\nerr-line\n\n", "", None),
         ("exit3", run_prog(py, [H, "exit3"], ["status", "success", "stdout"]),
-         0, "3\nfalse\nthree\n\n", "3\n0\nthree\n\n", "", None),
+         0, "3\nfalse\nthree\n\n", "3\nfalse\nthree\n\n", "", None),
         ("shell_literal", run_prog(py, [H, "echo_arg", "; echo hacked"], ["stdout"]),
          0, "; echo hacked\n\n", "; echo hacked\n\n", "", None),
         ("stdin_null", run_prog(py, [H, "stdin_len"], ["stdout"]),

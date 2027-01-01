@@ -19,9 +19,9 @@
 # Declared divergences: owned-backend list cap is 64
 # (ZEPA_LIST_ITEMS_MAX, its list representation) vs 4096 in Rust
 # and Python-C, and over-cap fails instead of truncating; the C
-# seed has no workspace confinement (same as read_file/db_*);
-# owned is_error prints as 1/0 (bare-long bool) and json(error)
-# differs in shape between the emitters.
+# seed has no workspace confinement (same as read_file/db_*).
+# Tagged values: owned is_error prints true/false and json(error)
+# is the quoted message, matching the Python emitter.
 #
 # The seed-VM sorted-list and seed `test <dir>` sections need a
 # host binary built from this tree (the Rust list_dir builtin);
@@ -114,22 +114,22 @@ with tempfile.TemporaryDirectory(prefix="zepa-listdir-gate-") as td:
                           separators=(",", ":"))
     # (name, path, stdout_python, stdout_owned or None to skip owned)
     CASES = [
-        ("sorted", str(d), f"false\n{sorted_json}\n", f"0\n{sorted_json}\n"),
+        ("sorted", str(d), f"false\n{sorted_json}\n", f"false\n{sorted_json}\n"),
         ("trailing_slash", str(d) + "/", f"false\n{sorted_json}\n",
-         f"0\n{sorted_json}\n"),
-        ("empty", str(td / "empty"), "false\n[]\n", "0\n[]\n"),
+         f"false\n{sorted_json}\n"),
+        ("empty", str(td / "empty"), "false\n[]\n", "false\n[]\n"),
         ("missing", str(td / "nope"), 'true\n"list_dir_failed"\n',
-         '1\nerror("list_dir_failed")\n'),
+         'true\n"list_dir_failed"\n'),
         ("regular_file", str(d / "c.txt"), 'true\n"list_dir_failed"\n',
-         '1\nerror("list_dir_failed")\n'),
+         'true\n"list_dir_failed"\n'),
         ("empty_path", "", 'true\n"list_dir_failed"\n',
-         '1\nerror("list_dir_failed")\n'),
+         'true\n"list_dir_failed"\n'),
         ("non_text", 42, 'true\n"list_dir_failed"\n',
-         '1\nerror("list_dir_failed")\n'),
+         'true\n"list_dir_failed"\n'),
         # Dynamic runtime: owned cap now 4096 like Python-C; 65 succeed both.
-        ("cap65", str(big), f"false\n{big_json}\n", f"0\n{big_json}\n"),
+        ("cap65", str(big), f"false\n{big_json}\n", f"false\n{big_json}\n"),
         # Python-C cap 4096: 4097 entries fail closed, no truncation.
-        ("over_cap4097", str(huge), 'true\n"list_dir_failed"\n', '1\nerror("list_dir_failed")\n'),
+        ("over_cap4097", str(huge), 'true\n"list_dir_failed"\n', 'true\n"list_dir_failed"\n'),
     ]
     cc = c_backend.find_c_compiler()
     assert cc, "no system C compiler"

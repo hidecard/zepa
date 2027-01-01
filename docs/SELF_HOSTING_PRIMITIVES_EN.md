@@ -46,7 +46,8 @@ host returns an error value instead of throwing, so guest
 - Rust host: capability gates (environment / stdio / filesystem)
   and workspace confinement. Both C seeds: neither, same as
   `read_file` / `list_dir` / `process_run`.
-- Owned-C bools print `1`/`0` (bare-long representation).
+- Owned-C bools print `true`/`false` (tagged values, matching
+  the Python backend and seed VM).
 - `sha256_file` streams in Rust; both C backends read the whole
   file (same digest, different memory profile).
 - Publish capability table (`native/src/project.rs`) gained the

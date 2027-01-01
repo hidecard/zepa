@@ -62,15 +62,14 @@ MinGW link flag)။
 `bootstrap/contracts/CLI_SURFACE_GAPS.tsv` က နောက်ဆုံး row သုံးခု
 (`dev`, `web`, `db`) လျော့ပြီး gap row မကျန်တော့ဘူး။ ဒါက
 `self_hosted=true` ဖြစ်သွားတာ မဟုတ်ဘူး — batch 7 stdlib parity၊
-tagged values၊ Windows CI evidence နဲ့ batch 8 ship flip တွေ
-ကျန်သေးတယ်။
+Windows CI evidence နဲ့ batch 8 ship flip တွေ ကျန်သေးတယ်
+(tagged values က ဝင်ပြီးပြီ — SELF_HOSTING_TAGGED_VALUES_MM.md ကြည့်ပါ)။
 
 ## ကြေညာထားတဲ့ divergence တွေ
 
-- Bool/none/0 conflation (owned bare-long runtime): JSON `true` က
-  number `1` အဖြစ် ရောက်လာတယ်၊ `json(false)` က `0` render ဖြစ်တယ်၊
-  schema type `"bool"` က JSON boolean တွေနဲ့ match မဖြစ်နိုင်ဘူး။
-  Tagged-values design note က fix path ဖြစ်တယ်။
+- Bool/none/0 က ကွဲတယ် (tagged values): JSON `true` က bool အဖြစ်
+  ရောက်လာတယ်၊ `json(false)` က `false` render ဖြစ်တယ်၊ schema
+  type `"bool"` က JSON boolean တွေနဲ့ match ဖြစ်တယ်။
 - `db_open` က relative `.db`/`.sqlite`/`.sqlite3` path ပဲ လက်ခံတယ် —
   absolute project dir (သို့) `ZEPA_DATABASE_URL` က fail closed
   ဖြစ်တယ် (Rust က နှစ်ခုလုံး လက်ခံတယ်)။ ရှိပြီးသား database ပေါ်က

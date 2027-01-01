@@ -2228,10 +2228,10 @@ export fn vm_step(state, instruction):
 # vm_step builtins implemented here in Zepa. Socket IO delegates to
 # the batch6 http_* primitives (owned C + Python host; the Rust
 # evaluator has no http_* so web_serve under a Rust host fails
-# closed with unknown_call:http_listen). Declared divergences:
-# bool/none/0 conflation in the owned runtime makes JSON true
-# arrive as number 1 (schema type "bool" and json(false) cannot
-# round-trip until tagged values land); web_static has no
+# closed with unknown_call:http_listen). Tagged values in the
+# owned runtime keep bool/none/0 distinct, so JSON true arrives
+# as bool and schema type "bool" round-trips. Declared
+# divergences: web_static has no
 # workspace confinement or symlink-escape check (like read_file);
 # handler closure captures are ignored (handler name only);
 # request-id counter restarts per web_serve call; handler output

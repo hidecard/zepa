@@ -71,14 +71,16 @@ audited base:
 
 They compile through the seed frontend slice, but they are written
 for the Rust host value model where `none`/`false`/`0` are
-distinct. The owned C runtime uses bare longs (false/none/0 share
-0), so the native-compiled b1 parser misdiagnoses trivial source
+distinct. The owned C runtime used bare longs (false/none/0 shared
+0), so the native-compiled b1 parser misdiagnosed trivial source
 (`inconsistent dedent at line 1` for `say 1`, because
 `indentation_stack_find` returns 0 and `0 == none`) and `json()`
-renders false/none as 0, corrupting AST/typed-IR/driver
-artifacts. Verified locally in this batch. The real fix is tagged
-values in the owned runtime (batch 7/8 scope); until then
-driver/bootstrap artifacts are seed-frontend scope and labelled.
+rendered false/none as 0, corrupting AST/typed-IR/driver
+artifacts. Tagged values have since landed in the owned runtime
+(see SELF_HOSTING_TAGGED_VALUES_EN.md) and the native-compiled
+parser/typecheck/driver now match the seed VM semantically on the
+gate harness; driver/bootstrap artifacts here remain seed-frontend
+scope and labelled until that surface is rewired and re-gated.
 One rename landed anyway: b2 `diagnostic()` →
 `typecheck_diagnostic()` (it collided with the `diagnostic`
 builtin arity in the owned C backend).
@@ -87,7 +89,7 @@ builtin arity in the owned C backend).
 
 - LSP: capability trim above; diagnostics are seed syntax/style
   only (no type diagnostics); document version 0 is treated as
-  absent in publishDiagnostics (owned-C none/0 conflation);
+  absent in publishDiagnostics;
   symbols are top-level declarations only (no nested children).
 - `bootstrap ast` statement shapes and `typed-ir` nodes are not
   the canonical B0/Rust-reference artifacts.

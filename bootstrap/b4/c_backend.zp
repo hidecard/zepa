@@ -170,15 +170,15 @@ export fn c_backend_validation_contract():
 
 export fn c_backend_c_scalar(value):
     if value == none:
-        return "0"
+        return "ZEPA_NONE"
     if value == true:
-        return "1"
+        return "zepa_bool(1)"
     if value == false:
-        return "0"
+        return "zepa_bool(0)"
     let encoded = json(value)
     if starts_with(encoded, "\""):
         return "zepa_string_new(" + encoded + ")"
-    return encoded
+    return "zepa_number(" + encoded + ")"
 
 export fn c_backend_emittable_value_valid(value):
     let encoded = json(value)
@@ -188,12 +188,22 @@ export fn c_backend_emittable_value_valid(value):
         return true
     if starts_with(encoded, "[") or starts_with(encoded, "{") or contains(encoded, "\""):
         return false
-    # Owned values are bare longs: a non-integer numeric const
-    # (1.5, 1e3) cannot be represented and previously truncated
-    # silently via C conversion in zepa_push(1.5). Reject it
-    # (fail closed) until the tagged-value runtime port lands;
-    # the Python backend preserves float consts exactly.
+    # Owned values are tagged 64-bit words (4-bit tag, 60-bit
+    # payload): a non-integer numeric const (1.5, 1e3) cannot be
+    # represented yet (ZEPA_TAG_FLOAT is reserved) and an integer
+    # const outside the 60-bit payload range would truncate.
+    # Reject both (fail closed); the Python backend preserves
+    # float and big-integer consts exactly as text.
     if contains(encoded, ".") or contains(encoded, "e") or contains(encoded, "E"):
+        return false
+    # Text range check: the 60-bit bound itself does not fit the
+    # 32-bit integer arithmetic some hosts lower guest numbers to.
+    let digits = encoded
+    let limit = "576460752303423487"
+    if starts_with(encoded, "-"):
+        digits = substring(encoded, 1, len(encoded))
+        limit = "576460752303423488"
+    if len(digits) > 18 or (len(digits) == 18 and digits > limit):
         return false
     return true
 
@@ -209,7 +219,7 @@ export fn c_backend_emittable_instruction_valid(instruction):
 export fn c_backend_emit_header():
     # Dynamic runtime: emitted C heap-grows strings/lists/maps/
     # frames/handlers/closures/tasks/options/errors/modules/stack
-    # and string builders; see ZEPA_HANDLE_STRIDE comment in the
+    # and string builders; see the tagged-values comment in the
     # emitted header. One append per C line (was one 55-string list).
     let lines = ["#ifndef _POSIX_C_SOURCE"]
     lines = append(lines, "#define _POSIX_C_SOURCE 200809L")
@@ -235,155 +245,166 @@ export fn c_backend_emit_header():
     lines = append(lines, "#include <unistd.h>")
     lines = append(lines, "#endif")
     lines = append(lines, "")
-    lines = append(lines, "static void zepa_fail(const char *message); static int zepa_is_map(long handle); static long zepa_map_get(long handle, long key); static void zepa_map_set(long handle, long key, long value);")
-    lines = append(lines, "static int zepa_sort_compare(long left, long right);")
-    lines = append(lines, "/* Dynamic runtime (M5): every owned collection below is heap-grown")
+    lines = append(lines, "#include <stdint.h>")
+    lines = append(lines, "#include <inttypes.h>")
+    lines = append(lines, "typedef int64_t zepa_value;")
+    lines = append(lines, "/* Tagged values: every Zepa value is one 64-bit word; the low 4")
+    lines = append(lines, "   bits are the tag and the upper 60 bits are the payload (a signed")
+    lines = append(lines, "   number, a bool, or an index into the side tables below). none,")
+    lines = append(lines, "   false, 0, true and 1 are all distinct, and a number can never")
+    lines = append(lines, "   alias a string/list/map/option/error/closure/task/module")
+    lines = append(lines, "   handle. Numbers are 60-bit signed; consts outside that range")
+    lines = append(lines, "   are rejected at emission and arithmetic wraps modulo 2^60.")
+    lines = append(lines, "   ZEPA_TAG_FLOAT is reserved for a future float side table; float")
+    lines = append(lines, "   consts are still rejected. Collections below are heap-grown")
     lines = append(lines, "   (doubling realloc, never freed -- handles are never reused, so")
-    lines = append(lines, "   storage lives for the process lifetime, as the fixed arrays did).")
-    lines = append(lines, "   Handles are tagged ranges spaced 2^28 apart so lists/maps/etc. can")
-    lines = append(lines, "   grow far past the old 1000-spaced bases without colliding with the")
-    lines = append(lines, "   next type; the stride also fits a 32-bit long (Windows). Plain")
-    lines = append(lines, "   integers inside a live handle range still alias that handle -- the")
-    lines = append(lines, "   pre-existing bare-long representation limit, now starting at")
-    lines = append(lines, "   268435456 instead of 1. Per-type ceiling is the stride itself")
-    lines = append(lines, "   (268435455 live handles), reported as handle-space exhaustion. */")
-    lines = append(lines, "#define ZEPA_HANDLE_STRIDE 268435456L")
-    lines = append(lines, "#define ZEPA_STRING_BASE (-ZEPA_HANDLE_STRIDE)")
-    lines = append(lines, "#define ZEPA_LIST_BASE (ZEPA_HANDLE_STRIDE)")
-    lines = append(lines, "#define ZEPA_MAP_BASE (2L * ZEPA_HANDLE_STRIDE)")
-    lines = append(lines, "#define ZEPA_OPTION_BASE (3L * ZEPA_HANDLE_STRIDE)")
-    lines = append(lines, "#define ZEPA_ERROR_BASE (4L * ZEPA_HANDLE_STRIDE)")
-    lines = append(lines, "#define ZEPA_CLOSURE_BASE (5L * ZEPA_HANDLE_STRIDE)")
-    lines = append(lines, "#define ZEPA_TASK_BASE (6L * ZEPA_HANDLE_STRIDE)")
-    lines = append(lines, "#define ZEPA_MODULE_BASE (7L * ZEPA_HANDLE_STRIDE)")
-    lines = append(lines, "#define ZEPA_DB_BASE (-2L * ZEPA_HANDLE_STRIDE)")
+    lines = append(lines, "   storage lives for the process lifetime). Per-type ceiling is")
+    lines = append(lines, "   536870911 live handles, reported as handle-space exhaustion. */")
+    lines = append(lines, "enum { ZEPA_TAG_NUMBER = 0, ZEPA_TAG_NONE = 1, ZEPA_TAG_BOOL = 2, ZEPA_TAG_STRING = 3, ZEPA_TAG_LIST = 4, ZEPA_TAG_MAP = 5, ZEPA_TAG_OPTION = 6, ZEPA_TAG_ERROR = 7, ZEPA_TAG_CLOSURE = 8, ZEPA_TAG_TASK = 9, ZEPA_TAG_MODULE = 10, ZEPA_TAG_FLOAT = 11 };")
+    lines = append(lines, "#define ZEPA_NONE ((zepa_value)ZEPA_TAG_NONE)")
+    lines = append(lines, "#define ZEPA_FALSE ((zepa_value)ZEPA_TAG_BOOL)")
+    lines = append(lines, "#define ZEPA_TRUE ((zepa_value)((1 << 4) | ZEPA_TAG_BOOL))")
+    lines = append(lines, "static zepa_value zepa_make(int tag, int64_t payload) { return (zepa_value)(((uint64_t)payload << 4) | (uint64_t)tag); }")
+    lines = append(lines, "static int zepa_tag(zepa_value value) { return (int)((uint64_t)value & 15u); }")
+    lines = append(lines, "static int64_t zepa_payload(zepa_value value) { uint64_t u = (uint64_t)value >> 4; return (int64_t)(u ^ 0x800000000000000ULL) - (int64_t)0x800000000000000ULL; }")
+    lines = append(lines, "static zepa_value zepa_bool(int value) { return value ? ZEPA_TRUE : ZEPA_FALSE; }")
+    lines = append(lines, "static zepa_value zepa_number(int64_t value) { if (value > 576460752303423487LL || value < -576460752303423488LL) { fprintf(stderr, \"number out of range\\n\"); exit(1); } return zepa_make(ZEPA_TAG_NUMBER, value); }")
+    lines = append(lines, "static int zepa_is_number(zepa_value value) { return zepa_tag(value) == ZEPA_TAG_NUMBER; }")
+    lines = append(lines, "static int zepa_is_bool(zepa_value value) { return zepa_tag(value) == ZEPA_TAG_BOOL; }")
+    lines = append(lines, "static void zepa_fail(const char *message);")
+    lines = append(lines, "static int64_t zepa_as_number(zepa_value value, const char *message) { if (!zepa_is_number(value)) zepa_fail(message); return zepa_payload(value); }")
+    lines = append(lines, "static int zepa_truthy(zepa_value value);")
+    lines = append(lines, "static int zepa_is_string(zepa_value value); static int zepa_is_list(zepa_value handle); static int zepa_is_map(zepa_value handle); static int zepa_is_object(zepa_value handle); static int zepa_is_option(zepa_value handle); static int zepa_is_error(zepa_value handle); static int zepa_is_task(zepa_value handle);")
+    lines = append(lines, "static const char *zepa_string_get(zepa_value handle); static int zepa_list_index(zepa_value handle); static int zepa_map_index(zepa_value handle); static int zepa_map_find(zepa_value handle, zepa_value key); static int zepa_option_index(zepa_value handle); static int zepa_error_index(zepa_value handle);")
+    lines = append(lines, "static zepa_value zepa_map_get(zepa_value handle, zepa_value key); static void zepa_map_set(zepa_value handle, zepa_value key, zepa_value value);")
+    lines = append(lines, "static int zepa_sort_compare(zepa_value left, zepa_value right);")
+    lines = append(lines, "static zepa_value **zepa_lists; static int *zepa_list_lengths; static zepa_value **zepa_map_keys; static zepa_value **zepa_map_values; static zepa_value *zepa_map_class; static int *zepa_map_lengths; static zepa_value *zepa_options; static int *zepa_option_some; static zepa_value *zepa_errors;")
     lines = append(lines, "static void *zepa_xrealloc(void *ptr, size_t bytes) { void *grown = realloc(ptr, bytes); if (grown == NULL && bytes != 0) { fprintf(stderr, \"out of memory\\n\"); exit(1); } return grown; }")
     lines = append(lines, "static int zepa_next_cap(int cap, int need) { int next = cap ? cap : 16; while (next < need) { if (next > 536870911) { fprintf(stderr, \"runtime capacity exceeded\\n\"); exit(1); } next *= 2; } return next; }")
     lines = append(lines, "static char *zepa_strdup_len(const char *text, size_t len) { char *copy = (char *)zepa_xrealloc(NULL, len + 1); memcpy(copy, text, len); copy[len] = 0; return copy; }")
     lines = append(lines, "typedef struct { char *data; size_t len; size_t cap; } zepa_buf;")
     lines = append(lines, "static void zepa_buf_add_len(zepa_buf *buf, const char *text, size_t len) { if (buf->len + len + 1 > buf->cap) { size_t next = buf->cap ? buf->cap : 64; while (next < buf->len + len + 1) next *= 2; buf->data = (char *)zepa_xrealloc(buf->data, next); buf->cap = next; } memcpy(buf->data + buf->len, text, len); buf->len += len; buf->data[buf->len] = 0; }")
     lines = append(lines, "static void zepa_buf_add(zepa_buf *buf, const char *text) { zepa_buf_add_len(buf, text, strlen(text)); }")
-    lines = append(lines, "static long zepa_string_new_len(const char *text, size_t len);")
-    lines = append(lines, "static long *zepa_stack = NULL; static int zepa_stack_cap = 0;")
+    lines = append(lines, "static zepa_value zepa_string_new_len(const char *text, size_t len);")
+    lines = append(lines, "static zepa_value *zepa_stack = NULL; static int zepa_stack_cap = 0;")
     lines = append(lines, "static int zepa_sp = 0;")
     lines = append(lines, "static char **zepa_strings = NULL; static int zepa_string_cap = 0;")
     lines = append(lines, "static int zepa_string_count = 0;")
-    lines = append(lines, "static long **zepa_lists = NULL; static int *zepa_list_caps = NULL; static int zepa_list_cap = 0;")
+    lines = append(lines, "static zepa_value **zepa_lists = NULL; static int *zepa_list_caps = NULL; static int zepa_list_cap = 0;")
     lines = append(lines, "static int *zepa_list_lengths = NULL;")
     lines = append(lines, "static int zepa_list_count = 0;")
-    lines = append(lines, "static long **zepa_map_keys = NULL; static int *zepa_map_caps = NULL; static int zepa_map_cap = 0;")
-    lines = append(lines, "static long **zepa_map_values = NULL; static long *zepa_map_class = NULL;")
+    lines = append(lines, "static zepa_value **zepa_map_keys = NULL; static int *zepa_map_caps = NULL; static int zepa_map_cap = 0;")
+    lines = append(lines, "static zepa_value **zepa_map_values = NULL; static zepa_value *zepa_map_class = NULL;")
     lines = append(lines, "static int *zepa_map_lengths = NULL;")
     lines = append(lines, "static int zepa_map_count = 0;")
-    lines = append(lines, "static long zepa_pop(void) { if (zepa_sp <= 0) { fprintf(stderr, \"stack underflow\\n\"); exit(1); } return zepa_stack[--zepa_sp]; }")
-    lines = append(lines, "static void zepa_push(long value) { if (zepa_sp >= zepa_stack_cap) { zepa_stack_cap = zepa_next_cap(zepa_stack_cap, zepa_sp + 1); zepa_stack = (long *)zepa_xrealloc(zepa_stack, (size_t)zepa_stack_cap * sizeof(long)); } zepa_stack[zepa_sp++] = value; }")
+    lines = append(lines, "static zepa_value zepa_pop(void) { if (zepa_sp <= 0) { fprintf(stderr, \"stack underflow\\n\"); exit(1); } return zepa_stack[--zepa_sp]; }")
+    lines = append(lines, "static void zepa_push(zepa_value value) { if (zepa_sp >= zepa_stack_cap) { zepa_stack_cap = zepa_next_cap(zepa_stack_cap, zepa_sp + 1); zepa_stack = (zepa_value *)zepa_xrealloc(zepa_stack, (size_t)zepa_stack_cap * sizeof(zepa_value)); } zepa_stack[zepa_sp++] = value; }")
     lines = append(lines, "static void zepa_strings_ensure(int need) { if (need <= zepa_string_cap) return; int next = zepa_next_cap(zepa_string_cap, need); zepa_strings = (char **)zepa_xrealloc(zepa_strings, (size_t)next * sizeof(char *)); zepa_string_cap = next; }")
-    lines = append(lines, "static void zepa_lists_ensure(int need) { if (need <= zepa_list_cap) return; int next = zepa_next_cap(zepa_list_cap, need); int i; zepa_lists = (long **)zepa_xrealloc(zepa_lists, (size_t)next * sizeof(long *)); zepa_list_lengths = (int *)zepa_xrealloc(zepa_list_lengths, (size_t)next * sizeof(int)); zepa_list_caps = (int *)zepa_xrealloc(zepa_list_caps, (size_t)next * sizeof(int)); for (i = zepa_list_cap; i < next; ++i) { zepa_lists[i] = NULL; zepa_list_lengths[i] = 0; zepa_list_caps[i] = 0; } zepa_list_cap = next; }")
-    lines = append(lines, "static void zepa_maps_ensure(int need) { if (need <= zepa_map_cap) return; int next = zepa_next_cap(zepa_map_cap, need); int i; zepa_map_keys = (long **)zepa_xrealloc(zepa_map_keys, (size_t)next * sizeof(long *)); zepa_map_values = (long **)zepa_xrealloc(zepa_map_values, (size_t)next * sizeof(long *)); zepa_map_lengths = (int *)zepa_xrealloc(zepa_map_lengths, (size_t)next * sizeof(int)); zepa_map_caps = (int *)zepa_xrealloc(zepa_map_caps, (size_t)next * sizeof(int)); zepa_map_class = (long *)zepa_xrealloc(zepa_map_class, (size_t)next * sizeof(long)); for (i = zepa_map_cap; i < next; ++i) { zepa_map_keys[i] = NULL; zepa_map_values[i] = NULL; zepa_map_lengths[i] = 0; zepa_map_caps[i] = 0; zepa_map_class[i] = 0; } zepa_map_cap = next; }")
-    lines = append(lines, "static void zepa_list_items_ensure(int list, int need) { if (need <= zepa_list_caps[list]) return; int next = zepa_next_cap(zepa_list_caps[list], need); zepa_lists[list] = (long *)zepa_xrealloc(zepa_lists[list], (size_t)next * sizeof(long)); zepa_list_caps[list] = next; }")
-    lines = append(lines, "static void zepa_map_entries_ensure(int map, int need) { if (need <= zepa_map_caps[map]) return; int next = zepa_next_cap(zepa_map_caps[map], need); zepa_map_keys[map] = (long *)zepa_xrealloc(zepa_map_keys[map], (size_t)next * sizeof(long)); zepa_map_values[map] = (long *)zepa_xrealloc(zepa_map_values[map], (size_t)next * sizeof(long)); zepa_map_caps[map] = next; }")
-    lines = append(lines, "static long zepa_string_new_len(const char *text, size_t len) { if (zepa_string_count >= ZEPA_HANDLE_STRIDE - 1) { fprintf(stderr, \"string handle space exhausted\\n\"); exit(1); } zepa_strings_ensure(zepa_string_count + 1); zepa_strings[zepa_string_count] = zepa_strdup_len(text, len); zepa_string_count += 1; return ZEPA_STRING_BASE - (zepa_string_count - 1); }")
-    lines = append(lines, "static long zepa_string_new(const char *text) { return zepa_string_new_len(text, strlen(text)); }")
-    lines = append(lines, "static long zepa_buf_finish(zepa_buf *buf) { long handle = zepa_string_new_len(buf->data ? buf->data : \"\", buf->len); free(buf->data); buf->data = NULL; buf->len = 0; buf->cap = 0; return handle; }")
-    lines = append(lines, "static int zepa_string_index(long handle) { if (handle > ZEPA_STRING_BASE || ZEPA_STRING_BASE - handle >= zepa_string_count) { fprintf(stderr, \"string handle invalid\\n\"); exit(1); } return (int)(ZEPA_STRING_BASE - handle); }")
-    lines = append(lines, "static const char *zepa_string_get(long handle) { return zepa_strings[zepa_string_index(handle)]; }")
-    lines = append(lines, "static int zepa_is_string(long value) { return value <= ZEPA_STRING_BASE && ZEPA_STRING_BASE - value < zepa_string_count; }")
-    lines = append(lines, "static int zepa_value_equal(long left, long right) { if (zepa_is_string(left) && zepa_is_string(right)) return strcmp(zepa_string_get(left), zepa_string_get(right)) == 0; return left == right; }")
-    lines = append(lines, "static long zepa_list_new(void) { if (zepa_list_count >= ZEPA_HANDLE_STRIDE - 1) { fprintf(stderr, \"list handle space exhausted\\n\"); exit(1); } zepa_lists_ensure(zepa_list_count + 1); zepa_list_lengths[zepa_list_count] = 0; zepa_list_count += 1; return ZEPA_LIST_BASE + (zepa_list_count - 1); }")
-    lines = append(lines, "static int zepa_list_index(long handle) { if (handle < ZEPA_LIST_BASE || handle - ZEPA_LIST_BASE >= zepa_list_count) { fprintf(stderr, \"list handle invalid\\n\"); exit(1); } return (int)(handle - ZEPA_LIST_BASE); }")
-    lines = append(lines, "static long zepa_list_len(long handle) { return zepa_list_lengths[zepa_list_index(handle)]; }")
-    lines = append(lines, "static int zepa_is_list(long handle) { return handle >= ZEPA_LIST_BASE && handle - ZEPA_LIST_BASE < zepa_list_count; }")
-    lines = append(lines, "static long zepa_list_get(long handle, long index) { if (zepa_is_map(handle)) return zepa_map_get(handle, index); if (!zepa_is_list(handle)) zepa_fail(\"list_get_non_list\"); int list = zepa_list_index(handle); if (index < 0 || index >= zepa_list_lengths[list]) zepa_fail(\"list index out of range\"); return zepa_lists[list][index]; } /* seed lowering emits list_get for map indexing too */")
-    lines = append(lines, "static void zepa_list_set(long handle, long index, long value) { if (zepa_is_map(handle)) { zepa_map_set(handle, index, value); return; } int list = zepa_list_index(handle); if (index < 0 || index > 536870910L) zepa_fail(\"list index out of range\"); zepa_list_items_ensure(list, (int)(index + 1)); if (index >= zepa_list_lengths[list]) { long gap; for (gap = zepa_list_lengths[list]; gap < index; ++gap) zepa_lists[list][gap] = 0; zepa_list_lengths[list] = (int)(index + 1); } zepa_lists[list][index] = value; }")
-    lines = append(lines, "static void zepa_list_append(long handle, long value) { int list = zepa_list_index(handle); zepa_list_items_ensure(list, zepa_list_lengths[list] + 1); zepa_lists[list][zepa_list_lengths[list]++] = value; }")
-    lines = append(lines, "static long zepa_map_new(void) { if (zepa_map_count >= ZEPA_HANDLE_STRIDE - 1) { fprintf(stderr, \"map handle space exhausted\\n\"); exit(1); } zepa_maps_ensure(zepa_map_count + 1); zepa_map_lengths[zepa_map_count] = 0; zepa_map_class[zepa_map_count] = 0; zepa_map_count += 1; return ZEPA_MAP_BASE + (zepa_map_count - 1); }")
-    lines = append(lines, "static int zepa_is_map(long handle) { return handle >= ZEPA_MAP_BASE && handle - ZEPA_MAP_BASE < zepa_map_count; }")
-    lines = append(lines, "static int zepa_map_index(long handle) { if (!zepa_is_map(handle)) { fprintf(stderr, \"map handle invalid\\n\"); exit(1); } return (int)(handle - ZEPA_MAP_BASE); }")
-    lines = append(lines, "static int zepa_map_find(long handle, long key) { int map = zepa_map_index(handle); int i; for (i = 0; i < zepa_map_lengths[map]; ++i) if (zepa_value_equal(zepa_map_keys[map][i], key)) return i; return -1; }")
-    lines = append(lines, "static void zepa_map_set(long handle, long key, long value) { int map = zepa_map_index(handle); int found = zepa_map_find(handle, key); if (found >= 0) { zepa_map_values[map][found] = value; return; } zepa_map_entries_ensure(map, zepa_map_lengths[map] + 1); found = zepa_map_lengths[map]++; zepa_map_keys[map][found] = key; zepa_map_values[map][found] = value; }")
-    lines = append(lines, "static long zepa_map_get(long handle, long key) { int map = zepa_map_index(handle); int found = zepa_map_find(handle, key); return found < 0 ? 0 : zepa_map_values[map][found]; }")
-    lines = append(lines, "static long zepa_map_has_key(long handle, long key) { if (!zepa_is_map(handle)) zepa_fail(\"has_key expects a map\"); return zepa_map_find(handle, key) >= 0; }")
-    lines = append(lines, "static long zepa_map_keys_list(long handle) { if (!zepa_is_map(handle)) zepa_fail(\"keys expects a map\"); int map = zepa_map_index(handle); int i; long list = zepa_list_new(); for (i = 0; i < zepa_map_lengths[map]; ++i) zepa_list_append(list, zepa_map_keys[map][i]); int out = zepa_list_index(list); for (i = 1; i < zepa_list_lengths[out]; ++i) { long item = zepa_lists[out][i]; int j = i - 1; while (j >= 0 && zepa_sort_compare(zepa_lists[out][j], item) > 0) { zepa_lists[out][j + 1] = zepa_lists[out][j]; j--; } zepa_lists[out][j + 1] = item; } return list; }")
-    lines = append(lines, "static long zepa_map_values_list(long handle) { if (!zepa_is_map(handle)) zepa_fail(\"values expects a map\"); long keys = zepa_map_keys_list(handle); int key_list = zepa_list_index(keys); int i; long list = zepa_list_new(); for (i = 0; i < zepa_list_lengths[key_list]; ++i) zepa_list_append(list, zepa_map_get(handle, zepa_lists[key_list][i])); return list; }")
+    lines = append(lines, "static void zepa_lists_ensure(int need) { if (need <= zepa_list_cap) return; int next = zepa_next_cap(zepa_list_cap, need); int i; zepa_lists = (zepa_value **)zepa_xrealloc(zepa_lists, (size_t)next * sizeof(zepa_value *)); zepa_list_lengths = (int *)zepa_xrealloc(zepa_list_lengths, (size_t)next * sizeof(int)); zepa_list_caps = (int *)zepa_xrealloc(zepa_list_caps, (size_t)next * sizeof(int)); for (i = zepa_list_cap; i < next; ++i) { zepa_lists[i] = NULL; zepa_list_lengths[i] = 0; zepa_list_caps[i] = 0; } zepa_list_cap = next; }")
+    lines = append(lines, "static void zepa_maps_ensure(int need) { if (need <= zepa_map_cap) return; int next = zepa_next_cap(zepa_map_cap, need); int i; zepa_map_keys = (zepa_value **)zepa_xrealloc(zepa_map_keys, (size_t)next * sizeof(zepa_value *)); zepa_map_values = (zepa_value **)zepa_xrealloc(zepa_map_values, (size_t)next * sizeof(zepa_value *)); zepa_map_lengths = (int *)zepa_xrealloc(zepa_map_lengths, (size_t)next * sizeof(int)); zepa_map_caps = (int *)zepa_xrealloc(zepa_map_caps, (size_t)next * sizeof(int)); zepa_map_class = (zepa_value *)zepa_xrealloc(zepa_map_class, (size_t)next * sizeof(zepa_value)); for (i = zepa_map_cap; i < next; ++i) { zepa_map_keys[i] = NULL; zepa_map_values[i] = NULL; zepa_map_lengths[i] = 0; zepa_map_caps[i] = 0; zepa_map_class[i] = ZEPA_NONE; } zepa_map_cap = next; }")
+    lines = append(lines, "static void zepa_list_items_ensure(int list, int need) { if (need <= zepa_list_caps[list]) return; int next = zepa_next_cap(zepa_list_caps[list], need); zepa_lists[list] = (zepa_value *)zepa_xrealloc(zepa_lists[list], (size_t)next * sizeof(zepa_value)); zepa_list_caps[list] = next; }")
+    lines = append(lines, "static void zepa_map_entries_ensure(int map, int need) { if (need <= zepa_map_caps[map]) return; int next = zepa_next_cap(zepa_map_caps[map], need); zepa_map_keys[map] = (zepa_value *)zepa_xrealloc(zepa_map_keys[map], (size_t)next * sizeof(zepa_value)); zepa_map_values[map] = (zepa_value *)zepa_xrealloc(zepa_map_values[map], (size_t)next * sizeof(zepa_value)); zepa_map_caps[map] = next; }")
+    lines = append(lines, "static zepa_value zepa_string_new_len(const char *text, size_t len) { if (zepa_string_count >= 536870911) { fprintf(stderr, \"string handle space exhausted\\n\"); exit(1); } zepa_strings_ensure(zepa_string_count + 1); zepa_strings[zepa_string_count] = zepa_strdup_len(text, len); zepa_string_count += 1; return zepa_make(ZEPA_TAG_STRING, zepa_string_count - 1); }")
+    lines = append(lines, "static zepa_value zepa_string_new(const char *text) { return zepa_string_new_len(text, strlen(text)); }")
+    lines = append(lines, "static zepa_value zepa_buf_finish(zepa_buf *buf) { zepa_value handle = zepa_string_new_len(buf->data ? buf->data : \"\", buf->len); free(buf->data); buf->data = NULL; buf->len = 0; buf->cap = 0; return handle; }")
+    lines = append(lines, "static int zepa_string_index(zepa_value handle) { if (!zepa_is_string(handle)) { fprintf(stderr, \"string handle invalid\\n\"); exit(1); } return (int)zepa_payload(handle); }")
+    lines = append(lines, "static const char *zepa_string_get(zepa_value handle) { return zepa_strings[zepa_string_index(handle)]; }")
+    lines = append(lines, "static int zepa_is_string(zepa_value value) { return zepa_tag(value) == ZEPA_TAG_STRING && zepa_payload(value) >= 0 && zepa_payload(value) < zepa_string_count; }")
+    lines = append(lines, "static int zepa_value_equal(zepa_value left, zepa_value right);")
+    lines = append(lines, "static zepa_value zepa_list_new(void) { if (zepa_list_count >= 536870911) { fprintf(stderr, \"list handle space exhausted\\n\"); exit(1); } zepa_lists_ensure(zepa_list_count + 1); zepa_list_lengths[zepa_list_count] = 0; zepa_list_count += 1; return zepa_make(ZEPA_TAG_LIST, zepa_list_count - 1); }")
+    lines = append(lines, "static int zepa_list_index(zepa_value handle) { if (!zepa_is_list(handle)) { fprintf(stderr, \"list handle invalid\\n\"); exit(1); } return (int)zepa_payload(handle); }")
+    lines = append(lines, "static zepa_value zepa_list_len(zepa_value handle) { return zepa_number(zepa_list_lengths[zepa_list_index(handle)]); }")
+    lines = append(lines, "static int zepa_is_list(zepa_value handle) { return zepa_tag(handle) == ZEPA_TAG_LIST && zepa_payload(handle) >= 0 && zepa_payload(handle) < zepa_list_count; }")
+    lines = append(lines, "static zepa_value zepa_list_get(zepa_value handle, zepa_value index_value) { if (zepa_is_map(handle)) return zepa_map_get(handle, index_value); if (!zepa_is_list(handle)) zepa_fail(\"list_get_non_list\"); int list = zepa_list_index(handle); int64_t index = zepa_as_number(index_value, \"list index must be a number\"); if (index < 0 || index >= zepa_list_lengths[list]) zepa_fail(\"list index out of range\"); return zepa_lists[list][index]; } /* seed lowering emits list_get for map indexing too */")
+    lines = append(lines, "static void zepa_list_set(zepa_value handle, zepa_value index_value, zepa_value value) { if (zepa_is_map(handle)) { zepa_map_set(handle, index_value, value); return; } int list = zepa_list_index(handle); int64_t index = zepa_as_number(index_value, \"list index must be a number\"); if (index < 0 || index > 536870910LL) zepa_fail(\"list index out of range\"); zepa_list_items_ensure(list, (int)(index + 1)); if (index >= zepa_list_lengths[list]) { int64_t gap; for (gap = zepa_list_lengths[list]; gap < index; ++gap) zepa_lists[list][gap] = ZEPA_NONE; zepa_list_lengths[list] = (int)(index + 1); } zepa_lists[list][index] = value; }")
+    lines = append(lines, "static void zepa_list_append(zepa_value handle, zepa_value value) { int list = zepa_list_index(handle); zepa_list_items_ensure(list, zepa_list_lengths[list] + 1); zepa_lists[list][zepa_list_lengths[list]++] = value; }")
+    lines = append(lines, "static zepa_value zepa_map_new(void) { if (zepa_map_count >= 536870911) { fprintf(stderr, \"map handle space exhausted\\n\"); exit(1); } zepa_maps_ensure(zepa_map_count + 1); zepa_map_lengths[zepa_map_count] = 0; zepa_map_class[zepa_map_count] = ZEPA_NONE; zepa_map_count += 1; return zepa_make(ZEPA_TAG_MAP, zepa_map_count - 1); }")
+    lines = append(lines, "static int zepa_is_map(zepa_value handle) { return zepa_tag(handle) == ZEPA_TAG_MAP && zepa_payload(handle) >= 0 && zepa_payload(handle) < zepa_map_count; }")
+    lines = append(lines, "static int zepa_map_index(zepa_value handle) { if (!zepa_is_map(handle)) { fprintf(stderr, \"map handle invalid\\n\"); exit(1); } return (int)zepa_payload(handle); }")
+    lines = append(lines, "static int zepa_map_find(zepa_value handle, zepa_value key) { int map = zepa_map_index(handle); int i; for (i = 0; i < zepa_map_lengths[map]; ++i) if (zepa_value_equal(zepa_map_keys[map][i], key)) return i; return -1; }")
+    lines = append(lines, "static void zepa_map_set(zepa_value handle, zepa_value key, zepa_value value) { int map = zepa_map_index(handle); int found = zepa_map_find(handle, key); if (found >= 0) { zepa_map_values[map][found] = value; return; } zepa_map_entries_ensure(map, zepa_map_lengths[map] + 1); found = zepa_map_lengths[map]++; zepa_map_keys[map][found] = key; zepa_map_values[map][found] = value; }")
+    lines = append(lines, "static zepa_value zepa_map_get(zepa_value handle, zepa_value key) { int map = zepa_map_index(handle); int found = zepa_map_find(handle, key); return found < 0 ? ZEPA_NONE : zepa_map_values[map][found]; }")
+    lines = append(lines, "static zepa_value zepa_map_has_key(zepa_value handle, zepa_value key) { if (!zepa_is_map(handle)) zepa_fail(\"has_key expects a map\"); return zepa_bool(zepa_map_find(handle, key) >= 0); }")
+    lines = append(lines, "static zepa_value zepa_map_keys_list(zepa_value handle) { if (!zepa_is_map(handle)) zepa_fail(\"keys expects a map\"); int map = zepa_map_index(handle); int i; zepa_value list = zepa_list_new(); for (i = 0; i < zepa_map_lengths[map]; ++i) zepa_list_append(list, zepa_map_keys[map][i]); int out = zepa_list_index(list); for (i = 1; i < zepa_list_lengths[out]; ++i) { zepa_value item = zepa_lists[out][i]; int j = i - 1; while (j >= 0 && zepa_sort_compare(zepa_lists[out][j], item) > 0) { zepa_lists[out][j + 1] = zepa_lists[out][j]; j--; } zepa_lists[out][j + 1] = item; } return list; }")
+    lines = append(lines, "static zepa_value zepa_map_values_list(zepa_value handle) { if (!zepa_is_map(handle)) zepa_fail(\"values expects a map\"); zepa_value keys = zepa_map_keys_list(handle); int key_list = zepa_list_index(keys); int i; zepa_value list = zepa_list_new(); for (i = 0; i < zepa_list_lengths[key_list]; ++i) zepa_list_append(list, zepa_map_get(handle, zepa_lists[key_list][i])); return list; }")
     lines = append(lines, "")
-    lines = append(lines, "static long zepa_string_concat(long left, long right) { if (!zepa_is_string(left) || !zepa_is_string(right)) zepa_fail(\"string concat requires strings\"); zepa_buf buf = {NULL, 0, 0}; zepa_buf_add(&buf, zepa_string_get(left)); zepa_buf_add(&buf, zepa_string_get(right)); return zepa_buf_finish(&buf); }")
+    lines = append(lines, "static zepa_value zepa_string_concat(zepa_value left, zepa_value right) { if (!zepa_is_string(left) || !zepa_is_string(right)) zepa_fail(\"string concat requires strings\"); zepa_buf buf = {NULL, 0, 0}; zepa_buf_add(&buf, zepa_string_get(left)); zepa_buf_add(&buf, zepa_string_get(right)); return zepa_buf_finish(&buf); }")
     # Class instances (M5): a map handle whose zepa_map_class slot
     # semantics like lists/maps in this backend; the seed VM copies
     # objects on field_store, so aliasing diverges exactly as it
     # already does for collections here.
-    lines = append(lines, "static long zepa_object_new(long class_name) { long handle = zepa_map_new(); zepa_map_class[zepa_map_index(handle)] = class_name; return handle; }")
-    lines = append(lines, "static int zepa_is_object(long handle) { return zepa_is_map(handle) && zepa_map_class[zepa_map_index(handle)] != 0; }")
-    lines = append(lines, "static const char *zepa_object_class_name(long handle) { return zepa_is_object(handle) ? zepa_string_get(zepa_map_class[zepa_map_index(handle)]) : \"\"; }")
-    lines = append(lines, "static long zepa_field_get(long handle, const char *field) { if (!zepa_is_object(handle)) zepa_fail(\"not_object\"); int map = zepa_map_index(handle); int i; for (i = 0; i < zepa_map_lengths[map]; ++i) { long key = zepa_map_keys[map][i]; if (zepa_is_string(key) && strcmp(zepa_string_get(key), field) == 0) return zepa_map_values[map][i]; } { char buffer[256]; snprintf(buffer, sizeof(buffer), \"unknown_field:%s\", field); zepa_fail(buffer); } return 0; }")
-    lines = append(lines, "static void zepa_field_set(long handle, const char *field, long value) { if (!zepa_is_object(handle)) zepa_fail(\"not_object\"); zepa_map_set(handle, zepa_string_new(field), value); }")
-    lines = append(lines, "static long zepa_field_child_or_dynamic(long handle, const char *field) { if (!zepa_is_object(handle)) zepa_fail(\"not_object\"); int map = zepa_map_index(handle); int i; for (i = 0; i < zepa_map_lengths[map]; ++i) { long key = zepa_map_keys[map][i]; if (zepa_is_string(key) && strcmp(zepa_string_get(key), field) == 0) return zepa_map_values[map][i]; } { long child = zepa_object_new(zepa_string_new(\"Dynamic\")); zepa_field_set(handle, field, child); return child; } }")
-    lines = append(lines, "static long zepa_add(long left, long right) { if (zepa_is_string(left) || zepa_is_string(right)) return zepa_string_concat(left, right); return left + right; }")
-    lines = append(lines, "static long zepa_str_value(long value) { char buffer[256]; if (zepa_is_string(value)) return value; snprintf(buffer, sizeof(buffer), \"%ld\", value); return zepa_string_new(buffer); }")
-    lines = append(lines, "static long zepa_int_value(long value) { if (zepa_is_string(value)) return atol(zepa_string_get(value)); return value; }")
-    lines = append(lines, "static long zepa_list_join(long handle, long sep) { zepa_buf buf = {NULL, 0, 0}; int list = zepa_list_index(handle); int i; for (i = 0; i < zepa_list_lengths[list]; ++i) { long item = zepa_str_value(zepa_lists[list][i]); if (i > 0) zepa_buf_add(&buf, zepa_string_get(sep)); zepa_buf_add(&buf, zepa_string_get(item)); } return zepa_buf_finish(&buf); }")
-    lines = append(lines, "static long zepa_less(long left, long right) { if (zepa_is_string(left) && zepa_is_string(right)) return strcmp(zepa_string_get(left), zepa_string_get(right)) < 0; if (zepa_is_string(left) || zepa_is_string(right)) zepa_fail(\"comparison requires matching values\"); return left < right; }")
-    lines = append(lines, "static long zepa_less_equal(long left, long right) { if (zepa_is_string(left) && zepa_is_string(right)) return strcmp(zepa_string_get(left), zepa_string_get(right)) <= 0; if (zepa_is_string(left) || zepa_is_string(right)) zepa_fail(\"comparison requires matching values\"); return left <= right; }")
-    lines = append(lines, "static long zepa_greater(long left, long right) { if (zepa_is_string(left) && zepa_is_string(right)) return strcmp(zepa_string_get(left), zepa_string_get(right)) > 0; if (zepa_is_string(left) || zepa_is_string(right)) zepa_fail(\"comparison requires matching values\"); return left > right; }")
-    lines = append(lines, "static long zepa_greater_equal(long left, long right) { if (zepa_is_string(left) && zepa_is_string(right)) return strcmp(zepa_string_get(left), zepa_string_get(right)) >= 0; if (zepa_is_string(left) || zepa_is_string(right)) zepa_fail(\"comparison requires matching values\"); return left >= right; }")
-    lines = append(lines, "static long zepa_index(long handle, long index) { if (zepa_is_map(handle)) return zepa_map_get(handle, index); return zepa_list_get(handle, index); }")
-    lines = append(lines, "static long zepa_contains(long handle, long needle) { if (!zepa_is_string(handle) && !zepa_is_map(handle) && !zepa_is_list(handle)) zepa_fail(\"contains_non_container\"); if (zepa_is_string(handle)) return zepa_is_string(needle) && strstr(zepa_string_get(handle), zepa_string_get(needle)) != NULL; if (zepa_is_map(handle)) return zepa_map_has_key(handle, needle); { int list = zepa_list_index(handle); int index; for (index = 0; index < zepa_list_lengths[list]; ++index) if (zepa_value_equal(zepa_lists[list][index], needle)) return 1; return 0; } }")
-    lines = append(lines, "static long zepa_value_len(long handle) { if (zepa_is_string(handle)) { const unsigned char *p = (const unsigned char *)zepa_string_get(handle); long chars = 0; while (*p != 0) { if ((*p & 0xC0) != 0x80) chars++; p++; } return chars; } if (zepa_is_map(handle)) return zepa_map_lengths[zepa_map_index(handle)]; return zepa_list_len(handle); }")
-    lines = append(lines, "static long *zepa_options = NULL; static int *zepa_option_some = NULL; static int zepa_option_count = 0; static int zepa_option_cap = 0;")
-    lines = append(lines, "static int zepa_is_option(long handle) { return handle >= ZEPA_OPTION_BASE && handle - ZEPA_OPTION_BASE < zepa_option_count; }")
-    lines = append(lines, "static int zepa_option_index(long handle) { if (!zepa_is_option(handle)) { fprintf(stderr, \"option handle invalid\\n\"); exit(1); } return (int)(handle - ZEPA_OPTION_BASE); }")
-    lines = append(lines, "static long zepa_option_new(long value, int some) { if (zepa_option_count >= ZEPA_HANDLE_STRIDE - 1) { fprintf(stderr, \"option handle space exhausted\\n\"); exit(1); } if (zepa_option_count >= zepa_option_cap) { zepa_option_cap = zepa_next_cap(zepa_option_cap, zepa_option_count + 1); zepa_options = (long *)zepa_xrealloc(zepa_options, (size_t)zepa_option_cap * sizeof(long)); zepa_option_some = (int *)zepa_xrealloc(zepa_option_some, (size_t)zepa_option_cap * sizeof(int)); } zepa_options[zepa_option_count] = value; zepa_option_some[zepa_option_count] = some; zepa_option_count += 1; return ZEPA_OPTION_BASE + (zepa_option_count - 1); }")
-    lines = append(lines, "static long *zepa_errors = NULL; static int zepa_error_count = 0; static int zepa_error_cap = 0;")
-    lines = append(lines, "static int zepa_is_error(long handle) { return handle >= ZEPA_ERROR_BASE && handle - ZEPA_ERROR_BASE < zepa_error_count; }")
-    lines = append(lines, "static int zepa_error_index(long handle) { if (!zepa_is_error(handle)) { fprintf(stderr, \"error handle invalid\\n\"); exit(1); } return (int)(handle - ZEPA_ERROR_BASE); }")
-    lines = append(lines, "static long zepa_error_new(long message) { if (zepa_error_count >= ZEPA_HANDLE_STRIDE - 1) { fprintf(stderr, \"error handle space exhausted\\n\"); exit(1); } if (zepa_error_count >= zepa_error_cap) { zepa_error_cap = zepa_next_cap(zepa_error_cap, zepa_error_count + 1); zepa_errors = (long *)zepa_xrealloc(zepa_errors, (size_t)zepa_error_cap * sizeof(long)); } zepa_errors[zepa_error_count] = message; zepa_error_count += 1; return ZEPA_ERROR_BASE + (zepa_error_count - 1); }")
-    lines = append(lines, "static int zepa_frame_depth = 0; static int zepa_return_target = 0; static int *zepa_return_labels = NULL; static char ***zepa_local_names = NULL; static long **zepa_local_values = NULL; static int *zepa_local_counts = NULL; static int *zepa_local_caps = NULL; static int zepa_frame_cap = 0;")
-    lines = append(lines, "static void zepa_frames_ensure(int need) { if (need <= zepa_frame_cap) return; int next = zepa_next_cap(zepa_frame_cap, need); int i; zepa_return_labels = (int *)zepa_xrealloc(zepa_return_labels, (size_t)next * sizeof(int)); zepa_local_names = (char ***)zepa_xrealloc(zepa_local_names, (size_t)next * sizeof(char **)); zepa_local_values = (long **)zepa_xrealloc(zepa_local_values, (size_t)next * sizeof(long *)); zepa_local_counts = (int *)zepa_xrealloc(zepa_local_counts, (size_t)next * sizeof(int)); zepa_local_caps = (int *)zepa_xrealloc(zepa_local_caps, (size_t)next * sizeof(int)); for (i = zepa_frame_cap; i < next; ++i) { zepa_return_labels[i] = 0; zepa_local_names[i] = NULL; zepa_local_values[i] = NULL; zepa_local_counts[i] = 0; zepa_local_caps[i] = 0; } zepa_frame_cap = next; }")
-    lines = append(lines, "static void zepa_store(const char *name, long value) { zepa_frames_ensure(zepa_frame_depth + 1); int frame = zepa_frame_depth; int i; for (i = 0; i < zepa_local_counts[frame]; ++i) if (strcmp(zepa_local_names[frame][i], name) == 0) { zepa_local_values[frame][i] = value; return; } if (zepa_local_counts[frame] >= zepa_local_caps[frame]) { int next = zepa_next_cap(zepa_local_caps[frame], zepa_local_counts[frame] + 1); zepa_local_names[frame] = (char **)zepa_xrealloc(zepa_local_names[frame], (size_t)next * sizeof(char *)); zepa_local_values[frame] = (long *)zepa_xrealloc(zepa_local_values[frame], (size_t)next * sizeof(long)); zepa_local_caps[frame] = next; } zepa_local_names[frame][zepa_local_counts[frame]] = zepa_strdup_len(name, strlen(name)); zepa_local_values[frame][zepa_local_counts[frame]++] = value; }")
-    lines = append(lines, "static long zepa_load(const char *name) { zepa_frames_ensure(zepa_frame_depth + 1); int i; for (i = zepa_local_counts[zepa_frame_depth] - 1; i >= 0; --i) if (strcmp(zepa_local_names[zepa_frame_depth][i], name) == 0) return zepa_local_values[zepa_frame_depth][i]; if (zepa_frame_depth != 0) for (i = zepa_local_counts[0] - 1; i >= 0; --i) if (strcmp(zepa_local_names[0][i], name) == 0) return zepa_local_values[0][i]; fprintf(stderr, \"unknown local: %s\\n\", name); exit(1); }")
+    lines = append(lines, "static zepa_value zepa_object_new(zepa_value class_name) { zepa_value handle = zepa_map_new(); zepa_map_class[zepa_map_index(handle)] = class_name; return handle; }")
+    lines = append(lines, "static int zepa_is_object(zepa_value handle) { return zepa_is_map(handle) && zepa_tag(zepa_map_class[zepa_map_index(handle)]) == ZEPA_TAG_STRING; }")
+    lines = append(lines, "static const char *zepa_object_class_name(zepa_value handle) { return zepa_is_object(handle) ? zepa_string_get(zepa_map_class[zepa_map_index(handle)]) : \"\"; }")
+    lines = append(lines, "static zepa_value zepa_field_get(zepa_value handle, const char *field) { if (!zepa_is_object(handle)) zepa_fail(\"not_object\"); int map = zepa_map_index(handle); int i; for (i = 0; i < zepa_map_lengths[map]; ++i) { zepa_value key = zepa_map_keys[map][i]; if (zepa_is_string(key) && strcmp(zepa_string_get(key), field) == 0) return zepa_map_values[map][i]; } { char buffer[256]; snprintf(buffer, sizeof(buffer), \"unknown_field:%s\", field); zepa_fail(buffer); } return ZEPA_NONE; }")
+    lines = append(lines, "static void zepa_field_set(zepa_value handle, const char *field, zepa_value value) { if (!zepa_is_object(handle)) zepa_fail(\"not_object\"); zepa_map_set(handle, zepa_string_new(field), value); }")
+    lines = append(lines, "static zepa_value zepa_field_child_or_dynamic(zepa_value handle, const char *field) { if (!zepa_is_object(handle)) zepa_fail(\"not_object\"); int map = zepa_map_index(handle); int i; for (i = 0; i < zepa_map_lengths[map]; ++i) { zepa_value key = zepa_map_keys[map][i]; if (zepa_is_string(key) && strcmp(zepa_string_get(key), field) == 0) return zepa_map_values[map][i]; } { zepa_value child = zepa_object_new(zepa_string_new(\"Dynamic\")); zepa_field_set(handle, field, child); return child; } }")
+    lines = append(lines, "static zepa_value zepa_add(zepa_value left, zepa_value right) { if (zepa_is_string(left) || zepa_is_string(right)) return zepa_string_concat(left, right); if (!zepa_is_number(left) || !zepa_is_number(right)) zepa_fail(\"arithmetic requires numbers\"); return (zepa_value)((uint64_t)left + (uint64_t)right); } static zepa_value zepa_subtract(zepa_value left, zepa_value right) { if (!zepa_is_number(left) || !zepa_is_number(right)) zepa_fail(\"arithmetic requires numbers\"); return (zepa_value)((uint64_t)left - (uint64_t)right); } static zepa_value zepa_multiply(zepa_value left, zepa_value right) { if (!zepa_is_number(left) || !zepa_is_number(right)) zepa_fail(\"arithmetic requires numbers\"); return (zepa_value)(((uint64_t)zepa_payload(left) * (uint64_t)zepa_payload(right)) << 4); } static zepa_value zepa_divide(zepa_value left, zepa_value right) { if (!zepa_is_number(left) || !zepa_is_number(right)) zepa_fail(\"arithmetic requires numbers\"); if (zepa_payload(right) == 0) zepa_fail(\"division by zero\"); return zepa_number(zepa_payload(left) / zepa_payload(right)); } static zepa_value zepa_remainder(zepa_value left, zepa_value right) { if (!zepa_is_number(left) || !zepa_is_number(right)) zepa_fail(\"arithmetic requires numbers\"); if (zepa_payload(right) == 0) zepa_fail(\"division by zero\"); return zepa_number(zepa_payload(left) % zepa_payload(right)); }")
+    lines = append(lines, "static void zepa_str_scalar(zepa_buf *buf, zepa_value value, int depth) { char number[32]; if (zepa_is_string(value)) { zepa_buf_add(buf, zepa_string_get(value)); return; } if (value == ZEPA_NONE) { zepa_buf_add(buf, \"none\"); return; } if (zepa_is_bool(value)) { zepa_buf_add(buf, zepa_payload(value) ? \"true\" : \"false\"); return; } if (zepa_is_number(value)) { snprintf(number, sizeof(number), \"%\" PRId64, zepa_payload(value)); zepa_buf_add(buf, number); return; } if (zepa_is_option(value)) { int option = zepa_option_index(value); if (!zepa_option_some[option]) { zepa_buf_add(buf, \"none\"); return; } zepa_buf_add(buf, \"some(\"); zepa_str_scalar(buf, zepa_options[option], depth + 1); zepa_buf_add(buf, \")\"); return; } if (zepa_is_error(value)) { zepa_buf_add(buf, \"error(\\\"\"); zepa_str_scalar(buf, zepa_errors[zepa_error_index(value)], depth + 1); zepa_buf_add(buf, \"\\\")\"); return; } if (zepa_is_list(value) && depth <= 512) { int list = zepa_list_index(value); int i; zepa_buf_add(buf, \"[\"); for (i = 0; i < zepa_list_lengths[list]; ++i) { if (i > 0) zepa_buf_add(buf, \", \"); zepa_str_scalar(buf, zepa_lists[list][i], depth + 1); } zepa_buf_add(buf, \"]\"); return; } if (zepa_is_map(value) && depth <= 512) { int map = zepa_map_index(value); int i; zepa_buf_add(buf, \"{\"); for (i = 0; i < zepa_map_lengths[map]; ++i) { if (i > 0) zepa_buf_add(buf, \", \"); zepa_str_scalar(buf, zepa_map_keys[map][i], depth + 1); zepa_buf_add(buf, \": \"); zepa_str_scalar(buf, zepa_map_values[map][i], depth + 1); } zepa_buf_add(buf, \"}\"); return; } if (zepa_is_task(value)) { snprintf(number, sizeof(number), \"<task %\" PRId64 \">\", zepa_payload(value)); zepa_buf_add(buf, number); return; } snprintf(number, sizeof(number), \"%\" PRId64, zepa_payload(value)); zepa_buf_add(buf, number); } static zepa_value zepa_str_value(zepa_value value) { if (zepa_is_string(value)) return value; zepa_buf buf = {NULL, 0, 0}; zepa_str_scalar(&buf, value, 0); return zepa_buf_finish(&buf); }")
+    lines = append(lines, "static zepa_value zepa_int_value(zepa_value value) { if (zepa_is_string(value)) return zepa_number(strtoll(zepa_string_get(value), NULL, 10)); if (zepa_is_number(value)) return value; zepa_fail(\"int expects text or number\"); return ZEPA_NONE; }")
+    lines = append(lines, "static zepa_value zepa_list_join(zepa_value handle, zepa_value sep) { zepa_buf buf = {NULL, 0, 0}; int list = zepa_list_index(handle); int i; for (i = 0; i < zepa_list_lengths[list]; ++i) { zepa_value item = zepa_str_value(zepa_lists[list][i]); if (i > 0) zepa_buf_add(&buf, zepa_string_get(sep)); zepa_buf_add(&buf, zepa_string_get(item)); } return zepa_buf_finish(&buf); }")
+    lines = append(lines, "static zepa_value zepa_less(zepa_value left, zepa_value right) { if (zepa_is_string(left) && zepa_is_string(right)) return zepa_bool(strcmp(zepa_string_get(left), zepa_string_get(right)) < 0); if (!zepa_is_number(left) || !zepa_is_number(right)) zepa_fail(\"comparison requires matching values\"); return zepa_bool(zepa_payload(left) < zepa_payload(right)); }")
+    lines = append(lines, "static zepa_value zepa_less_equal(zepa_value left, zepa_value right) { if (zepa_is_string(left) && zepa_is_string(right)) return zepa_bool(strcmp(zepa_string_get(left), zepa_string_get(right)) <= 0); if (!zepa_is_number(left) || !zepa_is_number(right)) zepa_fail(\"comparison requires matching values\"); return zepa_bool(zepa_payload(left) <= zepa_payload(right)); }")
+    lines = append(lines, "static zepa_value zepa_greater(zepa_value left, zepa_value right) { if (zepa_is_string(left) && zepa_is_string(right)) return zepa_bool(strcmp(zepa_string_get(left), zepa_string_get(right)) > 0); if (!zepa_is_number(left) || !zepa_is_number(right)) zepa_fail(\"comparison requires matching values\"); return zepa_bool(zepa_payload(left) > zepa_payload(right)); }")
+    lines = append(lines, "static zepa_value zepa_greater_equal(zepa_value left, zepa_value right) { if (zepa_is_string(left) && zepa_is_string(right)) return zepa_bool(strcmp(zepa_string_get(left), zepa_string_get(right)) >= 0); if (!zepa_is_number(left) || !zepa_is_number(right)) zepa_fail(\"comparison requires matching values\"); return zepa_bool(zepa_payload(left) >= zepa_payload(right)); }")
+    lines = append(lines, "static zepa_value zepa_index(zepa_value handle, zepa_value index) { if (zepa_is_map(handle)) return zepa_map_get(handle, index); return zepa_list_get(handle, index); }")
+    lines = append(lines, "static zepa_value zepa_contains(zepa_value handle, zepa_value needle) { if (!zepa_is_string(handle) && !zepa_is_map(handle) && !zepa_is_list(handle)) zepa_fail(\"contains_non_container\"); if (zepa_is_string(handle)) return zepa_bool(zepa_is_string(needle) && strstr(zepa_string_get(handle), zepa_string_get(needle)) != NULL); if (zepa_is_map(handle)) return zepa_map_has_key(handle, needle); { int list = zepa_list_index(handle); int index; for (index = 0; index < zepa_list_lengths[list]; ++index) if (zepa_value_equal(zepa_lists[list][index], needle)) return ZEPA_TRUE; return ZEPA_FALSE; } }")
+    lines = append(lines, "static zepa_value zepa_value_len(zepa_value handle) { if (zepa_is_string(handle)) { const unsigned char *p = (const unsigned char *)zepa_string_get(handle); int64_t chars = 0; while (*p != 0) { if ((*p & 0xC0) != 0x80) chars++; p++; } return zepa_number(chars); } if (zepa_is_map(handle)) return zepa_number(zepa_map_lengths[zepa_map_index(handle)]); return zepa_list_len(handle); }")
+    lines = append(lines, "static zepa_value *zepa_options = NULL; static int *zepa_option_some = NULL; static int zepa_option_count = 0; static int zepa_option_cap = 0;")
+    lines = append(lines, "static int zepa_is_option(zepa_value handle) { return zepa_tag(handle) == ZEPA_TAG_OPTION && zepa_payload(handle) >= 0 && zepa_payload(handle) < zepa_option_count; }")
+    lines = append(lines, "static int zepa_option_index(zepa_value handle) { if (!zepa_is_option(handle)) { fprintf(stderr, \"option handle invalid\\n\"); exit(1); } return (int)zepa_payload(handle); }")
+    lines = append(lines, "static zepa_value zepa_option_new(zepa_value value, int some) { if (zepa_option_count >= 536870911) { fprintf(stderr, \"option handle space exhausted\\n\"); exit(1); } if (zepa_option_count >= zepa_option_cap) { zepa_option_cap = zepa_next_cap(zepa_option_cap, zepa_option_count + 1); zepa_options = (zepa_value *)zepa_xrealloc(zepa_options, (size_t)zepa_option_cap * sizeof(zepa_value)); zepa_option_some = (int *)zepa_xrealloc(zepa_option_some, (size_t)zepa_option_cap * sizeof(int)); } zepa_options[zepa_option_count] = value; zepa_option_some[zepa_option_count] = some; zepa_option_count += 1; return zepa_make(ZEPA_TAG_OPTION, zepa_option_count - 1); }")
+    lines = append(lines, "static zepa_value *zepa_errors = NULL; static int zepa_error_count = 0; static int zepa_error_cap = 0;")
+    lines = append(lines, "static int zepa_is_error(zepa_value handle) { return zepa_tag(handle) == ZEPA_TAG_ERROR && zepa_payload(handle) >= 0 && zepa_payload(handle) < zepa_error_count; }")
+    lines = append(lines, "static int zepa_error_index(zepa_value handle) { if (!zepa_is_error(handle)) { fprintf(stderr, \"error handle invalid\\n\"); exit(1); } return (int)zepa_payload(handle); }")
+    lines = append(lines, "static zepa_value zepa_error_new(zepa_value message) { if (zepa_error_count >= 536870911) { fprintf(stderr, \"error handle space exhausted\\n\"); exit(1); } if (zepa_error_count >= zepa_error_cap) { zepa_error_cap = zepa_next_cap(zepa_error_cap, zepa_error_count + 1); zepa_errors = (zepa_value *)zepa_xrealloc(zepa_errors, (size_t)zepa_error_cap * sizeof(zepa_value)); } zepa_errors[zepa_error_count] = message; zepa_error_count += 1; return zepa_make(ZEPA_TAG_ERROR, zepa_error_count - 1); } static int zepa_value_equal_depth(zepa_value left, zepa_value right, int depth) { if (left == right) return 1; if (zepa_tag(left) != zepa_tag(right)) return 0; if (zepa_is_string(left)) return strcmp(zepa_string_get(left), zepa_string_get(right)) == 0; if (depth > 512) return 0; if (zepa_is_list(left)) { int a = zepa_list_index(left); int b = zepa_list_index(right); int i; if (zepa_list_lengths[a] != zepa_list_lengths[b]) return 0; for (i = 0; i < zepa_list_lengths[a]; ++i) if (!zepa_value_equal_depth(zepa_lists[a][i], zepa_lists[b][i], depth + 1)) return 0; return 1; } if (zepa_is_map(left)) { int a = zepa_map_index(left); int b = zepa_map_index(right); int i; if (zepa_is_object(left) != zepa_is_object(right)) return 0; if (zepa_is_object(left) && strcmp(zepa_string_get(zepa_map_class[a]), zepa_string_get(zepa_map_class[b])) != 0) return 0; if (zepa_map_lengths[a] != zepa_map_lengths[b]) return 0; for (i = 0; i < zepa_map_lengths[a]; ++i) { int found = zepa_map_find(right, zepa_map_keys[a][i]); if (found < 0 || !zepa_value_equal_depth(zepa_map_values[a][i], zepa_map_values[b][found], depth + 1)) return 0; } return 1; } if (zepa_is_option(left)) { int a = zepa_option_index(left); int b = zepa_option_index(right); if (zepa_option_some[a] != zepa_option_some[b]) return 0; return !zepa_option_some[a] || zepa_value_equal_depth(zepa_options[a], zepa_options[b], depth + 1); } if (zepa_is_error(left)) return zepa_value_equal_depth(zepa_errors[zepa_error_index(left)], zepa_errors[zepa_error_index(right)], depth + 1); return 0; } static int zepa_value_equal(zepa_value left, zepa_value right) { return zepa_value_equal_depth(left, right, 0); }")
+    lines = append(lines, "static int zepa_frame_depth = 0; static int zepa_return_target = 0; static int *zepa_return_labels = NULL; static char ***zepa_local_names = NULL; static zepa_value **zepa_local_values = NULL; static int *zepa_local_counts = NULL; static int *zepa_local_caps = NULL; static int zepa_frame_cap = 0;")
+    lines = append(lines, "static void zepa_frames_ensure(int need) { if (need <= zepa_frame_cap) return; int next = zepa_next_cap(zepa_frame_cap, need); int i; zepa_return_labels = (int *)zepa_xrealloc(zepa_return_labels, (size_t)next * sizeof(int)); zepa_local_names = (char ***)zepa_xrealloc(zepa_local_names, (size_t)next * sizeof(char **)); zepa_local_values = (zepa_value **)zepa_xrealloc(zepa_local_values, (size_t)next * sizeof(zepa_value *)); zepa_local_counts = (int *)zepa_xrealloc(zepa_local_counts, (size_t)next * sizeof(int)); zepa_local_caps = (int *)zepa_xrealloc(zepa_local_caps, (size_t)next * sizeof(int)); for (i = zepa_frame_cap; i < next; ++i) { zepa_return_labels[i] = 0; zepa_local_names[i] = NULL; zepa_local_values[i] = NULL; zepa_local_counts[i] = 0; zepa_local_caps[i] = 0; } zepa_frame_cap = next; }")
+    lines = append(lines, "static void zepa_store(const char *name, zepa_value value) { zepa_frames_ensure(zepa_frame_depth + 1); int frame = zepa_frame_depth; int i; for (i = 0; i < zepa_local_counts[frame]; ++i) if (strcmp(zepa_local_names[frame][i], name) == 0) { zepa_local_values[frame][i] = value; return; } if (zepa_local_counts[frame] >= zepa_local_caps[frame]) { int next = zepa_next_cap(zepa_local_caps[frame], zepa_local_counts[frame] + 1); zepa_local_names[frame] = (char **)zepa_xrealloc(zepa_local_names[frame], (size_t)next * sizeof(char *)); zepa_local_values[frame] = (zepa_value *)zepa_xrealloc(zepa_local_values[frame], (size_t)next * sizeof(zepa_value)); zepa_local_caps[frame] = next; } zepa_local_names[frame][zepa_local_counts[frame]] = zepa_strdup_len(name, strlen(name)); zepa_local_values[frame][zepa_local_counts[frame]++] = value; }")
+    lines = append(lines, "static zepa_value zepa_load(const char *name) { zepa_frames_ensure(zepa_frame_depth + 1); int i; for (i = zepa_local_counts[zepa_frame_depth] - 1; i >= 0; --i) if (strcmp(zepa_local_names[zepa_frame_depth][i], name) == 0) return zepa_local_values[zepa_frame_depth][i]; if (zepa_frame_depth != 0) for (i = zepa_local_counts[0] - 1; i >= 0; --i) if (strcmp(zepa_local_names[0][i], name) == 0) return zepa_local_values[0][i]; fprintf(stderr, \"unknown local: %s\\n\", name); exit(1); }")
     lines = append(lines, "/* Each jmp_buf is individually heap-allocated: growing the pointer array must never move a live jmp_buf. */ static jmp_buf **zepa_handler_jmp = NULL; static int zepa_handler_count = 0; static int zepa_handler_cap = 0; static int *zepa_handler_sp = NULL; static int *zepa_handler_frame = NULL; static int *zepa_handler_locals = NULL; static const char **zepa_handler_binding = NULL;")
     lines = append(lines, "static int zepa_handler_push(const char *binding) { zepa_frames_ensure(zepa_frame_depth + 1); if (zepa_handler_count >= zepa_handler_cap) { int next = zepa_next_cap(zepa_handler_cap, zepa_handler_count + 1); int i; zepa_handler_jmp = (jmp_buf **)zepa_xrealloc(zepa_handler_jmp, (size_t)next * sizeof(jmp_buf *)); zepa_handler_sp = (int *)zepa_xrealloc(zepa_handler_sp, (size_t)next * sizeof(int)); zepa_handler_frame = (int *)zepa_xrealloc(zepa_handler_frame, (size_t)next * sizeof(int)); zepa_handler_locals = (int *)zepa_xrealloc(zepa_handler_locals, (size_t)next * sizeof(int)); zepa_handler_binding = (const char **)zepa_xrealloc(zepa_handler_binding, (size_t)next * sizeof(const char *)); for (i = zepa_handler_cap; i < next; ++i) zepa_handler_jmp[i] = NULL; zepa_handler_cap = next; } int h = zepa_handler_count++; if (zepa_handler_jmp[h] == NULL) zepa_handler_jmp[h] = (jmp_buf *)zepa_xrealloc(NULL, sizeof(jmp_buf)); zepa_handler_sp[h] = zepa_sp; zepa_handler_frame[h] = zepa_frame_depth; zepa_handler_locals[h] = zepa_local_counts[zepa_frame_depth]; zepa_handler_binding[h] = binding; return h; }")
     lines = append(lines, "static void zepa_handler_pop(void) { if (zepa_handler_count > 0) zepa_handler_count--; }")
-    lines = append(lines, "static void zepa_raise_value(long value) { if (zepa_handler_count == 0) { if (zepa_is_string(value)) fprintf(stderr, \"%s\\n\", zepa_string_get(value)); else fprintf(stderr, \"raised\\n\"); exit(1); } int h = --zepa_handler_count; zepa_sp = zepa_handler_sp[h]; zepa_frame_depth = zepa_handler_frame[h]; zepa_local_counts[zepa_frame_depth] = zepa_handler_locals[h]; if (zepa_handler_binding[h] != NULL) zepa_store(zepa_handler_binding[h], value); longjmp(*zepa_handler_jmp[h], 1); }")
+    lines = append(lines, "static void zepa_raise_value(zepa_value value) { if (zepa_handler_count == 0) { if (zepa_is_string(value)) fprintf(stderr, \"%s\\n\", zepa_string_get(value)); else fprintf(stderr, \"raised\\n\"); exit(1); } int h = --zepa_handler_count; zepa_sp = zepa_handler_sp[h]; zepa_frame_depth = zepa_handler_frame[h]; zepa_local_counts[zepa_frame_depth] = zepa_handler_locals[h]; if (zepa_handler_binding[h] != NULL) zepa_store(zepa_handler_binding[h], value); longjmp(*zepa_handler_jmp[h], 1); }")
     lines = append(lines, "static void zepa_fail(const char *message) { zepa_raise_value(zepa_string_new(message)); }")
-    lines = append(lines, "static long **zepa_closure_values = NULL; static int *zepa_closure_lengths = NULL; static int *zepa_closure_caps = NULL; static int zepa_closure_count = 0; static int zepa_closure_cap = 0;")
-    lines = append(lines, "static long zepa_closure_new(int count, long *values) { int i; if (zepa_closure_count >= ZEPA_HANDLE_STRIDE - 1) { fprintf(stderr, \"closure handle space exhausted\\n\"); exit(1); } if (zepa_closure_count >= zepa_closure_cap) { int next = zepa_next_cap(zepa_closure_cap, zepa_closure_count + 1); zepa_closure_values = (long **)zepa_xrealloc(zepa_closure_values, (size_t)next * sizeof(long *)); zepa_closure_lengths = (int *)zepa_xrealloc(zepa_closure_lengths, (size_t)next * sizeof(int)); zepa_closure_caps = (int *)zepa_xrealloc(zepa_closure_caps, (size_t)next * sizeof(int)); for (i = zepa_closure_cap; i < next; ++i) { zepa_closure_values[i] = NULL; zepa_closure_lengths[i] = 0; zepa_closure_caps[i] = 0; } zepa_closure_cap = next; } int slot = zepa_closure_count; if (count > zepa_closure_caps[slot]) { zepa_closure_caps[slot] = zepa_next_cap(zepa_closure_caps[slot], count); zepa_closure_values[slot] = (long *)zepa_xrealloc(zepa_closure_values[slot], (size_t)zepa_closure_caps[slot] * sizeof(long)); } for (i = 0; i < count; ++i) zepa_closure_values[slot][i] = values[i]; zepa_closure_lengths[slot] = count; zepa_closure_count += 1; return ZEPA_CLOSURE_BASE + slot; }")
-    lines = append(lines, "static int zepa_closure_index(long handle) { if (handle < ZEPA_CLOSURE_BASE || handle - ZEPA_CLOSURE_BASE >= zepa_closure_count) { fprintf(stderr, \"closure handle invalid\\n\"); exit(1); } return (int)(handle - ZEPA_CLOSURE_BASE); }")
-    lines = append(lines, "static long zepa_closure_get(long handle, int index) { int closure = zepa_closure_index(handle); if (index < 0 || index >= zepa_closure_lengths[closure]) { fprintf(stderr, \"closure capture invalid\\n\"); exit(1); } return zepa_closure_values[closure][index]; }")
-    lines = append(lines, "static long *zepa_tasks = NULL; static int zepa_task_count = 0; static int zepa_task_cap = 0;")
-    lines = append(lines, "static int zepa_is_task(long handle) { return handle >= ZEPA_TASK_BASE && handle - ZEPA_TASK_BASE < zepa_task_count; }")
-    lines = append(lines, "static int zepa_task_index(long handle) { if (!zepa_is_task(handle)) { fprintf(stderr, \"task handle invalid\\n\"); exit(1); } return (int)(handle - ZEPA_TASK_BASE); }")
-    lines = append(lines, "static long zepa_task_new(long value) { if (zepa_task_count >= ZEPA_HANDLE_STRIDE - 1) { fprintf(stderr, \"task handle space exhausted\\n\"); exit(1); } if (zepa_task_count >= zepa_task_cap) { zepa_task_cap = zepa_next_cap(zepa_task_cap, zepa_task_count + 1); zepa_tasks = (long *)zepa_xrealloc(zepa_tasks, (size_t)zepa_task_cap * sizeof(long)); } zepa_tasks[zepa_task_count] = value; zepa_task_count += 1; return ZEPA_TASK_BASE + (zepa_task_count - 1); }")
-    lines = append(lines, "static long zepa_task_run(long handle) { int index = zepa_task_index(handle); return zepa_tasks[index]; }")
-    lines = append(lines, "static long *zepa_modules = NULL; static int zepa_module_count = 0; static int zepa_module_cap = 0;")
-    lines = append(lines, "static int zepa_is_module(long handle) { return handle >= ZEPA_MODULE_BASE && handle - ZEPA_MODULE_BASE < zepa_module_count; }")
-    lines = append(lines, "static int zepa_module_index(long handle) { if (!zepa_is_module(handle)) { fprintf(stderr, \"module handle invalid\\n\"); exit(1); } return (int)(handle - ZEPA_MODULE_BASE); }")
-    lines = append(lines, "static long zepa_module_new(long value) { if (zepa_module_count >= ZEPA_HANDLE_STRIDE - 1) { fprintf(stderr, \"module handle space exhausted\\n\"); exit(1); } if (zepa_module_count >= zepa_module_cap) { zepa_module_cap = zepa_next_cap(zepa_module_cap, zepa_module_count + 1); zepa_modules = (long *)zepa_xrealloc(zepa_modules, (size_t)zepa_module_cap * sizeof(long)); } zepa_modules[zepa_module_count] = value; zepa_module_count += 1; return ZEPA_MODULE_BASE + (zepa_module_count - 1); }")
-    lines = append(lines, "static long zepa_module_get(long handle) { int index = zepa_module_index(handle); return zepa_modules[index]; }")
-    lines = append(lines, "static void zepa_json_scalar(zepa_buf *buf, long value, long *seen, int seen_count) { int seen_i; for (seen_i = 0; seen_i < seen_count; ++seen_i) if (seen[seen_i] == value && (zepa_is_list(value) || zepa_is_map(value))) { char number[32]; snprintf(number, sizeof(number), \"%ld\", value); zepa_buf_add(buf, number); return; } if (zepa_is_list(value) && seen_count < 1024) { int list = zepa_list_index(value); int i; seen[seen_count] = value; zepa_buf_add(buf, \"[\"); for (i = 0; i < zepa_list_lengths[list]; ++i) { if (i > 0) zepa_buf_add(buf, \",\"); zepa_json_scalar(buf, zepa_lists[list][i], seen, seen_count + 1); } zepa_buf_add(buf, \"]\"); return; } if (zepa_is_map(value) && seen_count < 1024) { int map = zepa_map_index(value); int i; seen[seen_count] = value; zepa_buf_add(buf, \"{\"); for (i = 0; i < zepa_map_lengths[map]; ++i) { if (i > 0) zepa_buf_add(buf, \",\"); zepa_json_scalar(buf, zepa_map_keys[map][i], seen, seen_count + 1); zepa_buf_add(buf, \":\"); zepa_json_scalar(buf, zepa_map_values[map][i], seen, seen_count + 1); } zepa_buf_add(buf, \"}\"); return; } if (zepa_is_string(value)) { const char *text = zepa_string_get(value); size_t pos; zepa_buf_add(buf, \"\\\"\"); for (pos = 0; text[pos] != 0; ++pos) { char ch = text[pos]; if (ch == '\"' || ch == '\\\\') { char esc[3]; esc[0] = '\\\\'; esc[1] = ch; esc[2] = 0; zepa_buf_add(buf, esc); } else if (ch == '\\n') zepa_buf_add(buf, \"\\\\n\"); else if (ch == '\\r') zepa_buf_add(buf, \"\\\\r\"); else if (ch == '\\t') zepa_buf_add(buf, \"\\\\t\"); else zepa_buf_add_len(buf, text + pos, 1); } zepa_buf_add(buf, \"\\\"\"); return; } if (zepa_is_option(value)) { int option = zepa_option_index(value); if (!zepa_option_some[option]) { zepa_buf_add(buf, \"none\"); return; } zepa_buf_add(buf, \"some(\"); zepa_json_scalar(buf, zepa_options[option], seen, seen_count); zepa_buf_add(buf, \")\"); return; } if (zepa_is_error(value)) { long message = zepa_errors[zepa_error_index(value)]; zepa_buf_add(buf, \"error(\\\"\"); if (zepa_is_string(message)) zepa_buf_add(buf, zepa_string_get(message)); zepa_buf_add(buf, \"\\\")\"); return; } if (zepa_is_task(value)) { char task[48]; snprintf(task, sizeof(task), \"<task %ld>\", value - ZEPA_TASK_BASE + 1); zepa_buf_add(buf, task); return; } { char number[32]; snprintf(number, sizeof(number), \"%ld\", value); zepa_buf_add(buf, number); } }")
-    lines = append(lines, "static long zepa_json_value(long value) { zepa_buf buf = {NULL, 0, 0}; long seen[1024]; zepa_json_scalar(&buf, value, seen, 0); return zepa_buf_finish(&buf); }")
-    lines = append(lines, "static long zepa_read_file(long path) { const char *name = zepa_is_string(path) ? zepa_string_get(path) : \"\"; FILE *fh = fopen(name, \"rb\"); if (fh == NULL) return zepa_error_new(zepa_string_new(\"read_file_failed\")); zepa_buf buf = {NULL, 0, 0}; char chunk[8192]; size_t got; while ((got = fread(chunk, 1, sizeof(chunk), fh)) > 0) zepa_buf_add_len(&buf, chunk, got); fclose(fh); return zepa_buf_finish(&buf); }")
-    lines = append(lines, "static long zepa_write_file(long path, long content) { const char *name = zepa_is_string(path) ? zepa_string_get(path) : \"\"; FILE *fh = fopen(name, \"wb\"); if (fh == NULL) return 0; if (zepa_is_string(content)) fputs(zepa_string_get(content), fh); fclose(fh); return 1; }")
-    lines = append(lines, "static long zepa_file_exists(long path) { const char *name = zepa_is_string(path) ? zepa_string_get(path) : \"\"; FILE *fh = fopen(name, \"rb\"); if (fh == NULL) return 0; fclose(fh); return 1; }")
-    lines = append(lines, "static long zepa_diagnostic(long code, long message) { const char *code_text = zepa_is_string(code) ? zepa_string_get(code) : \"ZEPA-DIAG-000\"; const char *message_text = zepa_is_string(message) ? zepa_string_get(message) : \"\"; zepa_buf buf = {NULL, 0, 0}; zepa_buf_add(&buf, code_text); zepa_buf_add(&buf, \" \"); zepa_buf_add(&buf, message_text); return zepa_buf_finish(&buf); }")
-    lines = append(lines, "static int zepa_assert_truthy(long value) { if (value == 0) return 0; if (zepa_is_string(value)) { const char *text = zepa_string_get(value); return text[0] != 0 && strcmp(text, \"false\") != 0; } if (zepa_is_list(value)) return zepa_list_len(value) > 0; return 1; }")
+    lines = append(lines, "static zepa_value **zepa_closure_values = NULL; static int *zepa_closure_lengths = NULL; static int *zepa_closure_caps = NULL; static int zepa_closure_count = 0; static int zepa_closure_cap = 0;")
+    lines = append(lines, "static zepa_value zepa_closure_new(int count, zepa_value *values) { int i; if (zepa_closure_count >= 536870911) { fprintf(stderr, \"closure handle space exhausted\\n\"); exit(1); } if (zepa_closure_count >= zepa_closure_cap) { int next = zepa_next_cap(zepa_closure_cap, zepa_closure_count + 1); zepa_closure_values = (zepa_value **)zepa_xrealloc(zepa_closure_values, (size_t)next * sizeof(zepa_value *)); zepa_closure_lengths = (int *)zepa_xrealloc(zepa_closure_lengths, (size_t)next * sizeof(int)); zepa_closure_caps = (int *)zepa_xrealloc(zepa_closure_caps, (size_t)next * sizeof(int)); for (i = zepa_closure_cap; i < next; ++i) { zepa_closure_values[i] = NULL; zepa_closure_lengths[i] = 0; zepa_closure_caps[i] = 0; } zepa_closure_cap = next; } int slot = zepa_closure_count; if (count > zepa_closure_caps[slot]) { zepa_closure_caps[slot] = zepa_next_cap(zepa_closure_caps[slot], count); zepa_closure_values[slot] = (zepa_value *)zepa_xrealloc(zepa_closure_values[slot], (size_t)zepa_closure_caps[slot] * sizeof(zepa_value)); } for (i = 0; i < count; ++i) zepa_closure_values[slot][i] = values[i]; zepa_closure_lengths[slot] = count; zepa_closure_count += 1; return zepa_make(ZEPA_TAG_CLOSURE, slot); }")
+    lines = append(lines, "static int zepa_closure_index(zepa_value handle) { if (zepa_tag(handle) != ZEPA_TAG_CLOSURE || zepa_payload(handle) < 0 || zepa_payload(handle) >= zepa_closure_count) { fprintf(stderr, \"closure handle invalid\\n\"); exit(1); } return (int)zepa_payload(handle); }")
+    lines = append(lines, "static zepa_value zepa_closure_get(zepa_value handle, int index) { int closure = zepa_closure_index(handle); if (index < 0 || index >= zepa_closure_lengths[closure]) { fprintf(stderr, \"closure capture invalid\\n\"); exit(1); } return zepa_closure_values[closure][index]; }")
+    lines = append(lines, "static zepa_value *zepa_tasks = NULL; static int zepa_task_count = 0; static int zepa_task_cap = 0;")
+    lines = append(lines, "static int zepa_is_task(zepa_value handle) { return zepa_tag(handle) == ZEPA_TAG_TASK && zepa_payload(handle) >= 0 && zepa_payload(handle) < zepa_task_count; }")
+    lines = append(lines, "static int zepa_task_index(zepa_value handle) { if (!zepa_is_task(handle)) { fprintf(stderr, \"task handle invalid\\n\"); exit(1); } return (int)zepa_payload(handle); }")
+    lines = append(lines, "static zepa_value zepa_task_new(zepa_value value) { if (zepa_task_count >= 536870911) { fprintf(stderr, \"task handle space exhausted\\n\"); exit(1); } if (zepa_task_count >= zepa_task_cap) { zepa_task_cap = zepa_next_cap(zepa_task_cap, zepa_task_count + 1); zepa_tasks = (zepa_value *)zepa_xrealloc(zepa_tasks, (size_t)zepa_task_cap * sizeof(zepa_value)); } zepa_tasks[zepa_task_count] = value; zepa_task_count += 1; return zepa_make(ZEPA_TAG_TASK, zepa_task_count - 1); }")
+    lines = append(lines, "static zepa_value zepa_task_run(zepa_value handle) { int index = zepa_task_index(handle); return zepa_tasks[index]; }")
+    lines = append(lines, "static zepa_value *zepa_modules = NULL; static int zepa_module_count = 0; static int zepa_module_cap = 0;")
+    lines = append(lines, "static int zepa_is_module(zepa_value handle) { return zepa_tag(handle) == ZEPA_TAG_MODULE && zepa_payload(handle) >= 0 && zepa_payload(handle) < zepa_module_count; }")
+    lines = append(lines, "static int zepa_module_index(zepa_value handle) { if (!zepa_is_module(handle)) { fprintf(stderr, \"module handle invalid\\n\"); exit(1); } return (int)zepa_payload(handle); }")
+    lines = append(lines, "static zepa_value zepa_module_new(zepa_value value) { if (zepa_module_count >= 536870911) { fprintf(stderr, \"module handle space exhausted\\n\"); exit(1); } if (zepa_module_count >= zepa_module_cap) { zepa_module_cap = zepa_next_cap(zepa_module_cap, zepa_module_count + 1); zepa_modules = (zepa_value *)zepa_xrealloc(zepa_modules, (size_t)zepa_module_cap * sizeof(zepa_value)); } zepa_modules[zepa_module_count] = value; zepa_module_count += 1; return zepa_make(ZEPA_TAG_MODULE, zepa_module_count - 1); }")
+    lines = append(lines, "static zepa_value zepa_module_get(zepa_value handle) { int index = zepa_module_index(handle); return zepa_modules[index]; }")
+    lines = append(lines, "static void zepa_json_scalar(zepa_buf *buf, zepa_value value, zepa_value *seen, int seen_count) { int seen_i; for (seen_i = 0; seen_i < seen_count; ++seen_i) if (seen[seen_i] == value && (zepa_is_list(value) || zepa_is_map(value))) { char number[32]; snprintf(number, sizeof(number), \"%\" PRId64, zepa_payload(value)); zepa_buf_add(buf, number); return; } if (zepa_is_list(value) && seen_count < 1024) { int list = zepa_list_index(value); int i; seen[seen_count] = value; zepa_buf_add(buf, \"[\"); for (i = 0; i < zepa_list_lengths[list]; ++i) { if (i > 0) zepa_buf_add(buf, \",\"); zepa_json_scalar(buf, zepa_lists[list][i], seen, seen_count + 1); } zepa_buf_add(buf, \"]\"); return; } if (zepa_is_map(value) && seen_count < 1024) { int map = zepa_map_index(value); int i; seen[seen_count] = value; zepa_buf_add(buf, \"{\"); for (i = 0; i < zepa_map_lengths[map]; ++i) { if (i > 0) zepa_buf_add(buf, \",\"); zepa_json_scalar(buf, zepa_map_keys[map][i], seen, seen_count + 1); zepa_buf_add(buf, \":\"); zepa_json_scalar(buf, zepa_map_values[map][i], seen, seen_count + 1); } zepa_buf_add(buf, \"}\"); return; } if (zepa_is_string(value)) { const char *text = zepa_string_get(value); size_t pos; zepa_buf_add(buf, \"\\\"\"); for (pos = 0; text[pos] != 0; ++pos) { char ch = text[pos]; if (ch == '\"' || ch == '\\\\') { char esc[3]; esc[0] = '\\\\'; esc[1] = ch; esc[2] = 0; zepa_buf_add(buf, esc); } else if (ch == '\\n') zepa_buf_add(buf, \"\\\\n\"); else if (ch == '\\r') zepa_buf_add(buf, \"\\\\r\"); else if (ch == '\\t') zepa_buf_add(buf, \"\\\\t\"); else if ((unsigned char)ch < 0x20) { char esc[8]; snprintf(esc, sizeof(esc), \"\\\\u%04x\", (unsigned char)ch); zepa_buf_add(buf, esc); } else zepa_buf_add_len(buf, text + pos, 1); } zepa_buf_add(buf, \"\\\"\"); return; } if (value == ZEPA_NONE) { zepa_buf_add(buf, \"null\"); return; } if (zepa_is_bool(value)) { zepa_buf_add(buf, zepa_payload(value) ? \"true\" : \"false\"); return; } if (zepa_is_option(value)) { int option = zepa_option_index(value); if (!zepa_option_some[option]) { zepa_buf_add(buf, \"null\"); return; } zepa_json_scalar(buf, zepa_options[option], seen, seen_count); return; } if (zepa_is_error(value)) { zepa_json_scalar(buf, zepa_errors[zepa_error_index(value)], seen, seen_count); return; } if (zepa_is_number(value)) { char number[32]; snprintf(number, sizeof(number), \"%\" PRId64, zepa_payload(value)); zepa_buf_add(buf, number); return; } zepa_buf_add(buf, \"null\"); }")
+    lines = append(lines, "static zepa_value zepa_json_value(zepa_value value) { zepa_buf buf = {NULL, 0, 0}; zepa_value seen[1024]; zepa_json_scalar(&buf, value, seen, 0); return zepa_buf_finish(&buf); }")
+    lines = append(lines, "static zepa_value zepa_read_file(zepa_value path) { const char *name = zepa_is_string(path) ? zepa_string_get(path) : \"\"; FILE *fh = fopen(name, \"rb\"); if (fh == NULL) return zepa_error_new(zepa_string_new(\"read_file_failed\")); zepa_buf buf = {NULL, 0, 0}; char chunk[8192]; size_t got; while ((got = fread(chunk, 1, sizeof(chunk), fh)) > 0) zepa_buf_add_len(&buf, chunk, got); fclose(fh); return zepa_buf_finish(&buf); }")
+    lines = append(lines, "static zepa_value zepa_write_file(zepa_value path, zepa_value content) { const char *name = zepa_is_string(path) ? zepa_string_get(path) : \"\"; FILE *fh = fopen(name, \"wb\"); if (fh == NULL) return ZEPA_FALSE; if (zepa_is_string(content)) fputs(zepa_string_get(content), fh); fclose(fh); return ZEPA_TRUE; }")
+    lines = append(lines, "static zepa_value zepa_file_exists(zepa_value path) { const char *name = zepa_is_string(path) ? zepa_string_get(path) : \"\"; FILE *fh = fopen(name, \"rb\"); if (fh == NULL) return ZEPA_FALSE; fclose(fh); return ZEPA_TRUE; }")
+    lines = append(lines, "static zepa_value zepa_diagnostic(zepa_value code, zepa_value message) { const char *code_text = zepa_is_string(code) ? zepa_string_get(code) : \"ZEPA-DIAG-000\"; const char *message_text = zepa_is_string(message) ? zepa_string_get(message) : \"\"; zepa_buf buf = {NULL, 0, 0}; zepa_buf_add(&buf, code_text); zepa_buf_add(&buf, \" \"); zepa_buf_add(&buf, message_text); return zepa_buf_finish(&buf); }")
+    lines = append(lines, "static int zepa_truthy(zepa_value value) { if (value == ZEPA_NONE || value == ZEPA_FALSE) return 0; if (zepa_is_number(value)) return zepa_payload(value) != 0; if (zepa_is_string(value)) { const char *text = zepa_string_get(value); return text[0] != 0 && strcmp(text, \"false\") != 0; } if (zepa_is_list(value)) return zepa_list_lengths[zepa_list_index(value)] > 0; return 1; } static int zepa_assert_truthy(zepa_value value) { return zepa_truthy(value); }")
     # Guest assert (mega-12 M5 slice): truthiness mirrors seed VM
-    # vm_assert_truthy (0/false/none, empty or "false" text, empty list
-    # are falsy). Owned values are bare longs, so false/none/0 share 0
-    # and a small number can alias a list/string handle -- the same
-    # pre-existing representation limit len/abs already live with; the
-    # failure text therefore shows "false" for 0. Message type is
+    # vm_assert_truthy (0/false/none, empty or "false" text, empty
+    # list are falsy) via the one zepa_truthy helper that jumps and
+    # and/or/not also use. Tagged values keep false/none/0 distinct,
+    # so the failure text shows the real value. Message type is
     # checked only on failure, exactly as in vm.zp.
-    lines = append(lines, "static long zepa_assert(long value, long message, int has_message) { if (zepa_assert_truthy(value)) return 0; const char *text = \"assertion failed\"; if (has_message) { if (!zepa_is_string(message)) zepa_fail(\"assert expects message as text\"); text = zepa_string_get(message); } zepa_buf buf = {NULL, 0, 0}; zepa_buf_add(&buf, text); if (zepa_is_string(value)) { zepa_buf_add(&buf, \": expected true, got \"); zepa_buf_add(&buf, zepa_string_get(value)); } else if (zepa_is_list(value)) zepa_buf_add(&buf, \": expected true, got []\"); else if (value == 0) zepa_buf_add(&buf, \": expected true, got false\"); else { char number[48]; snprintf(number, sizeof(number), \": expected true, got %ld\", value); zepa_buf_add(&buf, number); } zepa_fail(buf.data ? buf.data : \"assertion failed\"); return 0; }")
-    lines = append(lines, "static const char *zepa_text(long value) { return zepa_is_string(value) ? zepa_string_get(value) : \"\"; }")
-    lines = append(lines, "static long zepa_starts_with(long value, long part) { return strncmp(zepa_text(value), zepa_text(part), strlen(zepa_text(part))) == 0; }")
-    lines = append(lines, "static long zepa_ends_with(long value, long part) { size_t sl = strlen(zepa_text(value)); size_t pl = strlen(zepa_text(part)); if (pl > sl) return 0; return strcmp(zepa_text(value) + sl - pl, zepa_text(part)) == 0; }")
+    lines = append(lines, "static zepa_value zepa_assert(zepa_value value, zepa_value message, int has_message) { if (zepa_assert_truthy(value)) return ZEPA_NONE; const char *text = \"assertion failed\"; if (has_message) { if (!zepa_is_string(message)) zepa_fail(\"assert expects message as text\"); text = zepa_string_get(message); } zepa_buf buf = {NULL, 0, 0}; zepa_buf_add(&buf, text); zepa_buf_add(&buf, \": expected true, got \"); zepa_buf_add(&buf, zepa_string_get(zepa_str_value(value))); zepa_fail(buf.data ? buf.data : \"assertion failed\"); return ZEPA_NONE; }")
+    lines = append(lines, "static const char *zepa_text(zepa_value value) { return zepa_is_string(value) ? zepa_string_get(value) : \"\"; }")
+    lines = append(lines, "static zepa_value zepa_starts_with(zepa_value value, zepa_value part) { return zepa_bool(strncmp(zepa_text(value), zepa_text(part), strlen(zepa_text(part))) == 0); }")
+    lines = append(lines, "static zepa_value zepa_ends_with(zepa_value value, zepa_value part) { size_t sl = strlen(zepa_text(value)); size_t pl = strlen(zepa_text(part)); if (pl > sl) return ZEPA_FALSE; return zepa_bool(strcmp(zepa_text(value) + sl - pl, zepa_text(part)) == 0); }")
     lines = append(lines, "static size_t zepa_utf8_len(const char *s) { unsigned char c = (unsigned char)s[0]; if (c < 0x80) return 1; if ((c & 0xE0) == 0xC0 && (s[1] & 0xC0) == 0x80) return 2; if ((c & 0xF0) == 0xE0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80) return 3; if ((c & 0xF8) == 0xF0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80 && (s[3] & 0xC0) == 0x80) return 4; return 1; }")
     lines = append(lines, "static size_t zepa_utf8_offset(const char *s, long index) { size_t offset = 0; long i = 0; while (s[offset] != 0 && i < index) { offset += zepa_utf8_len(s + offset); i++; } return offset; }")
-    lines = append(lines, "static long zepa_substring(long value, long start, long end) { const char *s = zepa_text(value); if (start < 0 || end < start) { zepa_fail(\"substring expects non-negative start/end indices\"); } size_t from = zepa_utf8_offset(s, start); size_t to = zepa_utf8_offset(s, end); return zepa_string_new_len(s + from, to - from); }")
-    lines = append(lines, "static long zepa_char_at(long value, long index) { char buffer[8]; const char *s = zepa_text(value); if (index < 0) { zepa_fail(\"char_at expects a non-negative index\"); } size_t offset = zepa_utf8_offset(s, index); if (s[offset] == 0) { zepa_fail(\"char_at index out of range\"); } size_t n = zepa_utf8_len(s + offset); memcpy(buffer, s + offset, n); buffer[n] = 0; return zepa_string_new(buffer); }")
-    lines = append(lines, "static long zepa_trim(long value) { const char *s = zepa_text(value); size_t from = 0; size_t to = strlen(s); while (from < to && (s[from] == ' ' || s[from] == '\\t' || s[from] == '\\n' || s[from] == '\\r')) from++; while (to > from && (s[to - 1] == ' ' || s[to - 1] == '\\t' || s[to - 1] == '\\n' || s[to - 1] == '\\r')) to--; return zepa_string_new_len(s + from, to - from); }")
-    lines = append(lines, "static long zepa_split(long value, long sep_value) { const char *s = zepa_text(value); const char *sep = zepa_text(sep_value); long out = zepa_list_new(); size_t sep_len = strlen(sep); if (sep_len == 0) { zepa_list_append(out, zepa_string_new(\"\")); size_t offset = 0; while (s[offset] != 0) { char buffer[8]; size_t n = zepa_utf8_len(s + offset); memcpy(buffer, s + offset, n); buffer[n] = 0; zepa_list_append(out, zepa_string_new(buffer)); offset += n; } zepa_list_append(out, zepa_string_new(\"\")); return out; } const char *cursor = s; for (;;) { const char *hit = strstr(cursor, sep); size_t n = hit == NULL ? strlen(cursor) : (size_t)(hit - cursor); zepa_list_append(out, zepa_string_new_len(cursor, n)); if (hit == NULL) return out; cursor = hit + sep_len; } }")
-    lines = append(lines, "static long zepa_replace(long value, long from_value, long to_value) { const char *s = zepa_text(value); const char *from = zepa_text(from_value); const char *to = zepa_text(to_value); size_t from_len = strlen(from); zepa_buf buf = {NULL, 0, 0}; const char *cursor = s; for (;;) { const char *hit = from_len == 0 ? cursor : strstr(cursor, from); size_t chunk = hit == NULL ? strlen(cursor) : (size_t)(hit - cursor); zepa_buf_add_len(&buf, cursor, chunk); if (hit == NULL) break; zepa_buf_add(&buf, to); cursor = hit + from_len; if (from_len == 0) { if (*cursor == 0) break; size_t n = zepa_utf8_len(cursor); zepa_buf_add_len(&buf, cursor, n); cursor += n; if (*cursor == 0) { zepa_buf_add(&buf, to); break; } } } return zepa_buf_finish(&buf); }")
+    lines = append(lines, "static zepa_value zepa_substring(zepa_value value, zepa_value start_value, zepa_value end_value) { const char *s = zepa_text(value); int64_t start = zepa_as_number(start_value, \"substring expects number indices\"); int64_t end = zepa_as_number(end_value, \"substring expects number indices\"); if (start < 0 || end < start) { zepa_fail(\"substring expects non-negative start/end indices\"); } size_t from = zepa_utf8_offset(s, (zepa_value)start); size_t to = zepa_utf8_offset(s, (zepa_value)end); return zepa_string_new_len(s + from, to - from); }")
+    lines = append(lines, "static zepa_value zepa_char_at(zepa_value value, zepa_value index_value) { char buffer[8]; const char *s = zepa_text(value); int64_t index = zepa_as_number(index_value, \"char_at expects a number index\"); if (index < 0) { zepa_fail(\"char_at expects a non-negative index\"); } size_t offset = zepa_utf8_offset(s, (zepa_value)index); if (s[offset] == 0) { zepa_fail(\"char_at index out of range\"); } size_t n = zepa_utf8_len(s + offset); memcpy(buffer, s + offset, n); buffer[n] = 0; return zepa_string_new(buffer); }")
+    lines = append(lines, "static zepa_value zepa_trim(zepa_value value) { const char *s = zepa_text(value); size_t from = 0; size_t to = strlen(s); while (from < to && (s[from] == ' ' || s[from] == '\\t' || s[from] == '\\n' || s[from] == '\\r')) from++; while (to > from && (s[to - 1] == ' ' || s[to - 1] == '\\t' || s[to - 1] == '\\n' || s[to - 1] == '\\r')) to--; return zepa_string_new_len(s + from, to - from); }")
+    lines = append(lines, "static zepa_value zepa_split(zepa_value value, zepa_value sep_value) { const char *s = zepa_text(value); const char *sep = zepa_text(sep_value); zepa_value out = zepa_list_new(); size_t sep_len = strlen(sep); if (sep_len == 0) { zepa_list_append(out, zepa_string_new(\"\")); size_t offset = 0; while (s[offset] != 0) { char buffer[8]; size_t n = zepa_utf8_len(s + offset); memcpy(buffer, s + offset, n); buffer[n] = 0; zepa_list_append(out, zepa_string_new(buffer)); offset += n; } zepa_list_append(out, zepa_string_new(\"\")); return out; } const char *cursor = s; for (;;) { const char *hit = strstr(cursor, sep); size_t n = hit == NULL ? strlen(cursor) : (size_t)(hit - cursor); zepa_list_append(out, zepa_string_new_len(cursor, n)); if (hit == NULL) return out; cursor = hit + sep_len; } }")
+    lines = append(lines, "static zepa_value zepa_replace(zepa_value value, zepa_value from_value, zepa_value to_value) { const char *s = zepa_text(value); const char *from = zepa_text(from_value); const char *to = zepa_text(to_value); size_t from_len = strlen(from); zepa_buf buf = {NULL, 0, 0}; const char *cursor = s; for (;;) { const char *hit = from_len == 0 ? cursor : strstr(cursor, from); size_t chunk = hit == NULL ? strlen(cursor) : (size_t)(hit - cursor); zepa_buf_add_len(&buf, cursor, chunk); if (hit == NULL) break; zepa_buf_add(&buf, to); cursor = hit + from_len; if (from_len == 0) { if (*cursor == 0) break; size_t n = zepa_utf8_len(cursor); zepa_buf_add_len(&buf, cursor, n); cursor += n; if (*cursor == 0) { zepa_buf_add(&buf, to); break; } } } return zepa_buf_finish(&buf); }")
     lines = append(lines, "static const unsigned int zepa_sha_k[64] = {0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,0xd807aa98u,0x12835b01u,0x243185beu,0x550c7dc3u,0x72be5d74u,0x80deb1feu,0x9bdc06a7u,0xc19bf174u,0xe49b69c1u,0xefbe4786u,0x0fc19dc6u,0x240ca1ccu,0x2de92c6fu,0x4a7484aau,0x5cb0a9dcu,0x76f988dau,0x983e5152u,0xa831c66du,0xb00327c8u,0xbf597fc7u,0xc6e00bf3u,0xd5a79147u,0x06ca6351u,0x14292967u,0x27b70a85u,0x2e1b2138u,0x4d2c6dfcu,0x53380d13u,0x650a7354u,0x766a0abbu,0x81c2c92eu,0x92722c85u,0xa2bfe8a1u,0xa81a664bu,0xc24b8b70u,0xc76c51a3u,0xd192e819u,0xd6990624u,0xf40e3585u,0x106aa070u,0x19a4c116u,0x1e376c08u,0x2748774cu,0x34b0bcb5u,0x391c0cb3u,0x4ed8aa4au,0x5b9cca4fu,0x682e6ff3u,0x748f82eeu,0x78a5636fu,0x84c87814u,0x8cc70208u,0x90befffau,0xa4506cebu,0xbef9a3f7u,0xc67178f2u};")
     lines = append(lines, "#define ZEPA_ROR(x,n) (((x) >> (n)) | ((x) << (32 - (n))))")
     lines = append(lines, "static void zepa_sha256(const unsigned char *data, size_t len, unsigned char out[32]) {")
@@ -449,24 +470,24 @@ export fn c_backend_emit_header():
     lines = append(lines, "  if (len - i == 3) { int a=zepa_b64url_value(text[i]), b=zepa_b64url_value(text[i+1]), c=zepa_b64url_value(text[i+2]); if (a<0||b<0||c<0||o+2>cap) return -1; out[o++]=(unsigned char)((a<<2)|(b>>4)); out[o++]=(unsigned char)(((b&15)<<4)|(c>>2)); }")
     lines = append(lines, "  return (long)o;")
     lines = append(lines, "}")
-    lines = append(lines, "static long zepa_crypto_text(long value, const char *message) { if (!zepa_is_string(value)) zepa_fail(message); return value; }")
-    lines = append(lines, "static long zepa_sha256_builtin(long value) { zepa_crypto_text(value, \"sha256 expects text\"); const char *text = zepa_string_get(value); unsigned char digest[32]; char hex[65]; zepa_sha256((const unsigned char *)text, strlen(text), digest); zepa_hex_encode(digest, 32, hex); return zepa_string_new(hex); }")
-    lines = append(lines, "static long zepa_hmac_builtin(long key, long message, int url) { if (!zepa_is_string(key)) zepa_fail(url ? \"hmac_sha256_base64url expects a text key\" : \"hmac_sha256 expects a text key\"); if (!zepa_is_string(message)) zepa_fail(url ? \"hmac_sha256_base64url expects a text message\" : \"hmac_sha256 expects a text message\"); const char *k = zepa_string_get(key); const char *m = zepa_string_get(message); if (k[0] == 0) zepa_fail(\"hmac_sha256 expects a non-empty key\"); unsigned char digest[32]; zepa_hmac_sha256((const unsigned char *)k, strlen(k), (const unsigned char *)m, strlen(m), digest); if (url) { char encoded[64]; zepa_b64url_encode(digest, 32, encoded); return zepa_string_new(encoded); } char hex[65]; zepa_hex_encode(digest, 32, hex); return zepa_string_new(hex); }")
-    lines = append(lines, "static long zepa_b64url_encode_builtin(long value) { zepa_crypto_text(value, \"base64url_encode expects text\"); const char *text = zepa_string_get(value); size_t len = strlen(text); char *encoded = (char *)zepa_xrealloc(NULL, ((len + 2) / 3) * 4 + 1); zepa_b64url_encode((const unsigned char *)text, len, encoded); long out = zepa_string_new(encoded); free(encoded); return out; }")
-    lines = append(lines, "static long zepa_b64url_decode_builtin(long value) { zepa_crypto_text(value, \"base64url_decode expects text\"); const char *text = zepa_string_get(value); unsigned char *decoded = (unsigned char *)zepa_xrealloc(NULL, strlen(text) + 1); long n = zepa_b64url_decode(text, decoded, strlen(text)); if (n < 0) { free(decoded); zepa_fail(\"base64url_decode failed: invalid base64url\"); } decoded[n] = 0; long out = zepa_string_new_len((const char *)decoded, (size_t)n); free(decoded); return out; }")
-    lines = append(lines, "static long zepa_constant_time_equals(long left, long right) { if (!zepa_is_string(left) || !zepa_is_string(right)) zepa_fail(\"constant_time_equals expects text\"); const char *a = zepa_string_get(left); const char *b = zepa_string_get(right); size_t la = strlen(a), lb = strlen(b); size_t n = la > lb ? la : lb; unsigned int diff = (unsigned int)(la ^ lb); size_t i; for (i = 0; i < n; ++i) { unsigned char ca = i < la ? (unsigned char)a[i] : 0; unsigned char cb = i < lb ? (unsigned char)b[i] : 0; diff |= (unsigned int)(ca ^ cb); } return diff == 0; }")
-    lines = append(lines, "static int zepa_sort_compare(long left, long right) { if (zepa_is_string(left) && zepa_is_string(right)) return strcmp(zepa_string_get(left), zepa_string_get(right)); if (left < right) return -1; if (left > right) return 1; return 0; }")
-    lines = append(lines, "static long zepa_sort(long handle) { if (!zepa_is_list(handle)) zepa_fail(\"sort expects a list\"); int list = zepa_list_index(handle); int check; int seen_string = 0; int seen_number = 0; for (check = 0; check < zepa_list_lengths[list]; ++check) { long item = zepa_lists[list][check]; if (zepa_is_string(item)) seen_string = 1; else if (zepa_is_map(item)) zepa_fail(\"sort expects a list of numbers or text\"); else seen_number = 1; } if (seen_string && seen_number) zepa_fail(\"sort expects a list of numbers or text\"); long out = zepa_list_new(); int i; for (i = 0; i < zepa_list_lengths[list]; ++i) zepa_list_append(out, zepa_lists[list][i]); int out_list = zepa_list_index(out); for (i = 1; i < zepa_list_lengths[out_list]; ++i) { long item = zepa_lists[out_list][i]; int j = i - 1; while (j >= 0 && zepa_sort_compare(zepa_lists[out_list][j], item) > 0) { zepa_lists[out_list][j + 1] = zepa_lists[out_list][j]; j--; } zepa_lists[out_list][j + 1] = item; } return out; }")
-    lines = append(lines, "static long zepa_range(long start, long end) { long out = zepa_list_new(); long i; for (i = start; i < end; ++i) zepa_list_append(out, i); return out; }")
-    lines = append(lines, "static long zepa_type(long value) { if (zepa_is_object(value)) return zepa_map_class[zepa_map_index(value)]; if (zepa_is_map(value)) return zepa_string_new(\"map\"); if (zepa_is_list(value)) return zepa_string_new(\"list\"); if (zepa_is_string(value)) return zepa_string_new(\"text\"); return zepa_string_new(\"number\"); }")
+    lines = append(lines, "static zepa_value zepa_crypto_text(zepa_value value, const char *message) { if (!zepa_is_string(value)) zepa_fail(message); return value; }")
+    lines = append(lines, "static zepa_value zepa_sha256_builtin(zepa_value value) { zepa_crypto_text(value, \"sha256 expects text\"); const char *text = zepa_string_get(value); unsigned char digest[32]; char hex[65]; zepa_sha256((const unsigned char *)text, strlen(text), digest); zepa_hex_encode(digest, 32, hex); return zepa_string_new(hex); }")
+    lines = append(lines, "static zepa_value zepa_hmac_builtin(zepa_value key, zepa_value message, int url) { if (!zepa_is_string(key)) zepa_fail(url ? \"hmac_sha256_base64url expects a text key\" : \"hmac_sha256 expects a text key\"); if (!zepa_is_string(message)) zepa_fail(url ? \"hmac_sha256_base64url expects a text message\" : \"hmac_sha256 expects a text message\"); const char *k = zepa_string_get(key); const char *m = zepa_string_get(message); if (k[0] == 0) zepa_fail(\"hmac_sha256 expects a non-empty key\"); unsigned char digest[32]; zepa_hmac_sha256((const unsigned char *)k, strlen(k), (const unsigned char *)m, strlen(m), digest); if (url) { char encoded[64]; zepa_b64url_encode(digest, 32, encoded); return zepa_string_new(encoded); } char hex[65]; zepa_hex_encode(digest, 32, hex); return zepa_string_new(hex); }")
+    lines = append(lines, "static zepa_value zepa_b64url_encode_builtin(zepa_value value) { zepa_crypto_text(value, \"base64url_encode expects text\"); const char *text = zepa_string_get(value); size_t len = strlen(text); char *encoded = (char *)zepa_xrealloc(NULL, ((len + 2) / 3) * 4 + 1); zepa_b64url_encode((const unsigned char *)text, len, encoded); zepa_value out = zepa_string_new(encoded); free(encoded); return out; }")
+    lines = append(lines, "static zepa_value zepa_b64url_decode_builtin(zepa_value value) { zepa_crypto_text(value, \"base64url_decode expects text\"); const char *text = zepa_string_get(value); unsigned char *decoded = (unsigned char *)zepa_xrealloc(NULL, strlen(text) + 1); long n = zepa_b64url_decode(text, decoded, strlen(text)); if (n < 0) { free(decoded); zepa_fail(\"base64url_decode failed: invalid base64url\"); } decoded[n] = 0; zepa_value out = zepa_string_new_len((const char *)decoded, (size_t)n); free(decoded); return out; }")
+    lines = append(lines, "static zepa_value zepa_constant_time_equals(zepa_value left, zepa_value right) { if (!zepa_is_string(left) || !zepa_is_string(right)) zepa_fail(\"constant_time_equals expects text\"); const char *a = zepa_string_get(left); const char *b = zepa_string_get(right); size_t la = strlen(a), lb = strlen(b); size_t n = la > lb ? la : lb; unsigned int diff = (unsigned int)(la ^ lb); size_t i; for (i = 0; i < n; ++i) { unsigned char ca = i < la ? (unsigned char)a[i] : 0; unsigned char cb = i < lb ? (unsigned char)b[i] : 0; diff |= (unsigned int)(ca ^ cb); } return zepa_bool(diff == 0); }")
+    lines = append(lines, "static int zepa_sort_compare(zepa_value left, zepa_value right) { if (zepa_is_string(left) && zepa_is_string(right)) return strcmp(zepa_string_get(left), zepa_string_get(right)); if (zepa_payload(left) < zepa_payload(right)) return -1; if (zepa_payload(left) > zepa_payload(right)) return 1; return 0; }")
+    lines = append(lines, "static zepa_value zepa_sort(zepa_value handle) { if (!zepa_is_list(handle)) zepa_fail(\"sort expects a list\"); int list = zepa_list_index(handle); int check; int seen_string = 0; int seen_number = 0; for (check = 0; check < zepa_list_lengths[list]; ++check) { zepa_value item = zepa_lists[list][check]; if (zepa_is_string(item)) seen_string = 1; else if (!zepa_is_number(item)) zepa_fail(\"sort expects a list of numbers or text\"); else seen_number = 1; } if (seen_string && seen_number) zepa_fail(\"sort expects a list of numbers or text\"); zepa_value out = zepa_list_new(); int i; for (i = 0; i < zepa_list_lengths[list]; ++i) zepa_list_append(out, zepa_lists[list][i]); int out_list = zepa_list_index(out); for (i = 1; i < zepa_list_lengths[out_list]; ++i) { zepa_value item = zepa_lists[out_list][i]; int j = i - 1; while (j >= 0 && zepa_sort_compare(zepa_lists[out_list][j], item) > 0) { zepa_lists[out_list][j + 1] = zepa_lists[out_list][j]; j--; } zepa_lists[out_list][j + 1] = item; } return out; }")
+    lines = append(lines, "static zepa_value zepa_range(zepa_value start_value, zepa_value end_value) { zepa_value out = zepa_list_new(); int64_t start = zepa_as_number(start_value, \"range expects number bounds\"); int64_t end = zepa_as_number(end_value, \"range expects number bounds\"); int64_t i; for (i = start; i < end; ++i) zepa_list_append(out, zepa_number(i)); return out; }")
+    lines = append(lines, "static zepa_value zepa_type(zepa_value value) { if (zepa_is_object(value)) return zepa_map_class[zepa_map_index(value)]; if (zepa_is_map(value)) return zepa_string_new(\"map\"); if (zepa_is_list(value)) return zepa_string_new(\"list\"); if (zepa_is_string(value)) return zepa_string_new(\"text\"); if (zepa_is_bool(value)) return zepa_string_new(\"bool\"); if (value == ZEPA_NONE) return zepa_string_new(\"none\"); if (zepa_is_option(value)) return zepa_string_new(\"option\"); if (zepa_is_error(value)) return zepa_string_new(\"result\"); if (zepa_is_task(value)) return zepa_string_new(\"future\"); if (zepa_tag(value) == ZEPA_TAG_CLOSURE) return zepa_string_new(\"closure\"); if (zepa_tag(value) == ZEPA_TAG_MODULE) return zepa_string_new(\"module\"); return zepa_string_new(\"number\"); }")
     lines = append(lines, "static const char *zepa_json_cursor = NULL;")
     lines = append(lines, "static void zepa_json_space(void) { while (*zepa_json_cursor == ' ' || *zepa_json_cursor == '\\t' || *zepa_json_cursor == '\\n' || *zepa_json_cursor == '\\r') zepa_json_cursor++; }")
-    lines = append(lines, "static long zepa_json_any(void);")
-    lines = append(lines, "static long zepa_json_string(void) { zepa_buf buf = {NULL, 0, 0}; zepa_json_cursor++; while (*zepa_json_cursor != 0 && *zepa_json_cursor != '\"') { char chunk[8]; size_t n = 0; if (*zepa_json_cursor == '\\\\') { zepa_json_cursor++; char esc = *zepa_json_cursor; if (esc == 'n') chunk[n++] = '\\n'; else if (esc == 't') chunk[n++] = '\\t'; else if (esc == 'r') chunk[n++] = '\\r'; else if (esc == 'u') { unsigned code = 0; int i; for (i = 0; i < 4; ++i) { zepa_json_cursor++; char h = *zepa_json_cursor; code *= 16; if (h >= '0' && h <= '9') code += (unsigned)(h - '0'); else if (h >= 'a' && h <= 'f') code += (unsigned)(h - 'a' + 10); else if (h >= 'A' && h <= 'F') code += (unsigned)(h - 'A' + 10); } if (code < 0x80) chunk[n++] = (char)code; else if (code < 0x800) { chunk[n++] = (char)(0xC0 | (code >> 6)); chunk[n++] = (char)(0x80 | (code & 0x3F)); } else { chunk[n++] = (char)(0xE0 | (code >> 12)); chunk[n++] = (char)(0x80 | ((code >> 6) & 0x3F)); chunk[n++] = (char)(0x80 | (code & 0x3F)); } } else chunk[n++] = esc; if (*zepa_json_cursor != 0) zepa_json_cursor++; } else { n = zepa_utf8_len(zepa_json_cursor); memcpy(chunk, zepa_json_cursor, n); zepa_json_cursor += n; } zepa_buf_add_len(&buf, chunk, n); } if (*zepa_json_cursor == '\"') zepa_json_cursor++; return zepa_buf_finish(&buf); }")
-    lines = append(lines, "static long zepa_json_any(void) { zepa_json_space(); char c = *zepa_json_cursor; if (c == '\"') return zepa_json_string(); if (c == '[') { zepa_json_cursor++; long out = zepa_list_new(); zepa_json_space(); if (*zepa_json_cursor == ']') { zepa_json_cursor++; return out; } for (;;) { zepa_list_append(out, zepa_json_any()); zepa_json_space(); if (*zepa_json_cursor == ',') { zepa_json_cursor++; continue; } if (*zepa_json_cursor == ']') zepa_json_cursor++; return out; } } if (c == '{') { zepa_json_cursor++; long out = zepa_map_new(); zepa_json_space(); if (*zepa_json_cursor == '}') { zepa_json_cursor++; return out; } for (;;) { zepa_json_space(); long key = zepa_json_string(); zepa_json_space(); if (*zepa_json_cursor == ':') zepa_json_cursor++; long item = zepa_json_any(); zepa_map_set(out, key, item); zepa_json_space(); if (*zepa_json_cursor == ',') { zepa_json_cursor++; continue; } if (*zepa_json_cursor == '}') zepa_json_cursor++; return out; } } if (strncmp(zepa_json_cursor, \"true\", 4) == 0) { zepa_json_cursor += 4; return 1; } if (strncmp(zepa_json_cursor, \"false\", 5) == 0) { zepa_json_cursor += 5; return 0; } if (strncmp(zepa_json_cursor, \"null\", 4) == 0) { zepa_json_cursor += 4; return 0; } const char *start = zepa_json_cursor; while ((*zepa_json_cursor >= '0' && *zepa_json_cursor <= '9') || *zepa_json_cursor == '-' || *zepa_json_cursor == '+' || *zepa_json_cursor == '.' || *zepa_json_cursor == 'e' || *zepa_json_cursor == 'E') zepa_json_cursor++; if (zepa_json_cursor == start) zepa_fail(\"from_json failed: unexpected character\"); char buffer[64]; size_t n = (size_t)(zepa_json_cursor - start); if (n > 63) n = 63; memcpy(buffer, start, n); buffer[n] = 0; return atol(buffer); }")
-    lines = append(lines, "static long zepa_from_json(long value) { zepa_json_cursor = zepa_text(value); long out = zepa_json_any(); zepa_json_space(); return out; }")
-    lines = append(lines, "static long zepa_read_text(long path) { return zepa_read_file(path); }")
-    lines = append(lines, "static long zepa_write_text(long path, long content) { if (!zepa_write_file(path, content)) zepa_fail(\"write_text failed\"); return 0; }")
+    lines = append(lines, "static zepa_value zepa_json_any(void);")
+    lines = append(lines, "static zepa_value zepa_json_string(void) { zepa_buf buf = {NULL, 0, 0}; zepa_json_cursor++; while (*zepa_json_cursor != 0 && *zepa_json_cursor != '\"') { char chunk[8]; size_t n = 0; if (*zepa_json_cursor == '\\\\') { zepa_json_cursor++; char esc = *zepa_json_cursor; if (esc == 'n') chunk[n++] = '\\n'; else if (esc == 't') chunk[n++] = '\\t'; else if (esc == 'r') chunk[n++] = '\\r'; else if (esc == 'u') { unsigned code = 0; int i; for (i = 0; i < 4; ++i) { zepa_json_cursor++; char h = *zepa_json_cursor; code *= 16; if (h >= '0' && h <= '9') code += (unsigned)(h - '0'); else if (h >= 'a' && h <= 'f') code += (unsigned)(h - 'a' + 10); else if (h >= 'A' && h <= 'F') code += (unsigned)(h - 'A' + 10); } if (code < 0x80) chunk[n++] = (char)code; else if (code < 0x800) { chunk[n++] = (char)(0xC0 | (code >> 6)); chunk[n++] = (char)(0x80 | (code & 0x3F)); } else { chunk[n++] = (char)(0xE0 | (code >> 12)); chunk[n++] = (char)(0x80 | ((code >> 6) & 0x3F)); chunk[n++] = (char)(0x80 | (code & 0x3F)); } } else chunk[n++] = esc; if (*zepa_json_cursor != 0) zepa_json_cursor++; } else { n = zepa_utf8_len(zepa_json_cursor); memcpy(chunk, zepa_json_cursor, n); zepa_json_cursor += n; } zepa_buf_add_len(&buf, chunk, n); } if (*zepa_json_cursor == '\"') zepa_json_cursor++; return zepa_buf_finish(&buf); }")
+    lines = append(lines, "static zepa_value zepa_json_any(void) { zepa_json_space(); char c = *zepa_json_cursor; if (c == '\"') return zepa_json_string(); if (c == '[') { zepa_json_cursor++; zepa_value out = zepa_list_new(); zepa_json_space(); if (*zepa_json_cursor == ']') { zepa_json_cursor++; return out; } for (;;) { zepa_list_append(out, zepa_json_any()); zepa_json_space(); if (*zepa_json_cursor == ',') { zepa_json_cursor++; continue; } if (*zepa_json_cursor == ']') zepa_json_cursor++; return out; } } if (c == '{') { zepa_json_cursor++; zepa_value out = zepa_map_new(); zepa_json_space(); if (*zepa_json_cursor == '}') { zepa_json_cursor++; return out; } for (;;) { zepa_json_space(); zepa_value key = zepa_json_string(); zepa_json_space(); if (*zepa_json_cursor == ':') zepa_json_cursor++; zepa_value item = zepa_json_any(); zepa_map_set(out, key, item); zepa_json_space(); if (*zepa_json_cursor == ',') { zepa_json_cursor++; continue; } if (*zepa_json_cursor == '}') zepa_json_cursor++; return out; } } if (strncmp(zepa_json_cursor, \"true\", 4) == 0) { zepa_json_cursor += 4; return ZEPA_TRUE; } if (strncmp(zepa_json_cursor, \"false\", 5) == 0) { zepa_json_cursor += 5; return ZEPA_FALSE; } if (strncmp(zepa_json_cursor, \"null\", 4) == 0) { zepa_json_cursor += 4; return ZEPA_NONE; } const char *start = zepa_json_cursor; while ((*zepa_json_cursor >= '0' && *zepa_json_cursor <= '9') || *zepa_json_cursor == '-' || *zepa_json_cursor == '+' || *zepa_json_cursor == '.' || *zepa_json_cursor == 'e' || *zepa_json_cursor == 'E') zepa_json_cursor++; if (zepa_json_cursor == start) zepa_fail(\"from_json failed: unexpected character\"); char buffer[64]; size_t n = (size_t)(zepa_json_cursor - start); if (n > 63) n = 63; memcpy(buffer, start, n); buffer[n] = 0; if (strchr(buffer, '.') != NULL || strchr(buffer, 'e') != NULL || strchr(buffer, 'E') != NULL) zepa_fail(\"from_json failed: non-integer number\"); return zepa_number(strtoll(buffer, NULL, 10)); }")
+    lines = append(lines, "static zepa_value zepa_from_json(zepa_value value) { zepa_json_cursor = zepa_text(value); zepa_value out = zepa_json_any(); zepa_json_space(); return out; }")
+    lines = append(lines, "static zepa_value zepa_read_text(zepa_value path) { return zepa_read_file(path); }")
+    lines = append(lines, "static zepa_value zepa_write_text(zepa_value path, zepa_value content) { if (zepa_write_file(path, content) == ZEPA_FALSE) zepa_fail(\"write_text failed\"); return ZEPA_NONE; }")
     # Batch2 primitives (full self-host plan): env/stderr/platform/
     # binary IO/sha256-bytes+file/dir ops. Semantics mirror the Rust
     # evaluator + Python C backend: env() is "" when unset (has_env
@@ -479,10 +500,10 @@ export fn c_backend_emit_header():
     # Rust host streams -- same digest, different memory profile.
     # No workspace confinement / capability gate in the C seed, same
     # declared divergence as read_file/list_dir/process_run.
-    lines = append(lines, "static long zepa_env_builtin(long name) { if (!zepa_is_string(name)) zepa_fail(\"env expects a text key\"); const char *value = getenv(zepa_string_get(name)); return zepa_string_new(value ? value : \"\"); }")
-    lines = append(lines, "static long zepa_has_env_builtin(long name) { if (!zepa_is_string(name)) zepa_fail(\"has_env expects a text key\"); return getenv(zepa_string_get(name)) != NULL; }")
-    lines = append(lines, "static long zepa_env_get_builtin(long name, long fallback) { if (!zepa_is_string(name) || !zepa_is_string(fallback)) zepa_fail(\"env_get expects two text arguments\"); const char *value = getenv(zepa_string_get(name)); return zepa_string_new(value ? value : zepa_string_get(fallback)); }")
-    lines = append(lines, "static long zepa_stderr_write(long value) { if (!zepa_is_string(value)) zepa_fail(\"stderr_write expects text\"); const char *text = zepa_string_get(value); size_t len = strlen(text); if (len > 8388608) zepa_fail(\"stderr_write exceeds the 8388608 byte limit\"); if (len > 0 && fwrite(text, 1, len, stderr) != len) zepa_fail(\"stderr_write failed\"); fflush(stderr); return (long)len; }")
+    lines = append(lines, "static zepa_value zepa_env_builtin(zepa_value name) { if (!zepa_is_string(name)) zepa_fail(\"env expects a text key\"); const char *value = getenv(zepa_string_get(name)); return zepa_string_new(value ? value : \"\"); }")
+    lines = append(lines, "static zepa_value zepa_has_env_builtin(zepa_value name) { if (!zepa_is_string(name)) zepa_fail(\"has_env expects a text key\"); return zepa_bool(getenv(zepa_string_get(name)) != NULL); }")
+    lines = append(lines, "static zepa_value zepa_env_get_builtin(zepa_value name, zepa_value fallback) { if (!zepa_is_string(name) || !zepa_is_string(fallback)) zepa_fail(\"env_get expects two text arguments\"); const char *value = getenv(zepa_string_get(name)); return zepa_string_new(value ? value : zepa_string_get(fallback)); }")
+    lines = append(lines, "static zepa_value zepa_stderr_write(zepa_value value) { if (!zepa_is_string(value)) zepa_fail(\"stderr_write expects text\"); const char *text = zepa_string_get(value); size_t len = strlen(text); if (len > 8388608) zepa_fail(\"stderr_write exceeds the 8388608 byte limit\"); if (len > 0 && fwrite(text, 1, len, stderr) != len) zepa_fail(\"stderr_write failed\"); fflush(stderr); return zepa_number((int64_t)len); }")
     # Batch5 primitives (LSP/tooling): codepoints + stdio. Semantics
     # mirror the Rust evaluator: stdin_read_line strips LF/CRLF and
     # returns none (0) at EOF, stdin_read_exact(n) reads exactly n
@@ -493,17 +514,17 @@ export fn c_backend_emit_header():
     # codepoints decodes UTF-8; an invalid byte yields its byte
     # value (Rust text is always valid UTF-8, so this only surfaces
     # for C-side strings built from raw file bytes).
-    lines = append(lines, "static long zepa_codepoints(long value) { if (!zepa_is_string(value)) zepa_fail(\"codepoints expects text\"); const unsigned char *s = (const unsigned char *)zepa_string_get(value); long out = zepa_list_new(); size_t i = 0; while (s[i] != 0) { unsigned long cp; size_t n; if (s[i] < 0x80) { cp = s[i]; n = 1; } else if ((s[i] & 0xE0) == 0xC0 && (s[i + 1] & 0xC0) == 0x80) { cp = ((unsigned long)(s[i] & 0x1F) << 6) | (unsigned long)(s[i + 1] & 0x3F); n = 2; } else if ((s[i] & 0xF0) == 0xE0 && (s[i + 1] & 0xC0) == 0x80 && (s[i + 2] & 0xC0) == 0x80) { cp = ((unsigned long)(s[i] & 0x0F) << 12) | ((unsigned long)(s[i + 1] & 0x3F) << 6) | (unsigned long)(s[i + 2] & 0x3F); n = 3; } else if ((s[i] & 0xF8) == 0xF0 && (s[i + 1] & 0xC0) == 0x80 && (s[i + 2] & 0xC0) == 0x80 && (s[i + 3] & 0xC0) == 0x80) { cp = ((unsigned long)(s[i] & 0x07) << 18) | ((unsigned long)(s[i + 1] & 0x3F) << 12) | ((unsigned long)(s[i + 2] & 0x3F) << 6) | (unsigned long)(s[i + 3] & 0x3F); n = 4; } else { cp = s[i]; n = 1; } zepa_list_append(out, (long)cp); i += n; } return out; }")
+    lines = append(lines, "static zepa_value zepa_codepoints(zepa_value value) { if (!zepa_is_string(value)) zepa_fail(\"codepoints expects text\"); const unsigned char *s = (const unsigned char *)zepa_string_get(value); zepa_value out = zepa_list_new(); size_t i = 0; while (s[i] != 0) { unsigned long cp; size_t n; if (s[i] < 0x80) { cp = s[i]; n = 1; } else if ((s[i] & 0xE0) == 0xC0 && (s[i + 1] & 0xC0) == 0x80) { cp = ((unsigned long)(s[i] & 0x1F) << 6) | (unsigned long)(s[i + 1] & 0x3F); n = 2; } else if ((s[i] & 0xF0) == 0xE0 && (s[i + 1] & 0xC0) == 0x80 && (s[i + 2] & 0xC0) == 0x80) { cp = ((unsigned long)(s[i] & 0x0F) << 12) | ((unsigned long)(s[i + 1] & 0x3F) << 6) | (unsigned long)(s[i + 2] & 0x3F); n = 3; } else if ((s[i] & 0xF8) == 0xF0 && (s[i + 1] & 0xC0) == 0x80 && (s[i + 2] & 0xC0) == 0x80 && (s[i + 3] & 0xC0) == 0x80) { cp = ((unsigned long)(s[i] & 0x07) << 18) | ((unsigned long)(s[i + 1] & 0x3F) << 12) | ((unsigned long)(s[i + 2] & 0x3F) << 6) | (unsigned long)(s[i + 3] & 0x3F); n = 4; } else { cp = s[i]; n = 1; } zepa_list_append(out, zepa_number((int64_t)cp)); i += n; } return out; }")
     lines = append(lines, "static void zepa_stdio_binary(void) {")
     lines = append(lines, "#if defined(_WIN32)")
     lines = append(lines, "  static int done = 0; if (!done) { done = 1; _setmode(_fileno(stdin), _O_BINARY); _setmode(_fileno(stdout), _O_BINARY); }")
     lines = append(lines, "#endif")
     lines = append(lines, "}")
-    lines = append(lines, "static long zepa_stdin_read_line(void) { zepa_stdio_binary(); zepa_buf buf = {NULL, 0, 0}; int c; int any = 0; int saw_newline = 0; while ((c = fgetc(stdin)) != EOF) { any = 1; if (c == '\\n') { saw_newline = 1; break; } char ch = (char)c; zepa_buf_add_len(&buf, &ch, 1); if (buf.len > 8388608) { free(buf.data); zepa_fail(\"stdin_read_line exceeds the 8388608 byte limit\"); } } if (!any) { free(buf.data); return 0; } if (saw_newline && buf.len > 0 && buf.data[buf.len - 1] == '\\r') { buf.len -= 1; buf.data[buf.len] = 0; } return zepa_buf_finish(&buf); }")
-    lines = append(lines, "static long zepa_stdin_read_exact(long count) { if (count < 0 || count > 8388608) zepa_fail(\"stdin_read_exact byte count must be between 0 and 8388608\"); zepa_stdio_binary(); if (count == 0) return zepa_string_new(\"\"); char *data = (char *)zepa_xrealloc(NULL, (size_t)count + 1); size_t filled = 0; while (filled < (size_t)count) { size_t got = fread(data + filled, 1, (size_t)count - filled, stdin); if (got == 0) { if (filled == 0) { free(data); return 0; } free(data); zepa_fail(\"stdin_read_exact reached end of input before the requested byte count\"); } filled += got; } data[count] = 0; long out = zepa_string_new_len(data, (size_t)count); free(data); return out; }")
-    lines = append(lines, "static long zepa_stdout_write(long value) { if (!zepa_is_string(value)) zepa_fail(\"stdout_write expects text\"); zepa_stdio_binary(); const char *text = zepa_string_get(value); size_t len = strlen(text); if (len > 8388608) zepa_fail(\"stdout_write exceeds the 8388608 byte limit\"); if (len > 0 && fwrite(text, 1, len, stdout) != len) zepa_fail(\"stdout_write failed\"); return (long)len; }")
-    lines = append(lines, "static long zepa_stdout_flush(void) { if (fflush(stdout) != 0) zepa_fail(\"stdout_flush failed\"); return 0; }")
-    lines = append(lines, "static long zepa_platform_builtin(void) {")
+    lines = append(lines, "static zepa_value zepa_stdin_read_line(void) { zepa_stdio_binary(); zepa_buf buf = {NULL, 0, 0}; int c; int any = 0; int saw_newline = 0; while ((c = fgetc(stdin)) != EOF) { any = 1; if (c == '\\n') { saw_newline = 1; break; } char ch = (char)c; zepa_buf_add_len(&buf, &ch, 1); if (buf.len > 8388608) { free(buf.data); zepa_fail(\"stdin_read_line exceeds the 8388608 byte limit\"); } } if (!any) { free(buf.data); return ZEPA_NONE; } if (saw_newline && buf.len > 0 && buf.data[buf.len - 1] == '\\r') { buf.len -= 1; buf.data[buf.len] = 0; } return zepa_buf_finish(&buf); }")
+    lines = append(lines, "static zepa_value zepa_stdin_read_exact(zepa_value count_value) { int64_t count = zepa_as_number(count_value, \"stdin_read_exact expects a number byte count\"); if (count < 0 || count > 8388608) zepa_fail(\"stdin_read_exact byte count must be between 0 and 8388608\"); zepa_stdio_binary(); if (count == 0) return zepa_string_new(\"\"); char *data = (char *)zepa_xrealloc(NULL, (size_t)count + 1); size_t filled = 0; while (filled < (size_t)count) { size_t got = fread(data + filled, 1, (size_t)count - filled, stdin); if (got == 0) { if (filled == 0) { free(data); return ZEPA_NONE; } free(data); zepa_fail(\"stdin_read_exact reached end of input before the requested byte count\"); } filled += got; } data[count] = 0; zepa_value out = zepa_string_new_len(data, (size_t)count); free(data); return out; }")
+    lines = append(lines, "static zepa_value zepa_stdout_write(zepa_value value) { if (!zepa_is_string(value)) zepa_fail(\"stdout_write expects text\"); zepa_stdio_binary(); const char *text = zepa_string_get(value); size_t len = strlen(text); if (len > 8388608) zepa_fail(\"stdout_write exceeds the 8388608 byte limit\"); if (len > 0 && fwrite(text, 1, len, stdout) != len) zepa_fail(\"stdout_write failed\"); return zepa_number((int64_t)len); }")
+    lines = append(lines, "static zepa_value zepa_stdout_flush(void) { if (fflush(stdout) != 0) zepa_fail(\"stdout_flush failed\"); return ZEPA_NONE; }")
+    lines = append(lines, "static zepa_value zepa_platform_builtin(void) {")
     lines = append(lines, "#if defined(_WIN32)")
     lines = append(lines, "  return zepa_string_new(\"windows\");")
     lines = append(lines, "#elif defined(__APPLE__)")
@@ -514,18 +535,18 @@ export fn c_backend_emit_header():
     lines = append(lines, "  return zepa_string_new(\"unknown\");")
     lines = append(lines, "#endif")
     lines = append(lines, "}")
-    lines = append(lines, "static long zepa_exe_suffix_builtin(void) {")
+    lines = append(lines, "static zepa_value zepa_exe_suffix_builtin(void) {")
     lines = append(lines, "#if defined(_WIN32)")
     lines = append(lines, "  return zepa_string_new(\".exe\");")
     lines = append(lines, "#else")
     lines = append(lines, "  return zepa_string_new(\"\");")
     lines = append(lines, "#endif")
     lines = append(lines, "}")
-    lines = append(lines, "static unsigned char *zepa_bytes_from_list(long handle, const char *name, size_t *out_len) { if (!zepa_is_list(handle)) { char buffer[128]; snprintf(buffer, sizeof(buffer), \"%s expects a list of byte values\", name); zepa_fail(buffer); } int list = zepa_list_index(handle); int count = zepa_list_lengths[list]; if (count > 8388608) { char buffer[128]; snprintf(buffer, sizeof(buffer), \"%s exceeds the 8388608 byte limit\", name); zepa_fail(buffer); } unsigned char *bytes = (unsigned char *)zepa_xrealloc(NULL, count > 0 ? (size_t)count : 1); int i; for (i = 0; i < count; ++i) { long item = zepa_lists[list][i]; if (item < 0 || item > 255) { char buffer[128]; snprintf(buffer, sizeof(buffer), \"%s expects byte values 0-255\", name); free(bytes); zepa_fail(buffer); } bytes[i] = (unsigned char)item; } *out_len = (size_t)count; return bytes; }")
-    lines = append(lines, "static long zepa_read_bytes(long path) { if (!zepa_is_string(path)) zepa_fail(\"read_bytes expects a text path\"); FILE *fh = fopen(zepa_string_get(path), \"rb\"); if (fh == NULL) return zepa_error_new(zepa_string_new(\"read_bytes_failed\")); long out = zepa_list_new(); unsigned char chunk[8192]; size_t got; size_t total = 0; while ((got = fread(chunk, 1, sizeof(chunk), fh)) > 0) { total += got; if (total > 8388608) { fclose(fh); return zepa_error_new(zepa_string_new(\"read_bytes_failed\")); } size_t i; for (i = 0; i < got; ++i) zepa_list_append(out, (long)chunk[i]); } int failed = ferror(fh); fclose(fh); if (failed) return zepa_error_new(zepa_string_new(\"read_bytes_failed\")); return out; }")
-    lines = append(lines, "static long zepa_write_bytes(long path, long content) { if (!zepa_is_string(path)) zepa_fail(\"write_bytes expects a text path\"); size_t len = 0; unsigned char *bytes = zepa_bytes_from_list(content, \"write_bytes\", &len); FILE *fh = fopen(zepa_string_get(path), \"wb\"); if (fh == NULL) { free(bytes); return 0; } int ok = len == 0 || fwrite(bytes, 1, len, fh) == len; if (fclose(fh) != 0) ok = 0; free(bytes); return ok; }")
-    lines = append(lines, "static long zepa_sha256_bytes_builtin(long value) { size_t len = 0; unsigned char *bytes = zepa_bytes_from_list(value, \"sha256_bytes\", &len); unsigned char digest[32]; char hex[65]; zepa_sha256(bytes, len, digest); free(bytes); zepa_hex_encode(digest, 32, hex); return zepa_string_new(hex); }")
-    lines = append(lines, "static long zepa_sha256_file_builtin(long path) { if (!zepa_is_string(path)) zepa_fail(\"sha256_file expects a text path\"); FILE *fh = fopen(zepa_string_get(path), \"rb\"); if (fh == NULL) return zepa_error_new(zepa_string_new(\"sha256_file_failed\")); zepa_buf buf = {NULL, 0, 0}; char chunk[8192]; size_t got; while ((got = fread(chunk, 1, sizeof(chunk), fh)) > 0) zepa_buf_add_len(&buf, chunk, got); int failed = ferror(fh); fclose(fh); if (failed) { free(buf.data); return zepa_error_new(zepa_string_new(\"sha256_file_failed\")); } unsigned char digest[32]; char hex[65]; zepa_sha256((const unsigned char *)(buf.data ? buf.data : \"\"), buf.len, digest); free(buf.data); zepa_hex_encode(digest, 32, hex); return zepa_string_new(hex); }")
+    lines = append(lines, "static unsigned char *zepa_bytes_from_list(zepa_value handle, const char *name, size_t *out_len) { if (!zepa_is_list(handle)) { char buffer[128]; snprintf(buffer, sizeof(buffer), \"%s expects a list of byte values\", name); zepa_fail(buffer); } int list = zepa_list_index(handle); int count = zepa_list_lengths[list]; if (count > 8388608) { char buffer[128]; snprintf(buffer, sizeof(buffer), \"%s exceeds the 8388608 byte limit\", name); zepa_fail(buffer); } unsigned char *bytes = (unsigned char *)zepa_xrealloc(NULL, count > 0 ? (size_t)count : 1); int i; for (i = 0; i < count; ++i) { zepa_value item = zepa_lists[list][i]; if (!zepa_is_number(item) || zepa_payload(item) < 0 || zepa_payload(item) > 255) { char buffer[128]; snprintf(buffer, sizeof(buffer), \"%s expects byte values 0-255\", name); free(bytes); zepa_fail(buffer); } bytes[i] = (unsigned char)zepa_payload(item); } *out_len = (size_t)count; return bytes; }")
+    lines = append(lines, "static zepa_value zepa_read_bytes(zepa_value path) { if (!zepa_is_string(path)) zepa_fail(\"read_bytes expects a text path\"); FILE *fh = fopen(zepa_string_get(path), \"rb\"); if (fh == NULL) return zepa_error_new(zepa_string_new(\"read_bytes_failed\")); zepa_value out = zepa_list_new(); unsigned char chunk[8192]; size_t got; size_t total = 0; while ((got = fread(chunk, 1, sizeof(chunk), fh)) > 0) { total += got; if (total > 8388608) { fclose(fh); return zepa_error_new(zepa_string_new(\"read_bytes_failed\")); } size_t i; for (i = 0; i < got; ++i) zepa_list_append(out, zepa_number(chunk[i])); } int failed = ferror(fh); fclose(fh); if (failed) return zepa_error_new(zepa_string_new(\"read_bytes_failed\")); return out; }")
+    lines = append(lines, "static zepa_value zepa_write_bytes(zepa_value path, zepa_value content) { if (!zepa_is_string(path)) zepa_fail(\"write_bytes expects a text path\"); size_t len = 0; unsigned char *bytes = zepa_bytes_from_list(content, \"write_bytes\", &len); FILE *fh = fopen(zepa_string_get(path), \"wb\"); if (fh == NULL) { free(bytes); return ZEPA_FALSE; } int ok = len == 0 || fwrite(bytes, 1, len, fh) == len; if (fclose(fh) != 0) ok = 0; free(bytes); return zepa_bool(ok); }")
+    lines = append(lines, "static zepa_value zepa_sha256_bytes_builtin(zepa_value value) { size_t len = 0; unsigned char *bytes = zepa_bytes_from_list(value, \"sha256_bytes\", &len); unsigned char digest[32]; char hex[65]; zepa_sha256(bytes, len, digest); free(bytes); zepa_hex_encode(digest, 32, hex); return zepa_string_new(hex); }")
+    lines = append(lines, "static zepa_value zepa_sha256_file_builtin(zepa_value path) { if (!zepa_is_string(path)) zepa_fail(\"sha256_file expects a text path\"); FILE *fh = fopen(zepa_string_get(path), \"rb\"); if (fh == NULL) return zepa_error_new(zepa_string_new(\"sha256_file_failed\")); zepa_buf buf = {NULL, 0, 0}; char chunk[8192]; size_t got; while ((got = fread(chunk, 1, sizeof(chunk), fh)) > 0) zepa_buf_add_len(&buf, chunk, got); int failed = ferror(fh); fclose(fh); if (failed) { free(buf.data); return zepa_error_new(zepa_string_new(\"sha256_file_failed\")); } unsigned char digest[32]; char hex[65]; zepa_sha256((const unsigned char *)(buf.data ? buf.data : \"\"), buf.len, digest); free(buf.data); zepa_hex_encode(digest, 32, hex); return zepa_string_new(hex); }")
     lines = append(lines, "static int zepa_path_is_dir(const char *name) {")
     lines = append(lines, "#if defined(_WIN32)")
     lines = append(lines, "  DWORD attrs = GetFileAttributesA(name); return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;")
@@ -533,24 +554,24 @@ export fn c_backend_emit_header():
     lines = append(lines, "  struct stat st; return stat(name, &st) == 0 && S_ISDIR(st.st_mode);")
     lines = append(lines, "#endif")
     lines = append(lines, "}")
-    lines = append(lines, "static long zepa_make_dir(long path) { if (!zepa_is_string(path)) zepa_fail(\"make_dir expects a text path\"); const char *name = zepa_string_get(path); if (name[0] == 0) return 0;")
+    lines = append(lines, "static zepa_value zepa_make_dir(zepa_value path) { if (!zepa_is_string(path)) zepa_fail(\"make_dir expects a text path\"); const char *name = zepa_string_get(path); if (name[0] == 0) return ZEPA_FALSE;")
     lines = append(lines, "#if defined(_WIN32)")
-    lines = append(lines, "  if (_mkdir(name) == 0) return 1;")
+    lines = append(lines, "  if (_mkdir(name) == 0) return ZEPA_TRUE;")
     lines = append(lines, "#else")
-    lines = append(lines, "  if (mkdir(name, 0777) == 0) return 1;")
+    lines = append(lines, "  if (mkdir(name, 0777) == 0) return ZEPA_TRUE;")
     lines = append(lines, "#endif")
-    lines = append(lines, "  return zepa_path_is_dir(name); }")
-    lines = append(lines, "static long zepa_remove_file(long path) { if (!zepa_is_string(path)) zepa_fail(\"remove_file expects a text path\"); const char *name = zepa_string_get(path); if (name[0] == 0 || zepa_path_is_dir(name)) return 0; return remove(name) == 0; }")
-    lines = append(lines, "static long zepa_remove_dir(long path) { if (!zepa_is_string(path)) zepa_fail(\"remove_dir expects a text path\"); const char *name = zepa_string_get(path); if (name[0] == 0) return 0;")
+    lines = append(lines, "  return zepa_bool(zepa_path_is_dir(name)); }")
+    lines = append(lines, "static zepa_value zepa_remove_file(zepa_value path) { if (!zepa_is_string(path)) zepa_fail(\"remove_file expects a text path\"); const char *name = zepa_string_get(path); if (name[0] == 0 || zepa_path_is_dir(name)) return ZEPA_FALSE; return zepa_bool(remove(name) == 0); }")
+    lines = append(lines, "static zepa_value zepa_remove_dir(zepa_value path) { if (!zepa_is_string(path)) zepa_fail(\"remove_dir expects a text path\"); const char *name = zepa_string_get(path); if (name[0] == 0) return ZEPA_FALSE;")
     lines = append(lines, "#if defined(_WIN32)")
-    lines = append(lines, "  return _rmdir(name) == 0;")
+    lines = append(lines, "  return zepa_bool(_rmdir(name) == 0);")
     lines = append(lines, "#else")
-    lines = append(lines, "  return rmdir(name) == 0;")
+    lines = append(lines, "  return zepa_bool(rmdir(name) == 0);")
     lines = append(lines, "#endif")
     lines = append(lines, "}")
-    lines = append(lines, "static long zepa_rename_path(long from, long to) { if (!zepa_is_string(from) || !zepa_is_string(to)) zepa_fail(\"rename_path expects two text paths\"); const char *src = zepa_string_get(from); const char *dst = zepa_string_get(to); if (src[0] == 0 || dst[0] == 0) return 0; return rename(src, dst) == 0; }")
+    lines = append(lines, "static zepa_value zepa_rename_path(zepa_value from, zepa_value to) { if (!zepa_is_string(from) || !zepa_is_string(to)) zepa_fail(\"rename_path expects two text paths\"); const char *src = zepa_string_get(from); const char *dst = zepa_string_get(to); if (src[0] == 0 || dst[0] == 0) return ZEPA_FALSE; return zepa_bool(rename(src, dst) == 0); }")
     lines = append(lines, "static int g_argc = 0;")
-    lines = append(lines, "static long g_argv_list = 0;")
+    lines = append(lines, "static zepa_value g_argv_list = ZEPA_NONE;")
     lines = append(lines, "static void init_argv(int argc, char **argv) {")
     lines = append(lines, "  g_argc = argc;")
     lines = append(lines, "  g_argv_list = zepa_list_new();")
@@ -563,23 +584,23 @@ export fn c_backend_emit_header():
 
 export fn c_backend_emit_db_header():
     let lines = ["#include <time.h>"]
-    lines = append(lines, "typedef long zepa_db_value;")
+    lines = append(lines, "typedef zepa_value zepa_db_value;")
     lines = append(lines, "static int zdb_is_text(zepa_db_value v) { return zepa_is_string(v); }")
     lines = append(lines, "static const char *zdb_text(zepa_db_value v) { return zepa_string_get(v); }")
     lines = append(lines, "static int zdb_is_list(zepa_db_value v) { return zepa_is_list(v); }")
-    lines = append(lines, "static int zdb_list_len(zepa_db_value v) { return (int)zepa_list_len(v); }")
+    lines = append(lines, "static int zdb_list_len(zepa_db_value v) { return (int)zepa_payload(zepa_list_len(v)); }")
     lines = append(lines, "static zepa_db_value zdb_list_get(zepa_db_value v, int i) { return zepa_lists[zepa_list_index(v)][i]; }")
-    lines = append(lines, "static int zdb_is_none(zepa_db_value v) { (void)v; return 0; }")
-    lines = append(lines, "static int zdb_is_bool(zepa_db_value v) { (void)v; return 0; }")
-    lines = append(lines, "static int zdb_bool_value(zepa_db_value v) { return v != 0; }")
-    lines = append(lines, "static int zdb_is_number(zepa_db_value v) { return !zepa_is_string(v) && !zepa_is_list(v) && !zepa_is_map(v) && v > ZEPA_DB_BASE; } /* tagged handle ranges: only plain integers bind as numbers */")
-    lines = append(lines, "static long zdb_number_value(zepa_db_value v) { return v; }")
-    lines = append(lines, "static long zdb_handle_number(zepa_db_value v) { return v <= ZEPA_DB_BASE ? ZEPA_DB_BASE - v + 1 : 0; }")
-    lines = append(lines, "static zepa_db_value zdb_from_handle(long h) { return ZEPA_DB_BASE - (h - 1); }")
-    lines = append(lines, "static zepa_db_value zdb_from_number(long n) { return n; }")
-    lines = append(lines, "static zepa_db_value zdb_from_bool(int b) { return b ? 1 : 0; }")
+    lines = append(lines, "static int zdb_is_none(zepa_db_value v) { return v == ZEPA_NONE; }")
+    lines = append(lines, "static int zdb_is_bool(zepa_db_value v) { return zepa_is_bool(v); }")
+    lines = append(lines, "static int zdb_bool_value(zepa_db_value v) { return (int)zepa_payload(v); }")
+    lines = append(lines, "static int zdb_is_number(zepa_db_value v) { return zepa_is_number(v); }")
+    lines = append(lines, "static long zdb_number_value(zepa_db_value v) { return (zepa_value)zepa_payload(v); }")
+    lines = append(lines, "static long zdb_handle_number(zepa_db_value v) { return zepa_is_number(v) ? (zepa_value)zepa_payload(v) : 0; }")
+    lines = append(lines, "static zepa_db_value zdb_from_handle(long h) { return zepa_number(h); }")
+    lines = append(lines, "static zepa_db_value zdb_from_number(int64_t n) { return zepa_number(n); }")
+    lines = append(lines, "static zepa_db_value zdb_from_bool(int b) { return zepa_bool(b); }")
     lines = append(lines, "static zepa_db_value zdb_from_text(const char *s) { return zepa_string_new(s); }")
-    lines = append(lines, "static zepa_db_value zdb_none_value(void) { return 0; }")
+    lines = append(lines, "static zepa_db_value zdb_none_value(void) { return ZEPA_NONE; }")
     lines = append(lines, "static zepa_db_value zdb_make_list(void) { return zepa_list_new(); }")
     lines = append(lines, "static void zdb_list_push(zepa_db_value list, zepa_db_value item) { zepa_list_append(list, item); }")
     lines = append(lines, "static zepa_db_value zdb_make_map(void) { return zepa_map_new(); }")
@@ -763,7 +784,7 @@ export fn c_backend_emit_db_header():
     lines = append(lines, "  if (rc != ZDB_DONE && rc != ZDB_ROW) zdb_fail(\"db_exec\", sqlite3_errmsg(conn));")
     lines = append(lines, "  out = zdb_make_map();")
     lines = append(lines, "  zdb_map_put(out, \"changes\", zdb_from_number(sqlite3_changes(conn)));")
-    lines = append(lines, "  zdb_map_put(out, \"last_insert_id\", zdb_from_number((long)sqlite3_last_insert_rowid(conn)));")
+    lines = append(lines, "  zdb_map_put(out, \"last_insert_id\", zdb_from_number((int64_t)sqlite3_last_insert_rowid(conn)));")
     lines = append(lines, "  return out;")
     lines = append(lines, "}")
     lines = append(lines, "static zepa_db_value zepa_db_query(zepa_db_value handle, zepa_db_value sql, zepa_db_value params) {")
@@ -795,7 +816,7 @@ export fn c_backend_emit_db_header():
     lines = append(lines, "      const char *col = sqlite3_column_name(stmt, i);")
     lines = append(lines, "      int type = sqlite3_column_type(stmt, i);")
     lines = append(lines, "      if (type == 5) zdb_map_put(row, col, zdb_none_value());")
-    lines = append(lines, "      else if (type == 1) zdb_map_put(row, col, zdb_from_number((long)sqlite3_column_int64(stmt, i)));")
+    lines = append(lines, "      else if (type == 1) zdb_map_put(row, col, zdb_from_number((int64_t)sqlite3_column_int64(stmt, i)));")
     lines = append(lines, "      else if (type == 3) {")
     lines = append(lines, "        int bytes = sqlite3_column_bytes(stmt, i);")
     lines = append(lines, "        const unsigned char *text = sqlite3_column_text(stmt, i);")
@@ -825,12 +846,12 @@ export fn c_backend_emit_db_header():
     return lines
 
 export fn c_backend_emit_http_header():
-    let lines = ["typedef long zhttp_value;"]
+    let lines = ["typedef zepa_value zhttp_value;"]
     lines = append(lines, "static int zhttp_is_text(zhttp_value v) { return zepa_is_string(v); }")
     lines = append(lines, "static const char *zhttp_text(zhttp_value v) { return zepa_string_get(v); }")
-    lines = append(lines, "static int zhttp_is_number(zhttp_value v) { return !zepa_is_string(v) && !zepa_is_list(v) && !zepa_is_map(v); }")
-    lines = append(lines, "static long zhttp_number(zhttp_value v) { return v; }")
-    lines = append(lines, "static zhttp_value zhttp_from_number(long n) { return n; }")
+    lines = append(lines, "static int zhttp_is_number(zhttp_value v) { return zepa_is_number(v); }")
+    lines = append(lines, "static long zhttp_number(zhttp_value v) { return (zepa_value)zepa_payload(v); }")
+    lines = append(lines, "static zhttp_value zhttp_from_number(long n) { return zepa_number(n); }")
     lines = append(lines, "static zhttp_value zhttp_from_text(const char *s) { return zepa_string_new(s); }")
     lines = append(lines, "static zhttp_value zhttp_make_map(void) { return zepa_map_new(); }")
     lines = append(lines, "static void zhttp_map_put(zhttp_value map, const char *key, zhttp_value val) { zepa_map_set(map, zepa_string_new(key), val); }")
@@ -1227,10 +1248,10 @@ export fn c_backend_emit_list_dir_header():
     lines = append(lines, "#else")
     lines = append(lines, "#include <dirent.h>")
     lines = append(lines, "#endif")
-    lines = append(lines, "static long zepa_list_dir(long path) {")
+    lines = append(lines, "static zepa_value zepa_list_dir(zepa_value path) {")
     lines = append(lines, "  const char *name = zepa_is_string(path) ? zepa_string_get(path) : \"\";")
     lines = append(lines, "  if (name[0] == 0) return zepa_error_new(zepa_string_new(\"list_dir_failed\"));")
-    lines = append(lines, "  long out = zepa_list_new();")
+    lines = append(lines, "  zepa_value out = zepa_list_new();")
     lines = append(lines, "  int failed = 0;")
     lines = append(lines, "#ifdef _WIN32")
     lines = append(lines, "  char pattern[512];")
@@ -1253,7 +1274,7 @@ export fn c_backend_emit_list_dir_header():
     lines = append(lines, "    const char *entry_name = entry->d_name;")
     lines = append(lines, "#endif")
     lines = append(lines, "    if (strcmp(entry_name, \".\") != 0 && strcmp(entry_name, \"..\") != 0) {")
-    lines = append(lines, "      if (zepa_list_len(out) >= 4096) { failed = 1; break; }")
+    lines = append(lines, "      if (zepa_payload(zepa_list_len(out)) >= 4096) { failed = 1; break; }")
     lines = append(lines, "      zepa_list_append(out, zepa_string_new(entry_name));")
     lines = append(lines, "    }")
     lines = append(lines, "#ifdef _WIN32")
@@ -1266,7 +1287,7 @@ export fn c_backend_emit_list_dir_header():
     lines = append(lines, "  if (failed) return zepa_error_new(zepa_string_new(\"list_dir_failed\"));")
     lines = append(lines, "  int list = zepa_list_index(out);")
     lines = append(lines, "  int i;")
-    lines = append(lines, "  for (i = 1; i < zepa_list_lengths[list]; ++i) { long item = zepa_lists[list][i]; int j = i - 1; while (j >= 0 && strcmp(zepa_string_get(zepa_lists[list][j]), zepa_string_get(item)) > 0) { zepa_lists[list][j + 1] = zepa_lists[list][j]; j--; } zepa_lists[list][j + 1] = item; }")
+    lines = append(lines, "  for (i = 1; i < zepa_list_lengths[list]; ++i) { zepa_value item = zepa_lists[list][i]; int j = i - 1; while (j >= 0 && strcmp(zepa_string_get(zepa_lists[list][j]), zepa_string_get(item)) > 0) { zepa_lists[list][j + 1] = zepa_lists[list][j]; j--; } zepa_lists[list][j + 1] = item; }")
     lines = append(lines, "  return out;")
     lines = append(lines, "}")
     lines = append(lines, "")
@@ -1630,24 +1651,24 @@ export fn c_backend_emit_process_header():
     lines = append(lines, "  return zpr_finish(res, errbuf, errcap);")
     lines = append(lines, "}")
     lines = append(lines, "#endif")
-    lines = append(lines, "static long zepa_process_run(long command_value, long args_value, long timeout_value, int has_timeout) {")
+    lines = append(lines, "static zepa_value zepa_process_run(zepa_value command_value, zepa_value args_value, zepa_value timeout_value, int has_timeout) {")
     lines = append(lines, "  if (zpr_untrusted()) zepa_fail(\"process execution is disabled in untrusted mode; grant the capability in a trusted host policy\");")
     lines = append(lines, "  if (!zepa_is_string(command_value)) zepa_fail(\"process_run expects a text command\");")
     lines = append(lines, "  if (!zepa_is_list(args_value)) zepa_fail(\"process_run expects a list of text arguments\");")
     lines = append(lines, "  long timeout_ms = 0;")
     lines = append(lines, "  char timeout_err[512];")
-    lines = append(lines, "  /* Bare-long values: text/map timeouts are rejected here; a")
-    lines = append(lines, "     list handle is indistinguishable from a small number in")
-    lines = append(lines, "     this backend (declared divergence, like bool success). */")
-    lines = append(lines, "  if (has_timeout && (zepa_is_string(timeout_value) || zepa_is_map(timeout_value))) zepa_fail(\"process_run expects a positive integer timeout_ms up to 3600000\");")
-    lines = append(lines, "  if (zpr_timeout_ms(has_timeout, timeout_value, &timeout_ms, timeout_err, sizeof(timeout_err)) != 0) zepa_fail(timeout_err);")
+    lines = append(lines, "  /* Tagged values: a non-number timeout is rejected here.")
+    lines = append(lines, "     (bool/none/text/list/map all fail closed).")
+    lines = append(lines, "     success is a real bool, status a number. */")
+    lines = append(lines, "  if (has_timeout && !zepa_is_number(timeout_value)) zepa_fail(\"process_run expects a positive integer timeout_ms up to 3600000\");")
+    lines = append(lines, "  if (zpr_timeout_ms(has_timeout, has_timeout ? (zepa_value)zepa_payload(timeout_value) : 0, &timeout_ms, timeout_err, sizeof(timeout_err)) != 0) zepa_fail(timeout_err);")
     lines = append(lines, "  int list = zepa_list_index(args_value);")
     lines = append(lines, "  int count = zepa_list_lengths[list];")
     lines = append(lines, "  char **argv = (char **)malloc(sizeof(char *) * (size_t)(count + 2));")
     lines = append(lines, "  if (argv == NULL) zepa_fail(\"process_run failed to start: out of memory\");")
     lines = append(lines, "  argv[0] = (char *)zepa_string_get(command_value);")
     lines = append(lines, "  for (int i = 0; i < count; i++) {")
-    lines = append(lines, "    long item = zepa_lists[list][i];")
+    lines = append(lines, "    zepa_value item = zepa_lists[list][i];")
     lines = append(lines, "    if (!zepa_is_string(item)) { free(argv); zepa_fail(\"process_run expects a list of text arguments\"); }")
     lines = append(lines, "    argv[i + 1] = (char *)zepa_string_get(item);")
     lines = append(lines, "  }")
@@ -1657,9 +1678,9 @@ export fn c_backend_emit_process_header():
     lines = append(lines, "  int rc = zpr_run(argv[0], argv, count, timeout_ms, &res, errbuf, sizeof(errbuf));")
     lines = append(lines, "  free(argv);")
     lines = append(lines, "  if (rc != 0) { zpr_buf_free(&res.out); zpr_buf_free(&res.err); zepa_fail(errbuf); }")
-    lines = append(lines, "  long out = zepa_map_new();")
-    lines = append(lines, "  zepa_map_set(out, zepa_string_new(\"status\"), res.status);")
-    lines = append(lines, "  zepa_map_set(out, zepa_string_new(\"success\"), res.success ? 1 : 0);")
+    lines = append(lines, "  zepa_value out = zepa_map_new();")
+    lines = append(lines, "  zepa_map_set(out, zepa_string_new(\"status\"), zepa_number(res.status));")
+    lines = append(lines, "  zepa_map_set(out, zepa_string_new(\"success\"), zepa_bool(res.success));")
     lines = append(lines, "  /* Owned strings are heap-grown (zepa_string_new), so the full")
     lines = append(lines, "     captured output is returned here; only the")
     lines = append(lines, "     1 MiB cap above bounds it, matching the")
@@ -1709,68 +1730,68 @@ export fn c_backend_builtin_arity_ok(name, argc):
 export fn c_backend_emit_builtin_call(name, argc):
     if name == "assert":
         if argc == 1:
-            return ["{ long value = zepa_pop(); zepa_push(zepa_assert(value, 0, 0)); }"]
-        return ["{ long message = zepa_pop(); long value = zepa_pop(); zepa_push(zepa_assert(value, message, 1)); }"]
+            return ["{ zepa_value value = zepa_pop(); zepa_push(zepa_assert(value, ZEPA_NONE, 0)); }"]
+        return ["{ zepa_value message = zepa_pop(); zepa_value value = zepa_pop(); zepa_push(zepa_assert(value, message, 1)); }"]
     if name == "str":
-        return ["{ long value = zepa_pop(); zepa_push(zepa_str_value(value)); }"]
+        return ["{ zepa_value value = zepa_pop(); zepa_push(zepa_str_value(value)); }"]
     if name == "int":
-        return ["{ long value = zepa_pop(); zepa_push(zepa_int_value(value)); }"]
+        return ["{ zepa_value value = zepa_pop(); zepa_push(zepa_int_value(value)); }"]
     if name == "len_str":
-        return ["{ long value = zepa_pop(); if (!zepa_is_string(value)) zepa_fail(\"len_str requires a string\"); zepa_push(zepa_value_len(value)); }"]
+        return ["{ zepa_value value = zepa_pop(); if (!zepa_is_string(value)) zepa_fail(\"len_str requires a string\"); zepa_push(zepa_value_len(value)); }"]
     if name == "abs":
-        return ["{ long value = zepa_pop(); if (zepa_is_string(value) || zepa_is_map(value)) zepa_fail(\"abs expects a number\"); zepa_push(value < 0 ? 0 - value : value); }"]
+        return ["{ zepa_value value = zepa_pop(); if (!zepa_is_number(value)) zepa_fail(\"abs expects a number\"); int64_t n = zepa_payload(value); zepa_push(zepa_number(n < 0 ? 0 - n : n)); }"]
     if name == "identity":
-        return ["{ long value = zepa_pop(); zepa_push(value); }"]
+        return ["{ zepa_value value = zepa_pop(); zepa_push(value); }"]
     if name == "len":
-        return ["{ long value = zepa_pop(); if (!zepa_is_string(value) && !zepa_is_map(value) && !zepa_is_list(value)) zepa_fail(\"len expects text, list, or map\"); zepa_push(zepa_value_len(value)); }"]
+        return ["{ zepa_value value = zepa_pop(); if (!zepa_is_string(value) && !zepa_is_map(value) && !zepa_is_list(value)) zepa_fail(\"len expects text, list, or map\"); zepa_push(zepa_value_len(value)); }"]
     if name == "map_get":
-        return ["{ long key = zepa_pop(); long handle = zepa_pop(); if (!zepa_is_map(handle)) zepa_fail(\"map_get expects a map\"); zepa_push(zepa_map_get(handle, key)); }"]
+        return ["{ zepa_value key = zepa_pop(); zepa_value handle = zepa_pop(); if (!zepa_is_map(handle)) zepa_fail(\"map_get expects a map\"); zepa_push(zepa_map_get(handle, key)); }"]
     if name == "map_set":
-        return ["{ long value = zepa_pop(); long key = zepa_pop(); long handle = zepa_pop(); if (!zepa_is_map(handle)) zepa_fail(\"map_set expects a map\"); zepa_map_set(handle, key, value); zepa_push(handle); }"]
+        return ["{ zepa_value value = zepa_pop(); zepa_value key = zepa_pop(); zepa_value handle = zepa_pop(); if (!zepa_is_map(handle)) zepa_fail(\"map_set expects a map\"); zepa_map_set(handle, key, value); zepa_push(handle); }"]
     if name == "keys":
         return ["zepa_push(zepa_map_keys_list(zepa_pop()));"]
     if name == "values":
         return ["zepa_push(zepa_map_values_list(zepa_pop()));"]
     if name == "has_key":
-        return ["{ long key = zepa_pop(); long handle = zepa_pop(); zepa_push(zepa_map_has_key(handle, key)); }"]
+        return ["{ zepa_value key = zepa_pop(); zepa_value handle = zepa_pop(); zepa_push(zepa_map_has_key(handle, key)); }"]
     if name == "contains":
-        return ["{ long needle = zepa_pop(); long handle = zepa_pop(); zepa_push(zepa_contains(handle, needle)); }"]
+        return ["{ zepa_value needle = zepa_pop(); zepa_value handle = zepa_pop(); zepa_push(zepa_contains(handle, needle)); }"]
     if name == "push":
-        return ["{ long value = zepa_pop(); long handle = zepa_pop(); zepa_list_append(handle, value); zepa_push(handle); }"]
+        return ["{ zepa_value value = zepa_pop(); zepa_value handle = zepa_pop(); zepa_list_append(handle, value); zepa_push(handle); }"]
     if name == "reverse":
-        return ["{ long source = zepa_pop(); int index; int list = zepa_list_index(source); long reversed = zepa_list_new(); for (index = zepa_list_lengths[list] - 1; index >= 0; --index) zepa_list_append(reversed, zepa_lists[list][index]); zepa_push(reversed); }"]
+        return ["{ zepa_value source = zepa_pop(); int index; int list = zepa_list_index(source); zepa_value reversed = zepa_list_new(); for (index = zepa_list_lengths[list] - 1; index >= 0; --index) zepa_list_append(reversed, zepa_lists[list][index]); zepa_push(reversed); }"]
     if name == "is_error":
-        return ["zepa_push(zepa_is_error(zepa_pop()));"]
+        return ["zepa_push(zepa_bool(zepa_is_error(zepa_pop())));"]
     if name == "error":
         return ["zepa_push(zepa_error_new(zepa_pop()));"]
     if name == "error_message":
-        return ["{ long handle = zepa_pop(); zepa_push(zepa_errors[zepa_error_index(handle)]); }"]
+        return ["{ zepa_value handle = zepa_pop(); zepa_push(zepa_is_error(handle) ? zepa_errors[zepa_error_index(handle)] : zepa_string_new(\"\")); }"]
     if name == "unwrap":
-        return ["{ long handle = zepa_pop(); if (zepa_is_error(handle)) zepa_fail(\"unwrap failed\"); if (zepa_is_option(handle)) { int option = zepa_option_index(handle); if (!zepa_option_some[option]) zepa_fail(\"unwrap failed: option is none\"); zepa_push(zepa_options[option]); } else zepa_push(handle); }"]
+        return ["{ zepa_value handle = zepa_pop(); if (zepa_is_error(handle) || handle == ZEPA_NONE) zepa_fail(\"unwrap failed\"); if (zepa_is_option(handle)) { int option = zepa_option_index(handle); if (!zepa_option_some[option]) zepa_fail(\"unwrap failed: option is none\"); zepa_push(zepa_options[option]); } else zepa_push(handle); }"]
     if name == "some":
         return ["zepa_push(zepa_option_new(zepa_pop(), 1));"]
     if name == "none":
-        return ["zepa_push(zepa_option_new(0, 0));"]
+        return ["zepa_push(ZEPA_NONE);"]
     if name == "is_some" or name == "option_is_some":
-        return ["{ long handle = zepa_pop(); zepa_push(zepa_option_some[zepa_option_index(handle)]); }"]
+        return ["{ zepa_value handle = zepa_pop(); zepa_push(zepa_bool(zepa_is_option(handle) && zepa_option_some[zepa_option_index(handle)])); }"]
     if name == "is_none" or name == "option_is_none":
-        return ["{ long handle = zepa_pop(); zepa_push(!zepa_option_some[zepa_option_index(handle)]); }"]
+        return ["{ zepa_value handle = zepa_pop(); zepa_push(zepa_bool(handle == ZEPA_NONE)); }"]
     if name == "option_unwrap_or":
-        return ["{ long fallback = zepa_pop(); long handle = zepa_pop(); int option = zepa_option_index(handle); zepa_push(zepa_option_some[option] ? zepa_options[option] : fallback); }"]
+        return ["{ zepa_value fallback = zepa_pop(); zepa_value handle = zepa_pop(); zepa_push(zepa_is_option(handle) && zepa_option_some[zepa_option_index(handle)] ? zepa_options[zepa_option_index(handle)] : fallback); }"]
     if name == "equal":
-        return ["{ long rhs = zepa_pop(); long lhs = zepa_pop(); zepa_push(zepa_value_equal(lhs, rhs)); }"]
+        return ["{ zepa_value rhs = zepa_pop(); zepa_value lhs = zepa_pop(); zepa_push(zepa_bool(zepa_value_equal(lhs, rhs))); }"]
     if name == "join":
-        return ["{ long sep = zepa_pop(); long handle = zepa_pop(); zepa_push(zepa_list_join(handle, sep)); }"]
+        return ["{ zepa_value sep = zepa_pop(); zepa_value handle = zepa_pop(); zepa_push(zepa_list_join(handle, sep)); }"]
     if name == "exit":
-        return ["{ long code = zepa_pop(); fflush(stdout); exit((int)code); zepa_push(0); }"]
+        return ["{ zepa_value code = zepa_pop(); fflush(stdout); exit((int)zepa_as_number(code, \"exit expects a number\")); zepa_push(ZEPA_NONE); }"]
     if name == "argc":
-        return ["zepa_push(g_argc > 0 ? g_argc - 1 : 0);"]
+        return ["zepa_push(zepa_number(g_argc > 0 ? g_argc - 1 : 0));"]
     if name == "argv":
         return ["zepa_push(g_argv_list);"]
     if name == "async":
-        return ["{ long value = zepa_pop(); zepa_push(zepa_task_new(value)); }"]
+        return ["{ zepa_value value = zepa_pop(); zepa_push(zepa_task_new(value)); }"]
     if name == "await":
-        return ["{ long handle = zepa_pop(); zepa_push(zepa_task_run(handle)); }"]
+        return ["{ zepa_value handle = zepa_pop(); zepa_push(zepa_task_run(handle)); }"]
     if name == "json":
         return ["zepa_push(zepa_json_value(zepa_pop()));"]
     if name == "read_file":
@@ -1780,23 +1801,23 @@ export fn c_backend_emit_builtin_call(name, argc):
     if name == "list_dir":
         return ["zepa_push(zepa_list_dir(zepa_pop()));"]
     if name == "write_file":
-        return ["{ long content = zepa_pop(); long path = zepa_pop(); zepa_push(zepa_write_file(path, content)); }"]
+        return ["{ zepa_value content = zepa_pop(); zepa_value path = zepa_pop(); zepa_push(zepa_write_file(path, content)); }"]
     if name == "diagnostic":
-        return ["{ long message = zepa_pop(); long code = zepa_pop(); zepa_push(zepa_diagnostic(code, message)); }"]
+        return ["{ zepa_value message = zepa_pop(); zepa_value code = zepa_pop(); zepa_push(zepa_diagnostic(code, message)); }"]
     if name == "starts_with":
-        return ["{ long part = zepa_pop(); long value = zepa_pop(); zepa_push(zepa_starts_with(value, part)); }"]
+        return ["{ zepa_value part = zepa_pop(); zepa_value value = zepa_pop(); zepa_push(zepa_starts_with(value, part)); }"]
     if name == "ends_with":
-        return ["{ long part = zepa_pop(); long value = zepa_pop(); zepa_push(zepa_ends_with(value, part)); }"]
+        return ["{ zepa_value part = zepa_pop(); zepa_value value = zepa_pop(); zepa_push(zepa_ends_with(value, part)); }"]
     if name == "substring":
-        return ["{ long end = zepa_pop(); long start = zepa_pop(); long value = zepa_pop(); zepa_push(zepa_substring(value, start, end)); }"]
+        return ["{ zepa_value end = zepa_pop(); zepa_value start = zepa_pop(); zepa_value value = zepa_pop(); zepa_push(zepa_substring(value, start, end)); }"]
     if name == "char_at":
-        return ["{ long index = zepa_pop(); long value = zepa_pop(); zepa_push(zepa_char_at(value, index)); }"]
+        return ["{ zepa_value index = zepa_pop(); zepa_value value = zepa_pop(); zepa_push(zepa_char_at(value, index)); }"]
     if name == "trim":
         return ["zepa_push(zepa_trim(zepa_pop()));"]
     if name == "split":
-        return ["{ long sep = zepa_pop(); long value = zepa_pop(); zepa_push(zepa_split(value, sep)); }"]
+        return ["{ zepa_value sep = zepa_pop(); zepa_value value = zepa_pop(); zepa_push(zepa_split(value, sep)); }"]
     if name == "replace":
-        return ["{ long to = zepa_pop(); long from = zepa_pop(); long value = zepa_pop(); zepa_push(zepa_replace(value, from, to)); }"]
+        return ["{ zepa_value to = zepa_pop(); zepa_value from = zepa_pop(); zepa_value value = zepa_pop(); zepa_push(zepa_replace(value, from, to)); }"]
     if name == "sort":
         return ["zepa_push(zepa_sort(zepa_pop()));"]
     if name == "sha256":
@@ -1806,13 +1827,13 @@ export fn c_backend_emit_builtin_call(name, argc):
     if name == "base64url_decode":
         return ["zepa_push(zepa_b64url_decode_builtin(zepa_pop()));"]
     if name == "hmac_sha256":
-        return ["{ long message = zepa_pop(); long key = zepa_pop(); zepa_push(zepa_hmac_builtin(key, message, 0)); }"]
+        return ["{ zepa_value message = zepa_pop(); zepa_value key = zepa_pop(); zepa_push(zepa_hmac_builtin(key, message, 0)); }"]
     if name == "hmac_sha256_base64url":
-        return ["{ long message = zepa_pop(); long key = zepa_pop(); zepa_push(zepa_hmac_builtin(key, message, 1)); }"]
+        return ["{ zepa_value message = zepa_pop(); zepa_value key = zepa_pop(); zepa_push(zepa_hmac_builtin(key, message, 1)); }"]
     if name == "constant_time_equals":
-        return ["{ long right = zepa_pop(); long left = zepa_pop(); zepa_push(zepa_constant_time_equals(left, right)); }"]
+        return ["{ zepa_value right = zepa_pop(); zepa_value left = zepa_pop(); zepa_push(zepa_constant_time_equals(left, right)); }"]
     if name == "range":
-        return ["{ long end = zepa_pop(); long start = zepa_pop(); zepa_push(zepa_range(start, end)); }"]
+        return ["{ zepa_value end = zepa_pop(); zepa_value start = zepa_pop(); zepa_push(zepa_range(start, end)); }"]
     if name == "from_json":
         return ["zepa_push(zepa_from_json(zepa_pop()));"]
     if name == "type":
@@ -1820,21 +1841,21 @@ export fn c_backend_emit_builtin_call(name, argc):
     if name == "read_text":
         return ["zepa_push(zepa_read_text(zepa_pop()));"]
     if name == "write_text":
-        return ["{ long content = zepa_pop(); long path = zepa_pop(); zepa_push(zepa_write_text(path, content)); }"]
+        return ["{ zepa_value content = zepa_pop(); zepa_value path = zepa_pop(); zepa_push(zepa_write_text(path, content)); }"]
     if name == "db_open":
         return ["zepa_push(zepa_db_open(zepa_pop()));"]
     if name == "db_close":
         return ["zepa_push(zepa_db_close(zepa_pop()));"]
     if name == "db_exec":
-        return ["{ long zepa_db_params = zepa_pop(); long zepa_db_sql = zepa_pop(); long zepa_db_handle = zepa_pop(); zepa_push(zepa_db_exec(zepa_db_handle, zepa_db_sql, zepa_db_params)); }"]
+        return ["{ zepa_value zepa_db_params = zepa_pop(); zepa_value zepa_db_sql = zepa_pop(); zepa_value zepa_db_handle = zepa_pop(); zepa_push(zepa_db_exec(zepa_db_handle, zepa_db_sql, zepa_db_params)); }"]
     if name == "db_query":
-        return ["{ long zepa_db_params = zepa_pop(); long zepa_db_sql = zepa_pop(); long zepa_db_handle = zepa_pop(); zepa_push(zepa_db_query(zepa_db_handle, zepa_db_sql, zepa_db_params)); }"]
+        return ["{ zepa_value zepa_db_params = zepa_pop(); zepa_value zepa_db_sql = zepa_pop(); zepa_value zepa_db_handle = zepa_pop(); zepa_push(zepa_db_query(zepa_db_handle, zepa_db_sql, zepa_db_params)); }"]
     if name == "env":
         return ["zepa_push(zepa_env_builtin(zepa_pop()));"]
     if name == "has_env":
         return ["zepa_push(zepa_has_env_builtin(zepa_pop()));"]
     if name == "env_get":
-        return ["{ long fallback = zepa_pop(); long key = zepa_pop(); zepa_push(zepa_env_get_builtin(key, fallback)); }"]
+        return ["{ zepa_value fallback = zepa_pop(); zepa_value key = zepa_pop(); zepa_push(zepa_env_get_builtin(key, fallback)); }"]
     if name == "stderr_write":
         return ["zepa_push(zepa_stderr_write(zepa_pop()));"]
     if name == "platform":
@@ -1844,7 +1865,7 @@ export fn c_backend_emit_builtin_call(name, argc):
     if name == "read_bytes":
         return ["zepa_push(zepa_read_bytes(zepa_pop()));"]
     if name == "write_bytes":
-        return ["{ long content = zepa_pop(); long path = zepa_pop(); zepa_push(zepa_write_bytes(path, content)); }"]
+        return ["{ zepa_value content = zepa_pop(); zepa_value path = zepa_pop(); zepa_push(zepa_write_bytes(path, content)); }"]
     if name == "sha256_bytes":
         return ["zepa_push(zepa_sha256_bytes_builtin(zepa_pop()));"]
     if name == "sha256_file":
@@ -1856,7 +1877,7 @@ export fn c_backend_emit_builtin_call(name, argc):
     if name == "remove_dir":
         return ["zepa_push(zepa_remove_dir(zepa_pop()));"]
     if name == "rename_path":
-        return ["{ long to = zepa_pop(); long from = zepa_pop(); zepa_push(zepa_rename_path(from, to)); }"]
+        return ["{ zepa_value to = zepa_pop(); zepa_value from = zepa_pop(); zepa_push(zepa_rename_path(from, to)); }"]
     if name == "codepoints":
         return ["zepa_push(zepa_codepoints(zepa_pop()));"]
     if name == "stdin_read_line":
@@ -1872,13 +1893,13 @@ export fn c_backend_emit_builtin_call(name, argc):
     if name == "http_accept_request":
         return ["zepa_push(zepa_http_accept_request(zepa_pop()));"]
     if name == "http_respond":
-        return ["{ long zepa_http_response = zepa_pop(); long zepa_http_conn = zepa_pop(); zepa_push(zepa_http_respond(zepa_http_conn, zepa_http_response)); }"]
+        return ["{ zepa_value zepa_http_response = zepa_pop(); zepa_value zepa_http_conn = zepa_pop(); zepa_push(zepa_http_respond(zepa_http_conn, zepa_http_response)); }"]
     if name == "http_close":
         return ["zepa_push(zepa_http_close(zepa_pop()));"]
     if name == "process_run":
         if argc == 3:
-            return ["{ long zepa_process_timeout = zepa_pop(); long zepa_process_args = zepa_pop(); long zepa_process_command = zepa_pop(); zepa_push(zepa_process_run(zepa_process_command, zepa_process_args, zepa_process_timeout, 1)); }"]
-        return ["{ long zepa_process_args = zepa_pop(); long zepa_process_command = zepa_pop(); zepa_push(zepa_process_run(zepa_process_command, zepa_process_args, 0, 0)); }"]
+            return ["{ zepa_value zepa_process_timeout = zepa_pop(); zepa_value zepa_process_args = zepa_pop(); zepa_value zepa_process_command = zepa_pop(); zepa_push(zepa_process_run(zepa_process_command, zepa_process_args, zepa_process_timeout, 1)); }"]
+        return ["{ zepa_value zepa_process_args = zepa_pop(); zepa_value zepa_process_command = zepa_pop(); zepa_push(zepa_process_run(zepa_process_command, zepa_process_args, ZEPA_NONE, 0)); }"]
     return []
 
 export fn c_backend_emit_instruction(instruction):
@@ -1888,7 +1909,7 @@ export fn c_backend_emit_instruction(instruction):
     if op == "halt":
         return ["return 0;"]
     if op == "print":
-        return ["{ long value = zepa_pop(); if (zepa_is_string(value)) printf(\"%s\\n\", zepa_string_get(value)); else printf(\"%ld\\n\", value); }"]
+        return ["{ zepa_value value = zepa_pop(); printf(\"%s\\n\", zepa_string_get(zepa_str_value(value))); }"]
     if op == "pop":
         return ["(void)zepa_pop();"]
     if op == "store":
@@ -1898,105 +1919,105 @@ export fn c_backend_emit_instruction(instruction):
     if op == "return_value":
         return ["{ if (zepa_frame_depth == 0) { return 0; } zepa_return_target = zepa_return_labels[zepa_frame_depth]; zepa_frame_depth -= 1; goto zepa_return_dispatch; }"]
     if op == "return_none":
-        return ["zepa_push(0); { if (zepa_frame_depth == 0) { return 0; } zepa_return_target = zepa_return_labels[zepa_frame_depth]; zepa_frame_depth -= 1; goto zepa_return_dispatch; }"]
+        return ["zepa_push(ZEPA_NONE); { if (zepa_frame_depth == 0) { return 0; } zepa_return_target = zepa_return_labels[zepa_frame_depth]; zepa_frame_depth -= 1; goto zepa_return_dispatch; }"]
     if op == "add":
-        return ["{ long rhs = zepa_pop(); long lhs = zepa_pop(); zepa_push(zepa_add(lhs, rhs)); }"]
+        return ["{ zepa_value rhs = zepa_pop(); zepa_value lhs = zepa_pop(); zepa_push(zepa_add(lhs, rhs)); }"]
     if op == "subtract":
-        return ["{ long rhs = zepa_pop(); long lhs = zepa_pop(); zepa_push(lhs - rhs); }"]
+        return ["{ zepa_value rhs = zepa_pop(); zepa_value lhs = zepa_pop(); zepa_push(zepa_subtract(lhs, rhs)); }"]
     if op == "multiply":
-        return ["{ long rhs = zepa_pop(); long lhs = zepa_pop(); zepa_push(lhs * rhs); }"]
+        return ["{ zepa_value rhs = zepa_pop(); zepa_value lhs = zepa_pop(); zepa_push(zepa_multiply(lhs, rhs)); }"]
     if op == "divide":
-        return ["{ long rhs = zepa_pop(); long lhs = zepa_pop(); if (rhs == 0) zepa_fail(\"division by zero\"); zepa_push(lhs / rhs); }"]
+        return ["{ zepa_value rhs = zepa_pop(); zepa_value lhs = zepa_pop(); zepa_push(zepa_divide(lhs, rhs)); }"]
     if op == "remainder":
-        return ["{ long rhs = zepa_pop(); long lhs = zepa_pop(); if (rhs == 0) zepa_fail(\"division by zero\"); zepa_push(lhs % rhs); }"]
+        return ["{ zepa_value rhs = zepa_pop(); zepa_value lhs = zepa_pop(); zepa_push(zepa_remainder(lhs, rhs)); }"]
     if op == "equal":
-        return ["{ long rhs = zepa_pop(); long lhs = zepa_pop(); zepa_push(zepa_value_equal(lhs, rhs)); }"]
+        return ["{ zepa_value rhs = zepa_pop(); zepa_value lhs = zepa_pop(); zepa_push(zepa_bool(zepa_value_equal(lhs, rhs))); }"]
     if op == "not_equal":
-        return ["{ long rhs = zepa_pop(); long lhs = zepa_pop(); zepa_push(!zepa_value_equal(lhs, rhs)); }"]
+        return ["{ zepa_value rhs = zepa_pop(); zepa_value lhs = zepa_pop(); zepa_push(zepa_bool(!zepa_value_equal(lhs, rhs))); }"]
     if op == "less":
-        return ["{ long rhs = zepa_pop(); long lhs = zepa_pop(); zepa_push(zepa_less(lhs, rhs)); }"]
+        return ["{ zepa_value rhs = zepa_pop(); zepa_value lhs = zepa_pop(); zepa_push(zepa_less(lhs, rhs)); }"]
     if op == "less_equal":
-        return ["{ long rhs = zepa_pop(); long lhs = zepa_pop(); zepa_push(zepa_less_equal(lhs, rhs)); }"]
+        return ["{ zepa_value rhs = zepa_pop(); zepa_value lhs = zepa_pop(); zepa_push(zepa_less_equal(lhs, rhs)); }"]
     if op == "greater":
-        return ["{ long rhs = zepa_pop(); long lhs = zepa_pop(); zepa_push(zepa_greater(lhs, rhs)); }"]
+        return ["{ zepa_value rhs = zepa_pop(); zepa_value lhs = zepa_pop(); zepa_push(zepa_greater(lhs, rhs)); }"]
     if op == "greater_equal":
-        return ["{ long rhs = zepa_pop(); long lhs = zepa_pop(); zepa_push(zepa_greater_equal(lhs, rhs)); }"]
+        return ["{ zepa_value rhs = zepa_pop(); zepa_value lhs = zepa_pop(); zepa_push(zepa_greater_equal(lhs, rhs)); }"]
     if op == "and":
-        return ["{ long rhs = zepa_pop(); long lhs = zepa_pop(); zepa_push(lhs && rhs); }"]
+        return ["{ zepa_value rhs = zepa_pop(); zepa_value lhs = zepa_pop(); zepa_push(zepa_bool(zepa_truthy(lhs) && zepa_truthy(rhs))); }"]
     if op == "or":
-        return ["{ long rhs = zepa_pop(); long lhs = zepa_pop(); zepa_push(lhs || rhs); }"]
+        return ["{ zepa_value rhs = zepa_pop(); zepa_value lhs = zepa_pop(); zepa_push(zepa_bool(zepa_truthy(lhs) || zepa_truthy(rhs))); }"]
     if op == "not":
-        return ["{ long value = zepa_pop(); zepa_push(!value); }"]
+        return ["{ zepa_value value = zepa_pop(); zepa_push(zepa_bool(!zepa_truthy(value))); }"]
     if op == "dup":
-        return ["{ long value = zepa_pop(); zepa_push(value); zepa_push(value); }"]
+        return ["{ zepa_value value = zepa_pop(); zepa_push(value); zepa_push(value); }"]
     if op == "jump":
         return ["goto zepa_label_" + str(instruction["target"]) + ";"]
     if op == "jump_if_false":
-        return ["if (!zepa_pop()) goto zepa_label_" + str(instruction["target"]) + ";"]
+        return ["if (!zepa_truthy(zepa_pop())) goto zepa_label_" + str(instruction["target"]) + ";"]
     if op == "jump_if_true":
-        return ["if (zepa_pop()) goto zepa_label_" + str(instruction["target"]) + ";"]
+        return ["if (zepa_truthy(zepa_pop())) goto zepa_label_" + str(instruction["target"]) + ";"]
     if op == "str_concat":
-        return ["{ long rhs = zepa_pop(); long lhs = zepa_pop(); zepa_push(zepa_string_concat(lhs, rhs)); }"]
+        return ["{ zepa_value rhs = zepa_pop(); zepa_value lhs = zepa_pop(); zepa_push(zepa_string_concat(lhs, rhs)); }"]
     if op == "make_list":
-        return ["{ long handle = zepa_list_new(); int index = " + str(instruction["count"]) + " - 1; while (index >= 0) { zepa_list_set(handle, index, zepa_pop()); index -= 1; } zepa_push(handle); }"]
+        return ["{ zepa_value handle = zepa_list_new(); int index = " + str(instruction["count"]) + " - 1; while (index >= 0) { zepa_list_set(handle, zepa_number(index), zepa_pop()); index -= 1; } zepa_push(handle); }"]
     if op == "list_len":
         return ["zepa_push(zepa_value_len(zepa_pop()));"]
     if op == "list_get":
-        return ["{ long index = zepa_pop(); long handle = zepa_pop(); zepa_push(zepa_list_get(handle, index)); }"]
+        return ["{ zepa_value index = zepa_pop(); zepa_value handle = zepa_pop(); zepa_push(zepa_list_get(handle, index)); }"]
     if op == "list_set":
-        return ["{ long replacement = zepa_pop(); long index = zepa_pop(); long handle = zepa_pop(); zepa_list_set(handle, index, replacement); zepa_push(handle); }"]
+        return ["{ zepa_value replacement = zepa_pop(); zepa_value index = zepa_pop(); zepa_value handle = zepa_pop(); zepa_list_set(handle, index, replacement); zepa_push(handle); }"]
     if op == "list_append":
-        return ["{ long value = zepa_pop(); long handle = zepa_pop(); zepa_list_append(handle, value); zepa_push(handle); }"]
+        return ["{ zepa_value value = zepa_pop(); zepa_value handle = zepa_pop(); zepa_list_append(handle, value); zepa_push(handle); }"]
     if op == "list_contains":
-        return ["{ long needle = zepa_pop(); long handle = zepa_pop(); zepa_push(zepa_contains(handle, needle)); }"]
+        return ["{ zepa_value needle = zepa_pop(); zepa_value handle = zepa_pop(); zepa_push(zepa_contains(handle, needle)); }"]
     if op == "list_concat":
-        return ["{ long rhs = zepa_pop(); long lhs = zepa_pop(); if (zepa_is_list(lhs) && zepa_is_list(rhs)) { long out = zepa_list_new(); int index; int left = zepa_list_index(lhs); int right = zepa_list_index(rhs); for (index = 0; index < zepa_list_lengths[left]; ++index) zepa_list_append(out, zepa_lists[left][index]); for (index = 0; index < zepa_list_lengths[right]; ++index) zepa_list_append(out, zepa_lists[right][index]); zepa_push(out); } else if (zepa_is_string(lhs) && zepa_is_string(rhs)) zepa_push(zepa_string_concat(lhs, rhs)); else zepa_fail(\"list_concat requires lists or strings\"); }"]
+        return ["{ zepa_value rhs = zepa_pop(); zepa_value lhs = zepa_pop(); if (zepa_is_list(lhs) && zepa_is_list(rhs)) { zepa_value out = zepa_list_new(); int index; int left = zepa_list_index(lhs); int right = zepa_list_index(rhs); for (index = 0; index < zepa_list_lengths[left]; ++index) zepa_list_append(out, zepa_lists[left][index]); for (index = 0; index < zepa_list_lengths[right]; ++index) zepa_list_append(out, zepa_lists[right][index]); zepa_push(out); } else if (zepa_is_string(lhs) && zepa_is_string(rhs)) zepa_push(zepa_string_concat(lhs, rhs)); else zepa_fail(\"list_concat requires lists or strings\"); }"]
     if op == "in":
-        return ["{ long needle = zepa_pop(); long handle = zepa_pop(); zepa_push(zepa_contains(handle, needle)); }"]
+        return ["{ zepa_value needle = zepa_pop(); zepa_value handle = zepa_pop(); zepa_push(zepa_contains(handle, needle)); }"]
     if op == "index":
-        return ["{ long index = zepa_pop(); long handle = zepa_pop(); zepa_push(zepa_index(handle, index)); }"]
+        return ["{ zepa_value index = zepa_pop(); zepa_value handle = zepa_pop(); zepa_push(zepa_index(handle, index)); }"]
     if op == "option_none":
-        return ["zepa_push(zepa_option_new(0, 0));"]
+        return ["zepa_push(ZEPA_NONE);"]
     if op == "option_some":
         return ["zepa_push(zepa_option_new(zepa_pop(), 1));"]
     if op == "option_is_none":
-        return ["{ long handle = zepa_pop(); zepa_push(!zepa_option_some[zepa_option_index(handle)]); }"]
+        return ["{ zepa_value handle = zepa_pop(); zepa_push(zepa_bool(handle == ZEPA_NONE)); }"]
     if op == "option_is_some":
-        return ["{ long handle = zepa_pop(); zepa_push(zepa_option_some[zepa_option_index(handle)]); }"]
+        return ["{ zepa_value handle = zepa_pop(); zepa_push(zepa_bool(zepa_is_option(handle) && zepa_option_some[zepa_option_index(handle)])); }"]
     if op == "option_unwrap":
-        return ["{ long handle = zepa_pop(); int option = zepa_option_index(handle); if (!zepa_option_some[option]) zepa_fail(\"unwrap failed: option is none\"); zepa_push(zepa_options[option]); }"]
+        return ["{ zepa_value handle = zepa_pop(); if (!zepa_is_option(handle) || !zepa_option_some[zepa_option_index(handle)]) zepa_fail(\"unwrap failed: option is none\"); zepa_push(zepa_options[zepa_option_index(handle)]); }"]
     if op == "option_unwrap_or":
-        return ["{ long fallback = zepa_pop(); long handle = zepa_pop(); int option = zepa_option_index(handle); zepa_push(zepa_option_some[option] ? zepa_options[option] : fallback); }"]
+        return ["{ zepa_value fallback = zepa_pop(); zepa_value handle = zepa_pop(); zepa_push(zepa_is_option(handle) && zepa_option_some[zepa_option_index(handle)] ? zepa_options[zepa_option_index(handle)] : fallback); }"]
     if op == "error_new":
         return ["zepa_push(zepa_error_new(zepa_pop()));"]
     if op == "error_message":
-        return ["{ long handle = zepa_pop(); zepa_push(zepa_errors[zepa_error_index(handle)]); }"]
+        return ["{ zepa_value handle = zepa_pop(); zepa_push(zepa_is_error(handle) ? zepa_errors[zepa_error_index(handle)] : zepa_string_new(\"\")); }"]
     if op == "error_is_error":
-        return ["zepa_push(zepa_is_error(zepa_pop()));"]
+        return ["zepa_push(zepa_bool(zepa_is_error(zepa_pop())));"]
     if op == "error_unwrap":
-        return ["{ long handle = zepa_pop(); if (zepa_is_error(handle)) zepa_fail(\"unwrap failed\"); zepa_push(handle); }"]
+        return ["{ zepa_value handle = zepa_pop(); if (zepa_is_error(handle)) zepa_fail(\"unwrap failed\"); zepa_push(handle); }"]
     if op == "list_reverse":
-        return ["{ long source = zepa_pop(); int index; int list = zepa_list_index(source); long reversed = zepa_list_new(); for (index = zepa_list_lengths[list] - 1; index >= 0; --index) zepa_list_append(reversed, zepa_lists[list][index]); zepa_push(reversed); }"]
+        return ["{ zepa_value source = zepa_pop(); int index; int list = zepa_list_index(source); zepa_value reversed = zepa_list_new(); for (index = zepa_list_lengths[list] - 1; index >= 0; --index) zepa_list_append(reversed, zepa_lists[list][index]); zepa_push(reversed); }"]
     if op == "make_map" or op == "struct_new":
         return ["zepa_push(zepa_map_new());"]
     if op == "map_set_pair" or op == "map_set" or op == "struct_set":
-        return ["{ long value = zepa_pop(); long key = zepa_pop(); long handle = zepa_pop(); zepa_map_set(handle, key, value); zepa_push(handle); }"]
+        return ["{ zepa_value value = zepa_pop(); zepa_value key = zepa_pop(); zepa_value handle = zepa_pop(); zepa_map_set(handle, key, value); zepa_push(handle); }"]
     if op == "map_get" or op == "struct_get":
-        return ["{ long key = zepa_pop(); long handle = zepa_pop(); zepa_push(zepa_map_get(handle, key)); }"]
+        return ["{ zepa_value key = zepa_pop(); zepa_value handle = zepa_pop(); zepa_push(zepa_map_get(handle, key)); }"]
     if op == "map_has_key" or op == "struct_has_field":
-        return ["{ long key = zepa_pop(); long handle = zepa_pop(); zepa_push(zepa_map_has_key(handle, key)); }"]
+        return ["{ zepa_value key = zepa_pop(); zepa_value handle = zepa_pop(); zepa_push(zepa_map_has_key(handle, key)); }"]
     if op == "map_keys" or op == "struct_field_names":
         return ["zepa_push(zepa_map_keys_list(zepa_pop()));"]
     if op == "map_values":
         return ["zepa_push(zepa_map_values_list(zepa_pop()));"]
     if op == "async_new":
-        return ["{ long value = zepa_pop(); zepa_push(zepa_task_new(value)); }"]
+        return ["{ zepa_value value = zepa_pop(); zepa_push(zepa_task_new(value)); }"]
     if op == "await":
-        return ["{ long handle = zepa_pop(); zepa_push(zepa_task_run(handle)); }"]
+        return ["{ zepa_value handle = zepa_pop(); zepa_push(zepa_task_run(handle)); }"]
     if op == "import_module":
-        return ["{ long name = zepa_pop(); zepa_push(zepa_module_new(name)); }"]
+        return ["{ zepa_value name = zepa_pop(); zepa_push(zepa_module_new(name)); }"]
     if op == "import_symbol":
-        return ["{ long symbol = zepa_pop(); long module = zepa_pop(); zepa_push(zepa_module_get(module)); }"]
+        return ["{ zepa_value symbol = zepa_pop(); zepa_value module = zepa_pop(); zepa_push(zepa_module_get(module)); }"]
     if op == "try_begin":
         let binding_literal = "NULL"
         if contains(json(instruction), "\"binding\":") and instruction["binding"] != none:
@@ -2016,7 +2037,7 @@ export fn c_backend_emit_instruction(instruction):
         return ["zepa_push(zepa_field_get(zepa_pop(), " + json(instruction["field"]) + "));"]
     if op == "field_load_path":
         let load_path = instruction["path"]
-        let load_lines = ["{ long zepa_obj = zepa_load(" + json(load_path[0]) + ");"]
+        let load_lines = ["{ zepa_value zepa_obj = zepa_load(" + json(load_path[0]) + ");"]
         let load_index = 1
         while true:
             if load_index >= len(load_path):
@@ -2026,17 +2047,17 @@ export fn c_backend_emit_instruction(instruction):
         load_lines = append(load_lines, "  zepa_push(zepa_obj); }")
         return load_lines
     if op == "field_store":
-        return ["{ long zepa_value = zepa_pop(); zepa_field_set(zepa_load(" + json(instruction["receiver"]) + "), " + json(instruction["field"]) + ", zepa_value); }"]
+        return ["{ zepa_value zepa_field_value = zepa_pop(); zepa_field_set(zepa_load(" + json(instruction["receiver"]) + "), " + json(instruction["field"]) + ", zepa_field_value); }"]
     if op == "field_store_path":
         let store_path = instruction["path"]
-        let store_lines = ["{ long zepa_value = zepa_pop(); long zepa_obj = zepa_load(" + json(store_path[0]) + ");"]
+        let store_lines = ["{ zepa_value zepa_field_value = zepa_pop(); zepa_value zepa_obj = zepa_load(" + json(store_path[0]) + ");"]
         let store_index = 1
         while true:
             if store_index >= len(store_path) - 1:
                 break
             store_lines = append(store_lines, "  zepa_obj = zepa_field_child_or_dynamic(zepa_obj, " + json(store_path[store_index]) + ");")
             store_index = store_index + 1
-        store_lines = append(store_lines, "  zepa_field_set(zepa_obj, " + json(store_path[len(store_path) - 1]) + ", zepa_value); }")
+        store_lines = append(store_lines, "  zepa_field_set(zepa_obj, " + json(store_path[len(store_path) - 1]) + ", zepa_field_value); }")
         return store_lines
     return []
 
@@ -2196,7 +2217,7 @@ export fn c_backend_emit(bytecode):
                 let capture_size = len(captures)
                 if capture_size < 1:
                     capture_size = 1
-                lines = append(lines, "  { long zepa_capture_values[" + str(capture_size) + "];")
+                lines = append(lines, "  { zepa_value zepa_capture_values[" + str(capture_size) + "];")
                 let capture_index = 0
                 for capture in captures:
                     lines = append(lines, "    zepa_capture_values[" + str(capture_index) + "] = zepa_load(" + json(capture) + ");")
@@ -2235,9 +2256,9 @@ export fn c_backend_emit(bytecode):
                 let call_args_size = argc
                 if call_args_size < 1:
                     call_args_size = 1
-                lines = append(lines, "  { long zepa_call_args[" + str(call_args_size) + "]; int zepa_call_i = " + str(argc - 1) + "; while (zepa_call_i >= 0) { zepa_call_args[zepa_call_i] = zepa_pop(); zepa_call_i -= 1; }")
+                lines = append(lines, "  { zepa_value zepa_call_args[" + str(call_args_size) + "]; int zepa_call_i = " + str(argc - 1) + "; while (zepa_call_i >= 0) { zepa_call_args[zepa_call_i] = zepa_pop(); zepa_call_i -= 1; }")
                 if contains(json(definition), "\"binding\":"):
-                    lines = append(lines, "    long zepa_closure = zepa_load(" + json(definition["binding"]) + ");")
+                    lines = append(lines, "    zepa_value zepa_closure = zepa_load(" + json(definition["binding"]) + ");")
                 lines = append(lines, "    zepa_frames_ensure(zepa_frame_depth + 2);")
                 lines = append(lines, "    zepa_frame_depth += 1; zepa_return_labels[zepa_frame_depth] = " + str(instruction_index + 1) + "; zepa_local_counts[zepa_frame_depth] = 0;")
                 let parameter_index = 0
@@ -2275,8 +2296,8 @@ export fn c_backend_emit(bytecode):
             let method_args_size = method_argc
             if method_args_size < 1:
                 method_args_size = 1
-            lines = append(lines, "  { long zepa_call_args[" + str(method_args_size) + "]; int zepa_call_i = " + str(method_argc - 1) + "; while (zepa_call_i >= 0) { zepa_call_args[zepa_call_i] = zepa_pop(); zepa_call_i -= 1; }")
-            lines = append(lines, "    long zepa_receiver = zepa_load(" + json(receiver_name) + ");")
+            lines = append(lines, "  { zepa_value zepa_call_args[" + str(method_args_size) + "]; int zepa_call_i = " + str(method_argc - 1) + "; while (zepa_call_i >= 0) { zepa_call_args[zepa_call_i] = zepa_pop(); zepa_call_i -= 1; }")
+            lines = append(lines, "    zepa_value zepa_receiver = zepa_load(" + json(receiver_name) + ");")
             lines = append(lines, "    if (!zepa_is_object(zepa_receiver)) zepa_fail(" + json("unknown_call:" + method_name) + ");")
             if op == "super_call" and after_owner == none:
                 lines = append(lines, "    zepa_fail(\"super_outside_class\");")
