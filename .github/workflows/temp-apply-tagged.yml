@@ -72,13 +72,13 @@ jobs:
               let cc_args = ["-O0", "-o", exe_path, c_path]''')
           rep('cc_args = append(cc_args, "-lsqlite3")', 'cc_args = append(cc_args, sqlite_arg)')
           rep('''    if result["status"] != 0 and need_sqlite and contains(result["stderr"], "cannot find -lsqlite3"):
-              let sqlite_lib = "-l:libsqlite3.so.0"
-              if exists("C:/Windows/System32/winsqlite3.dll"):
-                  sqlite_lib = "C:/Windows/System32/winsqlite3.dll"
-              let retry_args = ["-O0", "-o", exe_path, c_path, sqlite_lib]''', '''    if result["status"] != 0 and need_sqlite and sqlite_arg == "-lsqlite3" and contains(result["stderr"], "cannot find -lsqlite3"):
-              let retry_args = ["-O0", "-o", exe_path, c_path, seed_sqlite_fallback_arg()]
-              if need_ws2 and seed_exe_suffix() == ".exe":
-                  retry_args = append(retry_args, "-lws2_32")''')
+                  let sqlite_lib = "-l:libsqlite3.so.0"
+                  if exists("C:/Windows/System32/winsqlite3.dll"):
+                      sqlite_lib = "C:/Windows/System32/winsqlite3.dll"
+                  let retry_args = ["-O0", "-o", exe_path, c_path, sqlite_lib]''', '''    if result["status"] != 0 and need_sqlite and sqlite_arg == "-lsqlite3" and contains(result["stderr"], "cannot find -lsqlite3"):
+                  let retry_args = ["-O0", "-o", exe_path, c_path, seed_sqlite_fallback_arg()]
+                  if need_ws2 and seed_exe_suffix() == ".exe":
+                      retry_args = append(retry_args, "-lws2_32")''')
           p.write_text(s)
           p = pathlib.Path("host/zepa-bootstrap/c_backend.py")
           s = p.read_text()
