@@ -1,7 +1,7 @@
 # Zepa-owned seed tooling, full self-host batch 5 (local pre-do).
 #
 # Ports the tooling surface of the Rust reference CLI
-# (native/src/cli.rs + bootstrap.rs + lsp.rs + project.rs
+# (reference cli.rs + bootstrap.rs + lsp.rs + project.rs
 # run_conformance at the audited base) into the seed subject, on
 # the batch5 primitives (codepoints, stdin_read_line,
 # stdin_read_exact, stdout_write, stdout_flush -- added to the
