@@ -29,9 +29,9 @@ def const(v): return {"op": "const", "value": v}
 def call(name, argc): return {"op": "call", "name": name, "argc": argc}
 PRINT_OK = [const("ok"), {"op": "print"}]
 # (name, bytecode, expected_exit, expected_stdout, expected_stderr_substr)
-# Owned-backend "got false" for assert(0): owned values are bare
-# longs, false/none/0 share 0 (documented in c_backend.zp); the
-# Python backend keeps kinds and prints "got 0" like the seed VM.
+# assert(0) prints "got 0" in both backends: owned values are
+# tagged words (none/false/0 distinct), like the Python backend
+# and the seed VM.
 CASES = [
     ("pass_true", prog(const(True), call("assert", 1), {"op": "pop"}, *PRINT_OK), 0, "ok\n", ""),
     ("pass_msg", prog(const(True), const("unused"), call("assert", 2), {"op": "pop"}, *PRINT_OK), 0, "ok\n", ""),
@@ -135,7 +135,7 @@ with tempfile.TemporaryDirectory(prefix="zepa-assert-gate-") as td:
         c_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         c_backend.compile_c(str(c_path), str(exe))
         check("owned", exe, case,
-              "zero: expected true, got false" if case[0] == "fail_zero" else case[4])
+              "zero: expected true, got 0" if case[0] == "fail_zero" else case[4])
     for name, bytecode in ARITY:
         status, lines = owned_emit(bytecode)
         assert status == "rejected" and any(

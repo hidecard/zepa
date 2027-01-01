@@ -309,7 +309,7 @@ for required in \
     'export fn runner_resolve_imports(' \
     'seed_compile_program_checked(resolved["source"])' \
     '"import_not_found:" + import_path' \
-    'vm_run_with_argv(checked["program"], argv)' \
+    'vm_run_with_argv_base(checked["program"], argv, base_dir)' \
     '"file_not_found:" + path'; do
     if ! grep -Fq "$required" "$RUNNER_ENTRY"; then
         echo "FAIL: runner entry missing required structure: $required" >&2
