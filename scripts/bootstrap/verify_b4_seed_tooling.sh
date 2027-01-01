@@ -418,9 +418,12 @@ with tempfile.TemporaryDirectory() as tmp:
     check("help has lsp/inspect/conformance",
           "zepa lsp" in out and "zepa inspect" in out
           and "zepa conformance" in out, out[:200])
-    for gap in ["dev", "web", "db"]:
-        expect(f"gap {gap} still unknown", [gap], 2,
-               f"unknown_command:{gap}")
+    # Batch6 landed dev/web/db: bare dev is a known command (fails
+    # on the non-Web cwd), bare web/db are usage errors naming the
+    # command, never unknown_command for a real subcommand.
+    expect("dev known command", ["dev"], 1, "Zepa dev error:")
+    expect("web bare usage", ["web"], 2, "unknown_command:web")
+    expect("db bare usage", ["db"], 2, "unknown_command:db")
 
 print(f"tooling gate: {count[0] - len(fails)}/{count[0]} passed")
 if fails:

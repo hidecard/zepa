@@ -1,0 +1,898 @@
+# Zepa-owned seed db commands, full self-host batch 6 (local pre-do).
+#
+# Ports db check|plan|inspect|migrate from the Rust reference
+# (database.rs + cli.rs db dispatch) into the seed
+# subject, on the owned db_* SQLite primitives:
+#
+#   db check [dir]
+#   db plan [dir] [--json]
+#   db inspect [dir] [--json]
+#   db migrate [dir] [--json] [--dry-run|--check]
+#
+# Migration files are parsed as literal-only export fn migration()
+# (never executed), SQL/checksum/plan rendering mirror Rust exactly
+# (checksum = sha256 of the sorted-key migration JSON).
+#
+# Declared divergences: db_open only accepts relative
+# .db/.sqlite/.sqlite3 paths, so an absolute project dir or
+# ZEPA_DATABASE_URL fails closed (Rust accepts both); read-only
+# plan/inspect on an existing database opens it read-write (the
+# primitive has no read-only mode; a missing database is never
+# created, matching Rust); applied_at uses SQLite
+# strftime('%s','now') (same epoch-seconds text); OS error text in
+# SQLite failures is the primitive's message. self_hosted false.
+
+export fn db_result(lines, exit_code):
+    return {"exit_code": exit_code, "lines": lines}
+
+export fn db_error(prefix, message):
+    return db_result([prefix + message], 1)
+
+export fn db_parse_config(text):
+    let section = proj_section_entries(text, "database")
+    let fields = []
+    for entry in section["entries"]:
+        let line = entry["raw"]
+        let split_entry = proj_split_once(line, "=")
+        if not split_entry["found"]:
+            return {"driver": "", "error": "zepa.toml: invalid database entry `" + line + "`", "ok": false, "saw": section["saw"], "url": ""}
+        let key = trim(split_entry["left"])
+        let value = trim(split_entry["right"])
+        if key != "driver" and key != "url":
+            return {"driver": "", "error": "zepa.toml: unknown Database field `" + key + "`", "ok": false, "saw": section["saw"], "url": ""}
+        if len(value) < 2 or not starts_with(value, "\"") or not ends_with(value, "\""):
+            return {"driver": "", "error": "zepa.toml: Database field `" + key + "` must be a quoted string", "ok": false, "saw": section["saw"], "url": ""}
+        for field in fields:
+            if field["key"] == key:
+                return {"driver": "", "error": "zepa.toml: duplicate Database field `" + key + "`", "ok": false, "saw": section["saw"], "url": ""}
+        fields = append(fields, {"key": key, "value": substring(value, 1, len(value) - 1)})
+    if not section["saw"]:
+        return {"driver": "sqlite", "error": none, "ok": true, "saw": false, "url": "data/zepa.sqlite3"}
+    let driver = none
+    let url = none
+    for field in fields:
+        if field["key"] == "driver":
+            driver = field["value"]
+        if field["key"] == "url":
+            url = field["value"]
+    if driver == none:
+        return {"driver": "", "error": "zepa.toml: Database field `driver` is required", "ok": false, "saw": true, "url": ""}
+    if url == none:
+        return {"driver": "", "error": "zepa.toml: Database field `url` is required", "ok": false, "saw": true, "url": ""}
+    if driver != "sqlite":
+        return {"driver": "", "error": "zepa.toml: unsupported database driver `" + driver + "`; only `sqlite` is implemented", "ok": false, "saw": true, "url": ""}
+    if url != ":memory:":
+        let path = url
+        if starts_with(path, "sqlite://"):
+            path = substring(path, 9, len(path))
+        if not proj_safe_relative(path):
+            return {"driver": "", "error": "zepa.toml: Database url must be a safe relative path", "ok": false, "saw": true, "url": ""}
+    return {"driver": driver, "error": none, "ok": true, "saw": true, "url": url}
+
+export fn db_config(dir):
+    let manifest = proj_read_manifest(dir, [])
+    if not manifest["ok"]:
+        return {"driver": "", "error": manifest["error"], "ok": false, "text": "", "url": ""}
+    let parsed = db_parse_config(manifest["text"])
+    if not parsed["ok"]:
+        return {"driver": "", "error": parsed["error"], "ok": false, "text": manifest["text"], "url": ""}
+    return {"driver": parsed["driver"], "error": none, "ok": true, "text": manifest["text"], "url": parsed["url"]}
+
+export fn db_resolved(dir, config):
+    let from_env = proj_has_env("ZEPA_DATABASE_URL")
+    let raw = config["url"]
+    if from_env:
+        raw = proj_env("ZEPA_DATABASE_URL")
+    raw = trim(raw)
+    if raw == "":
+        return {"database_path": "", "error": "database URL must not be empty", "memory": false, "ok": false, "open_path": ""}
+    if raw == ":memory:":
+        return {"database_path": ":memory:", "error": none, "memory": true, "ok": true, "open_path": ":memory:"}
+    if contains(raw, "://") and not starts_with(raw, "sqlite://"):
+        return {"database_path": "", "error": "database URL must use `sqlite://`, a relative path, or `:memory:`", "memory": false, "ok": false, "open_path": ""}
+    let path_text = raw
+    if starts_with(path_text, "sqlite://"):
+        path_text = substring(path_text, 9, len(path_text))
+    if not from_env and not proj_safe_relative(path_text):
+        return {"database_path": "", "error": "zepa.toml: Database url must be a safe relative path", "memory": false, "ok": false, "open_path": ""}
+    if path_text == "" or proj_has_parent_component(path_text):
+        return {"database_path": "", "error": "database URL must not contain parent-directory traversal", "memory": false, "ok": false, "open_path": ""}
+    let database_path = path_text
+    if not proj_is_absolute(path_text):
+        database_path = proj_join(dir, path_text)
+    return {"database_path": database_path, "error": none, "memory": false, "ok": true, "open_path": database_path}
+
+export fn db_migration_directory(dir, text):
+    let value = none
+    for entry in proj_section_entries(text, "web")["entries"]:
+        let split_entry = proj_split_once(entry["raw"], "=")
+        if split_entry["found"] and trim(split_entry["left"]) == "migrations":
+            let raw_value = trim(split_entry["right"])
+            if len(raw_value) < 2 or not starts_with(raw_value, "\"") or not ends_with(raw_value, "\""):
+                return {"error": "zepa.toml: Web migrations must be a quoted string", "ok": false, "path": ""}
+            value = substring(raw_value, 1, len(raw_value) - 1)
+    if value == none:
+        return {"error": "zepa.toml: Web field `migrations` is required", "ok": false, "path": ""}
+    if not proj_safe_relative(value):
+        return {"error": "zepa.toml: Web migrations must be a safe relative path", "ok": false, "path": ""}
+    return {"error": none, "ok": true, "path": proj_join(dir, value)}
+
+export fn db_is_safe_id(value):
+    if value == "" or len(value) > 128:
+        return false
+    let index = 0
+    while index < len(value):
+        let ch = char_at(value, index)
+        if not proj_is_alnum(ch) and ch != "_" and ch != "-":
+            return false
+        index = index + 1
+    return true
+
+export fn db_is_safe_identifier(value):
+    if value == "" or len(value) > 64:
+        return false
+    let index = 0
+    while index < len(value):
+        let ch = char_at(value, index)
+        if index == 0:
+            if not proj_is_alpha(ch) and ch != "_":
+                return false
+        else:
+            if not proj_is_alnum(ch) and ch != "_":
+                return false
+        index = index + 1
+    return true
+
+export fn db_quote_identifier(value, context):
+    if not db_is_safe_identifier(value):
+        return {"error": context + " is not a safe SQL identifier", "ok": false, "text": ""}
+    return {"error": none, "ok": true, "text": "\"" + value + "\""}
+
+export fn db_normalize_definition(value, context):
+    let tokens = []
+    for token in split(value, " "):
+        for piece in split(token, "\t"):
+            if trim(piece) != "":
+                tokens = append(tokens, trim(piece))
+    if len(tokens) == 0 or len(tokens) > 8:
+        return {"error": context + " must contain a bounded SQLite column definition", "ok": false, "text": ""}
+    let allowed_types = ["integer", "real", "text", "blob", "boolean"]
+    if not proj_contains_text(allowed_types, db_lower(tokens[0])):
+        return {"error": context + " has an unsupported SQLite type", "ok": false, "text": ""}
+    let allowed_modifiers = ["primary", "key", "not", "null", "unique", "autoincrement"]
+    let index = 1
+    while index < len(tokens):
+        if not proj_contains_text(allowed_modifiers, db_lower(tokens[index])):
+            return {"error": context + " contains an unsupported column modifier", "ok": false, "text": ""}
+        index = index + 1
+    let upper = []
+    for token in tokens:
+        upper = append(upper, db_upper(token))
+    return {"error": none, "ok": true, "text": join(upper, " ")}
+
+export fn db_lower(text):
+    let upper_alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    let lower_alphabet = "abcdefghijklmnopqrstuvwxyz"
+    let out = ""
+    let index = 0
+    while index < len(text):
+        let ch = char_at(text, index)
+        let mapped = ch
+        let scan = 0
+        while scan < 26:
+            if char_at(upper_alphabet, scan) == ch:
+                mapped = char_at(lower_alphabet, scan)
+            scan = scan + 1
+        out = out + mapped
+        index = index + 1
+    return out
+
+export fn db_upper(text):
+    let upper_alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    let lower_alphabet = "abcdefghijklmnopqrstuvwxyz"
+    let out = ""
+    let index = 0
+    while index < len(text):
+        let ch = char_at(text, index)
+        let mapped = ch
+        let scan = 0
+        while scan < 26:
+            if char_at(lower_alphabet, scan) == ch:
+                mapped = char_at(upper_alphabet, scan)
+            scan = scan + 1
+        out = out + mapped
+        index = index + 1
+    return out
+
+export fn db_literal_error():
+    return {"error": "migration() must return only literal maps and lists; calls, names, and expressions are not allowed", "ok": false, "pos": 0, "value": reg_jnull()}
+
+export fn db_literal_skip_ws(text, pos):
+    let index = pos
+    while index < len(text):
+        let ch = char_at(text, index)
+        if ch == " " or ch == "\t" or ch == "\n" or ch == "\r":
+            index = index + 1
+        else:
+            return index
+    return index
+
+export fn db_literal_string(text, pos):
+    let index = pos + 1
+    let out = ""
+    while index < len(text):
+        let ch = char_at(text, index)
+        if ch == "\"":
+            return {"error": none, "ok": true, "pos": index + 1, "value": reg_jstr(out)}
+        if ch == "\\" and index + 1 < len(text):
+            let escaped = char_at(text, index + 1)
+            if escaped == "n":
+                out = out + "\n"
+            else:
+                if escaped == "t":
+                    out = out + "\t"
+                else:
+                    if escaped == "r":
+                        out = out + "\r"
+                    else:
+                        out = out + escaped
+            index = index + 2
+        else:
+            out = out + ch
+            index = index + 1
+    return db_literal_error()
+
+export fn db_literal_value(text, pos, depth):
+    if depth > 64:
+        return db_literal_error()
+    let index = db_literal_skip_ws(text, pos)
+    if index >= len(text):
+        return db_literal_error()
+    let ch = char_at(text, index)
+    if ch == "\"":
+        return db_literal_string(text, index)
+    if ch == "[":
+        let items = []
+        index = db_literal_skip_ws(text, index + 1)
+        if index < len(text) and char_at(text, index) == "]":
+            return {"error": none, "ok": true, "pos": index + 1, "value": reg_jarr(items)}
+        while true:
+            let item = db_literal_value(text, index, depth + 1)
+            if not item["ok"]:
+                return item
+            items = append(items, item["value"])
+            index = db_literal_skip_ws(text, item["pos"])
+            if index < len(text) and char_at(text, index) == ",":
+                index = db_literal_skip_ws(text, index + 1)
+                if index < len(text) and char_at(text, index) == "]":
+                    return {"error": none, "ok": true, "pos": index + 1, "value": reg_jarr(items)}
+            else:
+                if index < len(text) and char_at(text, index) == "]":
+                    return {"error": none, "ok": true, "pos": index + 1, "value": reg_jarr(items)}
+                return db_literal_error()
+    if ch == "{":
+        let pairs = []
+        index = db_literal_skip_ws(text, index + 1)
+        if index < len(text) and char_at(text, index) == "}":
+            return {"error": none, "ok": true, "pos": index + 1, "value": reg_jobj(pairs)}
+        while true:
+            let key = db_literal_value(text, index, depth + 1)
+            if not key["ok"]:
+                return key
+            if key["value"]["t"] != "str":
+                return {"error": "migration map keys must be text literals", "ok": false, "pos": 0, "value": reg_jnull()}
+            index = db_literal_skip_ws(text, key["pos"])
+            if index >= len(text) or char_at(text, index) != ":":
+                return db_literal_error()
+            let item = db_literal_value(text, index + 1, depth + 1)
+            if not item["ok"]:
+                return item
+            pairs = append(pairs, [key["value"]["v"], item["value"]])
+            index = db_literal_skip_ws(text, item["pos"])
+            if index < len(text) and char_at(text, index) == ",":
+                index = db_literal_skip_ws(text, index + 1)
+                if index < len(text) and char_at(text, index) == "}":
+                    return {"error": none, "ok": true, "pos": index + 1, "value": reg_jobj(pairs)}
+            else:
+                if index < len(text) and char_at(text, index) == "}":
+                    return {"error": none, "ok": true, "pos": index + 1, "value": reg_jobj(pairs)}
+                return db_literal_error()
+    if starts_with(substring(text, index, len(text)), "true"):
+        return {"error": none, "ok": true, "pos": index + 4, "value": reg_jbool(true)}
+    if starts_with(substring(text, index, len(text)), "false"):
+        return {"error": none, "ok": true, "pos": index + 5, "value": reg_jbool(false)}
+    if starts_with(substring(text, index, len(text)), "none"):
+        return {"error": none, "ok": true, "pos": index + 4, "value": reg_jnull()}
+    let number_end = index
+    if ch == "-":
+        number_end = index + 1
+    let digits = 0
+    while number_end < len(text) and proj_is_digit(char_at(text, number_end)):
+        number_end = number_end + 1
+        digits = digits + 1
+    if digits > 0:
+        return {"error": none, "ok": true, "pos": number_end, "value": reg_jnum(substring(text, index, number_end))}
+    return db_literal_error()
+
+export fn db_map_text(map_value, key, context):
+    let found = reg_obj_get(map_value, key)
+    if found == none or found["t"] != "str" or found["v"] == "":
+        return {"error": context + " requires text field `" + key + "`", "ok": false, "text": ""}
+    return {"error": none, "ok": true, "text": found["v"]}
+
+export fn db_parse_operation(value, migration_id, index):
+    if value["t"] != "obj":
+        return {"error": "migration `" + migration_id + "` operation " + str(index) + " must be a map", "ok": false, "operation": none}
+    let kind = db_map_text(value, "kind", "migration operation")
+    if not kind["ok"]:
+        return {"error": kind["error"], "ok": false, "operation": none}
+    if kind["text"] == "create_table":
+        let table = db_map_text(value, "table", "create_table operation")
+        if not table["ok"]:
+            return {"error": table["error"], "ok": false, "operation": none}
+        let quoted = db_quote_identifier(table["text"], "create_table table")
+        if not quoted["ok"]:
+            return {"error": quoted["error"], "ok": false, "operation": none}
+        let columns = reg_obj_get(value, "columns")
+        if columns == none or columns["t"] != "obj":
+            return {"error": "create_table operation requires map `columns`", "ok": false, "operation": none}
+        let column_names = reg_obj_keys(columns)
+        if len(column_names) == 0 or len(column_names) > 128:
+            return {"error": "create_table operation requires between 1 and 128 columns", "ok": false, "operation": none}
+        let normalized = []
+        for column in column_names:
+            let column_quoted = db_quote_identifier(column, "create_table column")
+            if not column_quoted["ok"]:
+                return {"error": column_quoted["error"], "ok": false, "operation": none}
+            let definition = reg_obj_get(columns, column)
+            if definition["t"] != "str":
+                return {"error": "create_table column definitions must be text", "ok": false, "operation": none}
+            let normalized_definition = db_normalize_definition(definition["v"], "create_table column definition")
+            if not normalized_definition["ok"]:
+                return {"error": normalized_definition["error"], "ok": false, "operation": none}
+            normalized = append(normalized, [column, normalized_definition["text"]])
+        return {"error": none, "ok": true, "operation": {"columns": normalized, "kind": "create_table", "table": table["text"]}}
+    if kind["text"] == "add_column":
+        let table = db_map_text(value, "table", "add_column operation")
+        if not table["ok"]:
+            return {"error": table["error"], "ok": false, "operation": none}
+        let column = db_map_text(value, "column", "add_column operation")
+        if not column["ok"]:
+            return {"error": column["error"], "ok": false, "operation": none}
+        let definition = db_map_text(value, "definition", "add_column operation")
+        if not definition["ok"]:
+            return {"error": definition["error"], "ok": false, "operation": none}
+        let table_quoted = db_quote_identifier(table["text"], "add_column table")
+        if not table_quoted["ok"]:
+            return {"error": table_quoted["error"], "ok": false, "operation": none}
+        let column_quoted = db_quote_identifier(column["text"], "add_column column")
+        if not column_quoted["ok"]:
+            return {"error": column_quoted["error"], "ok": false, "operation": none}
+        let normalized_definition = db_normalize_definition(definition["text"], "add_column definition")
+        if not normalized_definition["ok"]:
+            return {"error": normalized_definition["error"], "ok": false, "operation": none}
+        return {"error": none, "ok": true, "operation": {"column": column["text"], "definition": normalized_definition["text"], "kind": "add_column", "table": table["text"]}}
+    return {"error": "migration `" + migration_id + "` operation " + str(index) + " has unsupported kind `" + kind["text"] + "`", "ok": false, "operation": none}
+
+export fn db_parse_migration_value(value, source):
+    if value["t"] != "obj":
+        return {"error": source + ": migration() must return a map", "migration": none, "ok": false}
+    let id = db_map_text(value, "id", "migration")
+    if not id["ok"]:
+        return {"error": id["error"], "migration": none, "ok": false}
+    if not db_is_safe_id(id["text"]):
+        return {"error": source + ": migration id is not safe", "migration": none, "ok": false}
+    let depends_on = []
+    let depends_value = reg_obj_get(value, "depends_on")
+    if depends_value != none:
+        if depends_value["t"] != "arr":
+            return {"error": source + ": depends_on must be a list", "migration": none, "ok": false}
+        for item in depends_value["v"]:
+            if item["t"] != "str" or not db_is_safe_id(item["v"]):
+                return {"error": source + ": depends_on values must be safe text ids", "migration": none, "ok": false}
+            depends_on = append(depends_on, item["v"])
+    let operations_value = reg_obj_get(value, "operations")
+    if operations_value == none:
+        return {"error": source + ": migration requires operations", "migration": none, "ok": false}
+    if operations_value["t"] != "arr":
+        return {"error": source + ": operations must be a list", "migration": none, "ok": false}
+    if len(operations_value["v"]) == 0 or len(operations_value["v"]) > 256:
+        return {"error": source + ": operations must contain between 1 and 256 entries", "migration": none, "ok": false}
+    let operations = []
+    let index = 0
+    for operation_value in operations_value["v"]:
+        let parsed = db_parse_operation(operation_value, id["text"], index)
+        if not parsed["ok"]:
+            return {"error": parsed["error"], "migration": none, "ok": false}
+        operations = append(operations, parsed["operation"])
+        index = index + 1
+    return {"error": none, "migration": {"depends_on": depends_on, "id": id["text"], "operations": operations}, "ok": true}
+
+export fn db_load_migration(path):
+    let read = tool_read_source(path, "migration read")
+    if not read["ok"]:
+        return {"error": read["error"], "migration": none, "ok": false}
+    let diagnostics = seed_diagnose_source(read["text"])
+    if len(diagnostics) > 0:
+        return {"error": path + ": " + diagnostics[0]["message"], "migration": none, "ok": false}
+    let significant = []
+    for raw_line in proj_lines(read["text"]):
+        let line = trim(raw_line)
+        if line != "" and not starts_with(line, "#"):
+            significant = append(significant, raw_line)
+    if len(significant) == 0 or trim(significant[0]) != "export fn migration():":
+        let saw_migration = false
+        for raw_line in significant:
+            if contains(raw_line, "fn migration("):
+                saw_migration = true
+        if saw_migration:
+            return {"error": path + ": migration() must be exported once with no parameters", "migration": none, "ok": false}
+        if len(significant) > 0 and starts_with(trim(significant[0]), "export fn "):
+            return {"error": path + ": migration() export not found", "migration": none, "ok": false}
+        return {"error": path + ": migration files may contain only `export fn migration()`", "migration": none, "ok": false}
+    let body_lines = []
+    let index = 1
+    while index < len(significant):
+        let raw_line = significant[index]
+        if not starts_with(raw_line, " ") and not starts_with(raw_line, "\t"):
+            return {"error": path + ": migration files may contain only `export fn migration()`", "migration": none, "ok": false}
+        body_lines = append(body_lines, trim(raw_line))
+        index = index + 1
+    if len(body_lines) == 0 or not starts_with(body_lines[0], "return "):
+        if len(body_lines) == 1 and body_lines[0] == "return":
+            return {"error": path + ": migration() must return a literal map", "migration": none, "ok": false}
+        return {"error": path + ": migration() must contain one return statement", "migration": none, "ok": false}
+    let return_text = substring(body_lines[0], 7, len(body_lines[0]))
+    let extra = 1
+    while extra < len(body_lines):
+        return_text = return_text + " " + body_lines[extra]
+        extra = extra + 1
+    let literal = db_literal_value(return_text, 0, 0)
+    if not literal["ok"]:
+        return {"error": literal["error"], "migration": none, "ok": false}
+    if db_literal_skip_ws(return_text, literal["pos"]) < len(return_text):
+        return {"error": path + ": migration() must contain one return statement", "migration": none, "ok": false}
+    return db_parse_migration_value(literal["value"], path)
+
+export fn db_discover_migrations(dir, text):
+    let directory = db_migration_directory(dir, text)
+    if not directory["ok"]:
+        return {"error": directory["error"], "migrations": [], "ok": false}
+    if not proj_is_dir(directory["path"]):
+        return {"error": "migration directory not found: " + directory["path"], "migrations": [], "ok": false}
+    let names = proj_list_dir(directory["path"])
+    if names == none:
+        return {"error": "cannot read migrations: " + directory["path"], "migrations": [], "ok": false}
+    let files = []
+    for name in sort(names):
+        if ends_with(name, ".zp"):
+            files = append(files, proj_join(directory["path"], name))
+    if len(files) == 0:
+        return {"error": "no .zp migrations found in " + directory["path"], "migrations": [], "ok": false}
+    if len(files) > 1024:
+        return {"error": "migration directory contains more than 1024 files", "migrations": [], "ok": false}
+    let migrations = []
+    for file in files:
+        let loaded = db_load_migration(file)
+        if not loaded["ok"]:
+            return {"error": loaded["error"], "migrations": [], "ok": false}
+        migrations = append(migrations, loaded["migration"])
+    return {"error": none, "migrations": migrations, "ok": true}
+
+export fn db_operation_sql(operation):
+    if operation["kind"] == "create_table":
+        let columns = []
+        for pair in operation["columns"]:
+            columns = append(columns, "\"" + pair[0] + "\" " + pair[1])
+        return "CREATE TABLE \"" + operation["table"] + "\" (" + join(columns, ", ") + ");"
+    return "ALTER TABLE \"" + operation["table"] + "\" ADD COLUMN \"" + operation["column"] + "\" " + operation["definition"] + ";"
+
+export fn db_migration_sql(migration):
+    let sql = []
+    let total = 0
+    for operation in migration["operations"]:
+        let statement = db_operation_sql(operation)
+        total = total + len(statement)
+        sql = append(sql, statement)
+    if total > 1048576:
+        return {"error": "migration `" + migration["id"] + "` SQL exceeds the 1048576 byte limit", "ok": false, "sql": []}
+    return {"error": none, "ok": true, "sql": sql}
+
+export fn db_migration_checksum(migration):
+    let operation_items = []
+    for operation in migration["operations"]:
+        if operation["kind"] == "create_table":
+            let column_pairs = []
+            for pair in operation["columns"]:
+                column_pairs = append(column_pairs, [pair[0], reg_jstr(pair[1])])
+            operation_items = append(operation_items, reg_jobj([["columns", reg_jobj(column_pairs)], ["kind", reg_jstr("create_table")], ["table", reg_jstr(operation["table"])]]))
+        else:
+            operation_items = append(operation_items, reg_jobj([["column", reg_jstr(operation["column"])], ["definition", reg_jstr(operation["definition"])], ["kind", reg_jstr("add_column")], ["table", reg_jstr(operation["table"])]]))
+    let depends_items = []
+    for dependency in migration["depends_on"]:
+        depends_items = append(depends_items, reg_jstr(dependency))
+    let artifact = reg_jobj([["depends_on", reg_jarr(depends_items)], ["id", reg_jstr(migration["id"])], ["operations", reg_jarr(operation_items)]])
+    return sha256(reg_json_compact(artifact))
+
+export fn db_visit_migration(id, migrations, applied, states, ordered):
+    for state in states:
+        if state["id"] == id:
+            if state["state"] == 2:
+                return {"error": none, "ok": true, "ordered": ordered, "states": states}
+            return {"error": "circular migration dependency involving `" + id + "`", "ok": false, "ordered": ordered, "states": states}
+    let migration = none
+    for candidate in migrations:
+        if candidate["id"] == id:
+            migration = candidate
+    if migration == none:
+        return {"error": "migration dependency `" + id + "` is not present or already applied", "ok": false, "ordered": ordered, "states": states}
+    states = append(states, {"id": id, "state": 1})
+    for dependency in migration["depends_on"]:
+        let present = false
+        for candidate in migrations:
+            if candidate["id"] == dependency:
+                present = true
+        if present:
+            let visited = db_visit_migration(dependency, migrations, applied, states, ordered)
+            if not visited["ok"]:
+                return visited
+            states = visited["states"]
+            ordered = visited["ordered"]
+        else:
+            if not proj_contains_text(applied, dependency):
+                return {"error": "migration `" + migration["id"] + "` depends on missing migration `" + dependency + "`", "ok": false, "ordered": ordered, "states": states}
+    let updated_states = []
+    for state in states:
+        if state["id"] == id:
+            updated_states = append(updated_states, {"id": id, "state": 2})
+        else:
+            updated_states = append(updated_states, state)
+    states = updated_states
+    if not proj_contains_text(applied, id):
+        ordered = append(ordered, migration)
+    return {"error": none, "ok": true, "ordered": ordered, "states": states}
+
+export fn db_ordered_pending(migrations, applied):
+    let seen = []
+    for migration in migrations:
+        if proj_contains_text(seen, migration["id"]):
+            return {"error": "duplicate migration id `" + migration["id"] + "`", "ok": false, "pending": []}
+        seen = append(seen, migration["id"])
+    let states = []
+    let ordered = []
+    for migration in migrations:
+        let visited = db_visit_migration(migration["id"], migrations, applied, states, ordered)
+        if not visited["ok"]:
+            return {"error": visited["error"], "ok": false, "pending": []}
+        states = visited["states"]
+        ordered = visited["ordered"]
+    return {"error": none, "ok": true, "pending": ordered}
+
+export fn db_open_checked(open_path):
+    let handle = none
+    try:
+        handle = db_open(open_path)
+    catch host_error:
+        return {"error": "SQLite connection failed: " + str(host_error), "handle": none, "ok": false}
+    return {"error": none, "handle": handle, "ok": true}
+
+export fn db_query_checked(handle, sql, params, context):
+    let rows = none
+    try:
+        rows = db_query(handle, sql, params)
+    catch host_error:
+        return {"error": context + ": " + str(host_error), "ok": false, "rows": []}
+    return {"error": none, "ok": true, "rows": rows}
+
+export fn db_exec_checked(handle, sql, params, context):
+    let result = none
+    try:
+        result = db_exec(handle, sql, params)
+    catch host_error:
+        return {"error": context + ": " + str(host_error), "ok": false, "result": none}
+    return {"error": none, "ok": true, "result": result}
+
+export fn db_table_exists(handle, table):
+    let queried = db_query_checked(handle, "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?", [table], "SQLite migration ledger check failed")
+    if not queried["ok"]:
+        return {"error": queried["error"], "exists": false, "ok": false}
+    return {"error": none, "exists": queried["rows"][0]["n"] != 0, "ok": true}
+
+export fn db_read_applied(handle):
+    let current = db_table_exists(handle, "__zepa_migrations")
+    if not current["ok"]:
+        return {"applied": [], "error": current["error"], "ok": false}
+    let table = none
+    if current["exists"]:
+        table = "__zepa_migrations"
+    else:
+        let legacy = db_table_exists(handle, "__zap_migrations")
+        if not legacy["ok"]:
+            return {"applied": [], "error": legacy["error"], "ok": false}
+        if legacy["exists"]:
+            table = "__zap_migrations"
+    if table == none:
+        return {"applied": [], "error": none, "ok": true}
+    let queried = db_query_checked(handle, "SELECT id, checksum FROM \"" + table + "\" ORDER BY id", [], "SQLite migration ledger read failed")
+    if not queried["ok"]:
+        return {"applied": [], "error": queried["error"], "ok": false}
+    let applied = []
+    for row in queried["rows"]:
+        applied = append(applied, {"checksum": row["checksum"], "id": row["id"]})
+    return {"applied": applied, "error": none, "ok": true}
+
+export fn db_validate_applied(migrations, applied):
+    for entry in applied:
+        let found = none
+        for migration in migrations:
+            if migration["id"] == entry["id"]:
+                found = migration
+        if found == none:
+            return {"error": "applied migration `" + entry["id"] + "` is missing from the migration directory", "ok": false}
+        if entry["checksum"] != db_migration_checksum(found):
+            return {"error": "migration `" + entry["id"] + "` changed after it was applied; create a new migration instead", "ok": false}
+    return {"error": none, "ok": true}
+
+export fn db_plan(dir):
+    # Read-only plan: a missing database file is never created.
+    let config = db_config(dir)
+    if not config["ok"]:
+        return {"applied": 0, "config": config, "database_path": "", "error": config["error"], "ok": false, "pending": []}
+    let resolved = db_resolved(dir, config)
+    if not resolved["ok"]:
+        return {"applied": 0, "config": config, "database_path": "", "error": resolved["error"], "ok": false, "pending": []}
+    let applied = []
+    if resolved["memory"] or proj_is_file(resolved["open_path"]):
+        let opened = db_open_checked(resolved["open_path"])
+        if not opened["ok"]:
+            return {"applied": 0, "config": config, "database_path": resolved["database_path"], "error": opened["error"], "ok": false, "pending": []}
+        let read = db_read_applied(opened["handle"])
+        let closed = db_close(opened["handle"])
+        if not read["ok"]:
+            return {"applied": 0, "config": config, "database_path": resolved["database_path"], "error": read["error"], "ok": false, "pending": []}
+        applied = read["applied"]
+    let discovered = db_discover_migrations(dir, config["text"])
+    if not discovered["ok"]:
+        return {"applied": len(applied), "config": config, "database_path": resolved["database_path"], "error": discovered["error"], "ok": false, "pending": []}
+    let validated = db_validate_applied(discovered["migrations"], applied)
+    if not validated["ok"]:
+        return {"applied": len(applied), "config": config, "database_path": resolved["database_path"], "error": validated["error"], "ok": false, "pending": []}
+    let applied_ids = []
+    for entry in applied:
+        applied_ids = append(applied_ids, entry["id"])
+    let ordered = db_ordered_pending(discovered["migrations"], applied_ids)
+    if not ordered["ok"]:
+        return {"applied": len(applied), "config": config, "database_path": resolved["database_path"], "error": ordered["error"], "ok": false, "pending": []}
+    let pending = []
+    for migration in ordered["pending"]:
+        let sql = db_migration_sql(migration)
+        if not sql["ok"]:
+            return {"applied": len(applied), "config": config, "database_path": resolved["database_path"], "error": sql["error"], "ok": false, "pending": []}
+        pending = append(pending, {"checksum": db_migration_checksum(migration), "depends_on": migration["depends_on"], "id": migration["id"], "sql": sql["sql"]})
+    return {"applied": len(applied), "config": config, "database_path": resolved["database_path"], "error": none, "ok": true, "pending": pending}
+
+export fn db_plan_json(plan, extra_pairs):
+    let pending_items = []
+    for migration in plan["pending"]:
+        let depends_items = []
+        for dependency in migration["depends_on"]:
+            depends_items = append(depends_items, reg_jstr(dependency))
+        let sql_items = []
+        for statement in migration["sql"]:
+            sql_items = append(sql_items, reg_jstr(statement))
+        pending_items = append(pending_items, reg_jobj([["checksum", reg_jstr(migration["checksum"])], ["depends_on", reg_jarr(depends_items)], ["id", reg_jstr(migration["id"])], ["sql", reg_jarr(sql_items)]]))
+    let pairs = [["applied", reg_jnum(str(plan["applied"]))], ["database", reg_jstr(plan["database_path"])], ["driver", reg_jstr(plan["config"]["driver"])], ["pending", reg_jarr(pending_items)], ["url", reg_jstr(plan["config"]["url"])]]
+    for pair in extra_pairs:
+        pairs = append(pairs, pair)
+    let sorted_pairs = []
+    for key in sort(db_pair_keys(pairs)):
+        for pair in pairs:
+            if pair[0] == key:
+                sorted_pairs = append(sorted_pairs, pair)
+    return reg_json_compact(reg_jobj(sorted_pairs))
+
+export fn db_pair_keys(pairs):
+    let keys = []
+    for pair in pairs:
+        keys = append(keys, pair[0])
+    return keys
+
+export fn db_plan_lines(plan):
+    if len(plan["pending"]) == 0:
+        return ["SQLite migration plan is up to date: " + str(plan["applied"]) + " applied migration(s) at " + plan["database_path"]]
+    let lines = ["SQLite migration plan: " + str(len(plan["pending"])) + " pending migration(s), " + str(plan["applied"]) + " applied, database=" + plan["database_path"]]
+    for migration in plan["pending"]:
+        let line = "- " + migration["id"]
+        if len(migration["depends_on"]) > 0:
+            line = line + " depends_on=" + join(migration["depends_on"], ",")
+        lines = append(lines, line)
+        for statement in migration["sql"]:
+            lines = append(lines, "  " + statement)
+    return lines
+
+export fn db_apply(dir):
+    let config = db_config(dir)
+    if not config["ok"]:
+        return {"applied": 0, "config": config, "database_path": "", "error": config["error"], "ok": false, "pending": []}
+    let resolved = db_resolved(dir, config)
+    if not resolved["ok"]:
+        return {"applied": 0, "config": config, "database_path": "", "error": resolved["error"], "ok": false, "pending": []}
+    if not resolved["memory"]:
+        let parent = runner_dir_of(resolved["open_path"])
+        if parent != "" and not proj_mkdir_p(parent):
+            return {"applied": 0, "config": config, "database_path": resolved["database_path"], "error": "cannot create database directory: " + parent, "ok": false, "pending": []}
+    let opened = db_open_checked(resolved["open_path"])
+    if not opened["ok"]:
+        return {"applied": 0, "config": config, "database_path": resolved["database_path"], "error": opened["error"], "ok": false, "pending": []}
+    let handle = opened["handle"]
+    let legacy = db_table_exists(handle, "__zap_migrations")
+    if not legacy["ok"]:
+        let closed = db_close(handle)
+        return {"applied": 0, "config": config, "database_path": resolved["database_path"], "error": legacy["error"], "ok": false, "pending": []}
+    if legacy["exists"]:
+        let current = db_table_exists(handle, "__zepa_migrations")
+        if not current["ok"]:
+            let closed = db_close(handle)
+            return {"applied": 0, "config": config, "database_path": resolved["database_path"], "error": current["error"], "ok": false, "pending": []}
+        if current["exists"]:
+            let closed = db_close(handle)
+            return {"applied": 0, "config": config, "database_path": resolved["database_path"], "error": "both __zepa_migrations and legacy __zap_migrations ledgers exist; merge them manually before migrating", "ok": false, "pending": []}
+        let renamed = db_exec_checked(handle, "ALTER TABLE \"__zap_migrations\" RENAME TO \"__zepa_migrations\";", [], "SQLite legacy migration ledger rename failed")
+        if not renamed["ok"]:
+            let closed = db_close(handle)
+            return {"applied": 0, "config": config, "database_path": resolved["database_path"], "error": renamed["error"], "ok": false, "pending": []}
+    let initialized = db_exec_checked(handle, "CREATE TABLE IF NOT EXISTS \"__zepa_migrations\" (id TEXT PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL, checksum TEXT NOT NULL);", [], "SQLite migration ledger initialization failed")
+    if not initialized["ok"]:
+        let closed = db_close(handle)
+        return {"applied": 0, "config": config, "database_path": resolved["database_path"], "error": initialized["error"], "ok": false, "pending": []}
+    let read = db_read_applied(handle)
+    if not read["ok"]:
+        let closed = db_close(handle)
+        return {"applied": 0, "config": config, "database_path": resolved["database_path"], "error": read["error"], "ok": false, "pending": []}
+    let discovered = db_discover_migrations(dir, config["text"])
+    if not discovered["ok"]:
+        let closed = db_close(handle)
+        return {"applied": len(read["applied"]), "config": config, "database_path": resolved["database_path"], "error": discovered["error"], "ok": false, "pending": []}
+    let validated = db_validate_applied(discovered["migrations"], read["applied"])
+    if not validated["ok"]:
+        let closed = db_close(handle)
+        return {"applied": len(read["applied"]), "config": config, "database_path": resolved["database_path"], "error": validated["error"], "ok": false, "pending": []}
+    let applied_ids = []
+    for entry in read["applied"]:
+        applied_ids = append(applied_ids, entry["id"])
+    let ordered = db_ordered_pending(discovered["migrations"], applied_ids)
+    if not ordered["ok"]:
+        let closed = db_close(handle)
+        return {"applied": len(read["applied"]), "config": config, "database_path": resolved["database_path"], "error": ordered["error"], "ok": false, "pending": []}
+    let begun = db_exec_checked(handle, "BEGIN IMMEDIATE;", [], "SQLite migration transaction failed")
+    if not begun["ok"]:
+        let closed = db_close(handle)
+        return {"applied": len(read["applied"]), "config": config, "database_path": resolved["database_path"], "error": begun["error"], "ok": false, "pending": []}
+    for migration in ordered["pending"]:
+        let sql = db_migration_sql(migration)
+        if not sql["ok"]:
+            let rolled = db_exec_checked(handle, "ROLLBACK;", [], "SQLite migration rollback failed")
+            let closed = db_close(handle)
+            return {"applied": len(read["applied"]), "config": config, "database_path": resolved["database_path"], "error": sql["error"], "ok": false, "pending": []}
+        for statement in sql["sql"]:
+            let executed = db_exec_checked(handle, statement, [], "migration `" + migration["id"] + "` failed")
+            if not executed["ok"]:
+                let rolled = db_exec_checked(handle, "ROLLBACK;", [], "SQLite migration rollback failed")
+                let closed = db_close(handle)
+                return {"applied": len(read["applied"]), "config": config, "database_path": resolved["database_path"], "error": executed["error"], "ok": false, "pending": []}
+        let ledger = db_exec_checked(handle, "INSERT INTO \"__zepa_migrations\" (id, applied_at, checksum) VALUES (?, strftime('%s', 'now'), ?);", [migration["id"], db_migration_checksum(migration)], "migration `" + migration["id"] + "` ledger write failed")
+        if not ledger["ok"]:
+            let rolled = db_exec_checked(handle, "ROLLBACK;", [], "SQLite migration rollback failed")
+            let closed = db_close(handle)
+            return {"applied": len(read["applied"]), "config": config, "database_path": resolved["database_path"], "error": ledger["error"], "ok": false, "pending": []}
+    let committed = db_exec_checked(handle, "COMMIT;", [], "SQLite migration commit failed")
+    let closed = db_close(handle)
+    if not committed["ok"]:
+        return {"applied": len(read["applied"]), "config": config, "database_path": resolved["database_path"], "error": committed["error"], "ok": false, "pending": []}
+    return {"applied": len(read["applied"]) + len(ordered["pending"]), "config": config, "database_path": resolved["database_path"], "error": none, "ok": true, "pending": []}
+
+export fn db_check_command(args):
+    if len(args) != 2 and len(args) != 3:
+        return db_result(["error: unknown_command:db", seed_usage()], 2)
+    let dir = "."
+    if len(args) == 3:
+        dir = args[2]
+    let config = db_config(dir)
+    if not config["ok"]:
+        return db_error("Zepa DB check error: ", config["error"])
+    let discovered = db_discover_migrations(dir, config["text"])
+    if not discovered["ok"]:
+        return db_error("Zepa DB check error: ", discovered["error"])
+    let ordered = db_ordered_pending(discovered["migrations"], [])
+    if not ordered["ok"]:
+        return db_error("Zepa DB check error: ", ordered["error"])
+    for migration in ordered["pending"]:
+        let sql = db_migration_sql(migration)
+        if not sql["ok"]:
+            return db_error("Zepa DB check error: ", sql["error"])
+    return db_result(["valid Zepa DB migration layout: SQLite adapter `" + config["url"] + "`; " + str(len(discovered["migrations"])) + " migration file(s); " + str(len(ordered["pending"])) + " pending plan step(s)"], 0)
+
+export fn db_parse_command(args):
+    let dir = "."
+    let dir_seen = false
+    let json_output = false
+    let dry_run = false
+    let check_only = false
+    let i = 2
+    while i < len(args):
+        let arg = args[i]
+        if arg == "--json":
+            json_output = true
+        else:
+            if arg == "--dry-run":
+                dry_run = true
+            else:
+                if arg == "--check":
+                    check_only = true
+                else:
+                    if starts_with(arg, "-"):
+                        return {"check_only": false, "dir": dir, "dry_run": false, "error": "unknown database option: " + arg, "json_output": false, "ok": false}
+                    if dir_seen:
+                        return {"check_only": false, "dir": dir, "dry_run": false, "error": "database command accepts only one directory", "json_output": false, "ok": false}
+                    dir = arg
+                    dir_seen = true
+        i = i + 1
+    if dry_run and check_only:
+        return {"check_only": false, "dir": dir, "dry_run": false, "error": "--dry-run and --check cannot be combined", "json_output": false, "ok": false}
+    return {"check_only": check_only, "dir": dir, "dry_run": dry_run, "error": none, "json_output": json_output, "ok": true}
+
+export fn db_command(args):
+    if len(args) >= 2 and args[1] == "check":
+        return db_check_command(args)
+    if len(args) < 2 or (args[1] != "inspect" and args[1] != "plan" and args[1] != "migrate"):
+        return db_result(["error: unknown_command:db", seed_usage()], 2)
+    let parsed = db_parse_command(args)
+    if not parsed["ok"]:
+        return db_result(["Zepa DB usage error: " + parsed["error"]], 2)
+    if args[1] == "inspect" and (parsed["dry_run"] or parsed["check_only"]):
+        return db_result(["Zepa DB usage error: `db inspect` accepts only `--json`"], 2)
+    if args[1] == "plan" and (parsed["dry_run"] or parsed["check_only"]):
+        return db_result(["Zepa DB usage error: `db plan` accepts only `--json`"], 2)
+    if args[1] == "inspect":
+        let plan = db_plan(parsed["dir"])
+        if not plan["ok"]:
+            return db_error("Zepa DB inspect error: ", plan["error"])
+        if parsed["json_output"]:
+            return db_result([db_plan_json(plan, [["ledger", reg_jstr("__zepa_migrations")], ["mode", reg_jstr("inspect")], ["read_only", reg_jbool(true)]])], 0)
+        return db_result(["SQLite database inspection: driver=" + plan["config"]["driver"] + ", url=" + plan["config"]["url"] + ", database=" + plan["database_path"] + ", applied=" + str(plan["applied"]) + ", pending=" + str(len(plan["pending"])) + ", ledger=__zepa_migrations"], 0)
+    if args[1] == "plan":
+        let plan = db_plan(parsed["dir"])
+        if not plan["ok"]:
+            return db_error("Zepa DB plan error: ", plan["error"])
+        if parsed["json_output"]:
+            return db_result([db_plan_json(plan, [])], 0)
+        return db_result(db_plan_lines(plan), 0)
+    if parsed["dry_run"] or parsed["check_only"]:
+        let plan = db_plan(parsed["dir"])
+        if not plan["ok"]:
+            return db_error("Zepa DB migrate check error: ", plan["error"])
+        let up_to_date = len(plan["pending"]) == 0
+        let lines = []
+        if parsed["json_output"]:
+            if parsed["check_only"]:
+                lines = [db_plan_json(plan, [["check", reg_jstr("migrations_up_to_date")], ["ok", reg_jbool(up_to_date)]])]
+            else:
+                lines = [db_plan_json(plan, [])]
+        else:
+            if parsed["dry_run"]:
+                lines = db_plan_lines(plan)
+            else:
+                if up_to_date:
+                    lines = ["SQLite migration check passed: " + str(plan["applied"]) + " applied migration(s) at " + plan["database_path"]]
+                else:
+                    lines = db_plan_lines(plan)
+        if parsed["check_only"] and not up_to_date:
+            lines = append(lines, "Zepa DB migrate check failed: pending migrations exist")
+            return db_result(lines, 1)
+        return db_result(lines, 0)
+    let applied = db_apply(parsed["dir"])
+    if not applied["ok"]:
+        return db_error("Zepa DB migrate error: ", applied["error"])
+    if parsed["json_output"]:
+        return db_result([db_plan_json(applied, [])], 0)
+    return db_result(["SQLite migrations applied: " + str(applied["applied"]) + " applied migration(s) at " + applied["database_path"]], 0)

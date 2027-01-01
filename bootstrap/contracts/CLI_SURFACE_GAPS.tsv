@@ -18,7 +18,14 @@
 # driver artifacts are seed-frontend scope (owned-C value model
 # conflates none/false/0, so the b1/b2/driver cores cannot run
 # native-compiled yet). See docs/SELF_HOSTING_TOOLING_EN.md.
+# Batch 6 (seed web/db) removed: dev, web, db. Seed dev/web/db run on
+# the seed VM + http_*/db_* primitives (manifest 86); declared
+# divergences: bool/none/0 conflation in JSON, db_open relative
+# .db/.sqlite/.sqlite3 paths only (absolute fails closed), existing
+# DB plan/inspect opens read-write, web_static has no workspace
+# confinement/symlink check, native-compiled web_serve/web_static/
+# ok/err not in owned-C manifest yet (batch 7). No gap rows remain;
+# self_hosted stays false until batch 7 stdlib parity, tagged values,
+# Windows CI evidence and the batch 8 ship flip. See
+# docs/SELF_HOSTING_WEB_DB_EN.md.
 # command	area	batch
-dev	web	6
-web	web	6
-db	web	6

@@ -52,7 +52,8 @@
 #   policy decisions mirror Rust exactly.
 # - explain route: routes() runs on the seed VM slice; a routes
 #   module outside the slice fails closed with the seed error.
-# self_hosted stays false; dev/web/db remain Rust-owned (batch 6).
+# self_hosted stays false; dev/web/db land in batch 6 (seed_web.zp
+# + seed_db.zp, http_* primitives, VM web_serve).
 
 import "bootstrap/b1/lexer.zp"
 import "bootstrap/b4/lsp_core.zp"
@@ -576,6 +577,80 @@ export fn tool_is_token(text):
         i = i + 1
     return len(text) > 0
 
+export fn tool_web_manifest_field(text, key):
+    let value = none
+    for entry in proj_section_entries(text, "web")["entries"]:
+        let split_entry = proj_split_once(entry["raw"], "=")
+        if split_entry["found"] and trim(split_entry["left"]) == key:
+            value = proj_trim_quotes(trim(split_entry["right"]))
+    return value
+
+export fn tool_load_web_routes(dir):
+    # Batch6: shared by explain route / web check / web routes / dev.
+    # Mirrors Rust load_web_routes: [web] required, project validated,
+    # routes() executed on the seed VM, route table validated.
+    let manifest = proj_read_manifest(dir, [])
+    if not manifest["ok"]:
+        return {"error": manifest["error"], "info": "", "ok": false, "routes": [], "routes_path": ""}
+    let text = manifest["text"]
+    if not proj_section_entries(text, "web")["saw"]:
+        return {"error": dir + " is not a Zepa Web project", "info": "", "ok": false, "routes": [], "routes_path": ""}
+    let validated = proj_validate_project(dir, false, [])
+    if not validated["ok"]:
+        return {"error": validated["error"], "info": "", "ok": false, "routes": [], "routes_path": ""}
+    let info = "valid Zepa Web project: " + validated["info"]
+    let routes_value = none
+    for entry in proj_section_entries(text, "web")["entries"]:
+        let split_entry = proj_split_once(entry["raw"], "=")
+        if split_entry["found"] and trim(split_entry["left"]) == "routes":
+            routes_value = proj_trim_quotes(trim(split_entry["right"]))
+    if routes_value == none:
+        return {"error": "zepa.toml: Web field `routes` is missing", "info": "", "ok": false, "routes": [], "routes_path": ""}
+    if not proj_safe_relative(routes_value):
+        return {"error": "zepa.toml: Web field `routes` must be a safe relative path", "info": "", "ok": false, "routes": [], "routes_path": ""}
+    let routes_path = proj_join(dir, routes_value)
+    let routes_read = tool_read_source(routes_path, "Web routes source read")
+    if not routes_read["ok"]:
+        return {"error": routes_read["error"], "info": "", "ok": false, "routes": [], "routes_path": ""}
+    let diagnostics = seed_diagnose_source(routes_read["text"])
+    if len(diagnostics) > 0:
+        return {"error": routes_path + ": syntax error: " + diagnostics[0]["message"], "info": "", "ok": false, "routes": [], "routes_path": ""}
+    if not contains(routes_read["text"], "fn routes("):
+        return {"error": routes_path + ": exported routes() function is missing", "info": "", "ok": false, "routes": [], "routes_path": ""}
+    let probe = routes_read["text"] + "\nsay json(routes())\n"
+    let resolved = runner_resolve_imports(probe, [routes_path])
+    if resolved["error"] != none:
+        return {"error": routes_path + ": route module execution failed: " + resolved["error"], "info": "", "ok": false, "routes": [], "routes_path": ""}
+    let result = runner_run_resolved(probe, [routes_path], [])
+    if result["exit_code"] != 0 or len(result["output"]) == 0:
+        let detail = result["error"]
+        if detail == none:
+            detail = "routes() produced no output"
+        return {"error": routes_path + ": routes() failed: " + detail, "info": "", "ok": false, "routes": [], "routes_path": ""}
+    let table_text = vm_to_text(result["output"][len(result["output"]) - 1])
+    let parsed = reg_json_parse(table_text)
+    if not parsed["ok"] or parsed["value"]["t"] != "arr":
+        return {"error": routes_path + ": routes() must return a list", "info": "", "ok": false, "routes": [], "routes_path": ""}
+    let routes = parsed["value"]["v"]
+    let registrations = []
+    for route in routes:
+        if route["t"] != "obj":
+            return {"error": routes_path + ": Web route entries must be maps", "info": "", "ok": false, "routes": [], "routes_path": ""}
+        let method = reg_obj_get(route, "method")
+        if method == none or method["t"] != "str" or method["v"] == "" or not tool_is_token(method["v"]):
+            return {"error": routes_path + ": Web route method must be a valid non-empty token", "info": "", "ok": false, "routes": [], "routes_path": ""}
+        let route_path = reg_obj_get(route, "path")
+        if route_path == none or route_path["t"] != "str" or not tool_web_route_path_valid(route_path["v"]):
+            return {"error": routes_path + ": Web route path must be a safe absolute path", "info": "", "ok": false, "routes": [], "routes_path": ""}
+        let handler = reg_obj_get(route, "handler")
+        if handler == none or handler["t"] != "str":
+            return {"error": routes_path + ": Web route handler must be a function or function name", "info": "", "ok": false, "routes": [], "routes_path": ""}
+        let registration = method["v"] + " " + route_path["v"]
+        if proj_contains_text(registrations, registration):
+            return {"error": routes_path + ": Web route conflict: " + registration + " is registered more than once", "info": "", "ok": false, "routes": [], "routes_path": ""}
+        registrations = append(registrations, registration)
+    return {"error": none, "info": info, "ok": true, "routes": routes, "routes_path": routes_path}
+
 export fn tool_explain_route_command(args):
     # args: explain route <path> [dir] [--json]
     if len(args) < 3:
@@ -613,66 +688,11 @@ export fn tool_explain_route_command(args):
             dir = arg
             dir_seen = true
         i = i + 1
-    let manifest = proj_read_manifest(dir, [])
-    if not manifest["ok"]:
-        return tool_error("Zepa Web route explanation error: ", manifest["error"])
-    let text = manifest["text"]
-    if not proj_section_entries(text, "web")["saw"]:
-        return tool_error("Zepa Web route explanation error: ", dir + " is not a Zepa Web project")
-    let validated = proj_validate_project(dir, false, [])
-    if not validated["ok"]:
-        return tool_error("Zepa Web route explanation error: ", validated["error"])
-    let info = "valid Zepa Web project: " + validated["info"]
-    let routes_value = none
-    for entry in proj_section_entries(text, "web")["entries"]:
-        let split_entry = proj_split_once(entry["raw"], "=")
-        if split_entry["found"] and trim(split_entry["left"]) == "routes":
-            routes_value = proj_trim_quotes(trim(split_entry["right"]))
-    if routes_value == none:
-        return tool_error("Zepa Web route explanation error: ", "zepa.toml: Web field `routes` is missing")
-    if not proj_safe_relative(routes_value):
-        return tool_error("Zepa Web route explanation error: ", "zepa.toml: Web field `routes` must be a safe relative path")
-    let routes_path = proj_join(dir, routes_value)
-    let routes_read = tool_read_source(routes_path, "Web routes source read")
-    if not routes_read["ok"]:
-        return tool_error("Zepa Web route explanation error: ", routes_read["error"])
-    let diagnostics = seed_diagnose_source(routes_read["text"])
-    if len(diagnostics) > 0:
-        return tool_error("Zepa Web route explanation error: ", routes_path + ": syntax error: " + diagnostics[0]["message"])
-    if not contains(routes_read["text"], "fn routes("):
-        return tool_error("Zepa Web route explanation error: ", routes_path + ": exported routes() function is missing")
-    let probe = routes_read["text"] + "\nsay json(routes())\n"
-    let resolved = runner_resolve_imports(probe, [routes_path])
-    if resolved["error"] != none:
-        return tool_error("Zepa Web route explanation error: ", routes_path + ": route module execution failed: " + resolved["error"])
-    let result = runner_run_resolved(probe, [routes_path], [])
-    if result["exit_code"] != 0 or len(result["output"]) == 0:
-        let detail = result["error"]
-        if detail == none:
-            detail = "routes() produced no output"
-        return tool_error("Zepa Web route explanation error: ", routes_path + ": routes() failed: " + detail)
-    let table_text = vm_to_text(result["output"][len(result["output"]) - 1])
-    let parsed = reg_json_parse(table_text)
-    if not parsed["ok"] or parsed["value"]["t"] != "arr":
-        return tool_error("Zepa Web route explanation error: ", routes_path + ": routes() must return a list")
-    let routes = parsed["value"]["v"]
-    let registrations = []
-    for route in routes:
-        if route["t"] != "obj":
-            return tool_error("Zepa Web route explanation error: ", routes_path + ": Web route entries must be maps")
-        let method = reg_obj_get(route, "method")
-        if method == none or method["t"] != "str" or method["v"] == "" or not tool_is_token(method["v"]):
-            return tool_error("Zepa Web route explanation error: ", routes_path + ": Web route method must be a valid non-empty token")
-        let route_path = reg_obj_get(route, "path")
-        if route_path == none or route_path["t"] != "str" or not tool_web_route_path_valid(route_path["v"]):
-            return tool_error("Zepa Web route explanation error: ", routes_path + ": Web route path must be a safe absolute path")
-        let handler = reg_obj_get(route, "handler")
-        if handler == none or handler["t"] != "str":
-            return tool_error("Zepa Web route explanation error: ", routes_path + ": Web route handler must be a function or function name")
-        let registration = method["v"] + " " + route_path["v"]
-        if proj_contains_text(registrations, registration):
-            return tool_error("Zepa Web route explanation error: ", routes_path + ": Web route conflict: " + registration + " is registered more than once")
-        registrations = append(registrations, registration)
+    let loaded = tool_load_web_routes(dir)
+    if not loaded["ok"]:
+        return tool_error("Zepa Web route explanation error: ", loaded["error"])
+    let info = loaded["info"]
+    let routes = loaded["routes"]
     let matches = []
     let route_index = 0
     for route in routes:

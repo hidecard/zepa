@@ -58,7 +58,38 @@ export fn runner_import_path(text):
         return substring(text, 8, len(text) - 1)
     return none
 
-export fn runner_resolve_imports(source, seen):
+export fn runner_dir_of(path):
+    let index = len(path) - 1
+    while index >= 0:
+        if char_at(path, index) == "/":
+            if index == 0:
+                return "/"
+            return substring(path, 0, index)
+        index = index - 1
+    return ""
+
+export fn runner_join_path(dir, relative):
+    if dir == "":
+        return relative
+    if ends_with(dir, "/"):
+        return dir + relative
+    return dir + "/" + relative
+
+export fn runner_import_candidates(import_path, base_dir):
+    # Batch6: Rust imports resolve relative to the importing file
+    # and gain a .zp suffix when omitted (scaffold server.zp imports
+    # "web" / "routes/routes"). Candidate order: importer-relative,
+    # importer-relative + .zp, cwd-relative, cwd-relative + .zp.
+    # The seed subject's repo-root imports still hit the cwd form.
+    let candidates = []
+    if base_dir != "":
+        candidates = append(candidates, runner_join_path(base_dir, import_path))
+        candidates = append(candidates, runner_join_path(base_dir, import_path + ".zp"))
+    candidates = append(candidates, import_path)
+    candidates = append(candidates, import_path + ".zp")
+    return candidates
+
+export fn runner_resolve_imports_at(source, seen, base_dir):
     # Stage2 perf: collect parts and join once. Concatenating onto
     # the growing resolved string per line copies the whole prefix
     # every line (quadratic in the ~487KB seed subject).
@@ -69,11 +100,15 @@ export fn runner_resolve_imports(source, seen):
         if line["indent"] == 0:
             import_path = runner_import_path(text)
         if import_path != none:
-            if not runner_seen_contains(seen, import_path):
-                if not exists(import_path):
-                    return {"error": "import_not_found:" + import_path, "seen": seen, "source": ""}
-                seen = append(seen, import_path)
-                let nested = runner_resolve_imports(read_text(import_path), seen)
+            let resolved_path = none
+            for candidate in runner_import_candidates(import_path, base_dir):
+                if resolved_path == none and exists(candidate):
+                    resolved_path = candidate
+            if resolved_path == none:
+                return {"error": "import_not_found:" + import_path, "seen": seen, "source": ""}
+            if not runner_seen_contains(seen, resolved_path):
+                seen = append(seen, resolved_path)
+                let nested = runner_resolve_imports_at(read_text(resolved_path), seen, runner_dir_of(resolved_path))
                 if nested["error"] != none:
                     return nested
                 seen = nested["seen"]
@@ -84,7 +119,13 @@ export fn runner_resolve_imports(source, seen):
             parts = append(parts, runner_spaces(line["indent"]) + text + "\n")
     return {"error": none, "seen": seen, "source": join(parts, "")}
 
-export fn runner_run_resolved(source, seen, argv):
+export fn runner_resolve_imports(source, seen):
+    let base_dir = ""
+    if len(seen) > 0:
+        base_dir = runner_dir_of(seen[0])
+    return runner_resolve_imports_at(source, seen, base_dir)
+
+export fn runner_run_resolved_at(source, seen, argv, base_dir):
     let resolved = runner_resolve_imports(source, seen)
     if resolved["error"] != none:
         return runner_result("error", [], resolved["error"], 1)
@@ -92,7 +133,7 @@ export fn runner_run_resolved(source, seen, argv):
     if not checked["ok"]:
         let first_diag = checked["diagnostics"][0]
         return runner_result("error", [], "syntax_error:" + str(first_diag["line"]) + ":" + first_diag["message"], 1)
-    let state = vm_run_with_argv(checked["program"], argv)
+    let state = vm_run_with_argv_base(checked["program"], argv, base_dir)
     if state["error"] != none:
         return runner_result("error", state["output"], state["error"], 1)
     let guest_exit = vm_exit_code(state)
@@ -101,6 +142,9 @@ export fn runner_run_resolved(source, seen, argv):
             return runner_result("ok", state["output"], none, 0)
         return runner_result("error", state["output"], "exit:" + str(guest_exit), guest_exit)
     return runner_result("ok", state["output"], none, 0)
+
+export fn runner_run_resolved(source, seen, argv):
+    return runner_run_resolved_at(source, seen, argv, "")
 
 export fn runner_run_source(source):
     return runner_run_resolved(source, [], [])

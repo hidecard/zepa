@@ -1,0 +1,117 @@
+# Zepa-owned seed web commands, full self-host batch 6 (local pre-do).
+#
+# Ports dev / web check / web routes from the Rust reference CLI
+# (cli.rs validate_web_command, load_web_routes,
+# print_web_routes, run_dev_command) into the seed subject:
+#
+#   dev [dir]              validate, then run the [web] server
+#                          entrypoint on the seed VM (web_serve in
+#                          vm.zp over the batch6 http_* primitives)
+#   web check [dir]        validate a Zepa Web project (route table
+#                          executed and validated, like Rust)
+#   web routes [dir] [--json]
+#
+# Declared divergences: routes()/handlers run on the seed VM slice
+# (outside-slice code fails closed); web_static roots resolve
+# against the project dir (base_dir), other guest file IO stays
+# cwd-relative; handler output flushes after each request; bool /
+# none / 0 conflation in the owned runtime (json(false) -> 0)
+# until tagged values land. self_hosted stays false.
+
+export fn web_result(lines, exit_code):
+    return {"exit_code": exit_code, "lines": lines}
+
+export fn web_error(prefix, message):
+    return web_result([prefix + message], 1)
+
+export fn web_check_command(args):
+    # args: web check [dir] -- exact Rust dispatch arity.
+    if len(args) != 2 and len(args) != 3:
+        return web_result(["error: unknown_command:web", seed_usage()], 2)
+    let dir = "."
+    if len(args) == 3:
+        dir = args[2]
+    let loaded = tool_load_web_routes(dir)
+    if not loaded["ok"]:
+        return web_error("Zepa Web check error: ", loaded["error"])
+    return web_result([loaded["info"]], 0)
+
+export fn web_routes_command(args):
+    # args: web routes [dir] [--json]
+    let dir = "."
+    let dir_seen = false
+    let json_output = false
+    let i = 2
+    while i < len(args):
+        let arg = args[i]
+        if arg == "--json":
+            json_output = true
+        else:
+            if starts_with(arg, "-"):
+                return web_result(["Zepa Web routes usage error: unknown Web routes option: " + arg], 2)
+            if dir_seen:
+                return web_result(["Zepa Web routes usage error: Web routes accepts only one directory"], 2)
+            dir = arg
+            dir_seen = true
+        i = i + 1
+    let loaded = tool_load_web_routes(dir)
+    if not loaded["ok"]:
+        return web_error("Zepa Web routes error: ", loaded["error"])
+    let routes = loaded["routes"]
+    if json_output:
+        let artifact = reg_jobj([["project", reg_jstr(loaded["info"])], ["routes", reg_jarr(routes)]])
+        return web_result([reg_json_compact(artifact)], 0)
+    let lines = [loaded["info"], "routes: " + str(len(routes))]
+    let index = 0
+    for route in routes:
+        index = index + 1
+        let method = reg_obj_get(route, "method")["v"]
+        let path = reg_obj_get(route, "path")["v"]
+        let handler = reg_obj_get(route, "handler")["v"]
+        let scope_text = ""
+        let scope = reg_obj_get(route, "scope")
+        if scope != none and scope["t"] == "str" and scope["v"] != "":
+            scope_text = " scope=" + scope["v"]
+        let index_text = str(index)
+        if len(index_text) < 2:
+            index_text = " " + index_text
+        lines = append(lines, index_text + ". " + method + " " + path + " -> " + handler + scope_text)
+    return web_result(lines, 0)
+
+export fn web_command(args):
+    if len(args) >= 2 and args[1] == "check":
+        return web_check_command(args)
+    if len(args) >= 2 and args[1] == "routes":
+        return web_routes_command(args)
+    return web_result(["error: unknown_command:web", seed_usage()], 2)
+
+export fn web_dev_command(args):
+    # args: dev [dir] -- exact Rust dispatch arity.
+    if len(args) != 1 and len(args) != 2:
+        return web_result(["error: unknown_command:dev", seed_usage()], 2)
+    let dir = "."
+    if len(args) == 2:
+        dir = args[1]
+    let loaded = tool_load_web_routes(dir)
+    if not loaded["ok"]:
+        return web_error("Zepa dev error: ", loaded["error"])
+    let manifest = proj_read_manifest(dir, [])
+    if not manifest["ok"]:
+        return web_error("Zepa dev error: ", manifest["error"])
+    let server_value = tool_web_manifest_field(manifest["text"], "server")
+    if server_value == none:
+        return web_error("Zepa dev error: ", "zepa.toml: Web field `server` is missing")
+    if not proj_safe_relative(server_value):
+        return web_error("Zepa dev error: ", "zepa.toml: Web field `server` must be a safe relative path")
+    let server_path = proj_join(dir, server_value)
+    let server_read = tool_read_source(server_path, "Web server source read")
+    if not server_read["ok"]:
+        return web_error("Zepa dev error: ", server_read["error"])
+    let result = runner_run_resolved_at(server_read["text"], [server_path], [], dir)
+    let lines = []
+    for value in result["output"]:
+        lines = append(lines, vm_to_text(value))
+    if result["exit_code"] != 0:
+        lines = append(lines, "Zepa dev error: " + result["error"])
+        return web_result(lines, 1)
+    return web_result(lines, 0)
