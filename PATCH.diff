@@ -1,0 +1,143 @@
+diff --git a/native/src/project.rs b/native/src/project.rs
+index d7157190..b9b40990 100644
+--- a/native/src/project.rs
++++ b/native/src/project.rs
+@@ -1998,6 +1998,14 @@ pub struct ManifestPermissions {
+     /// Named environment variables the package may read. The names stay
+     /// in the manifest; the index only records the `env` capability.
+     pub env: Vec<String>,
++    /// Argon2id password hashing, CSPRNG bytes and binary auth
++    /// helpers (`password_*`, `random_bytes`, `sha256_b64`,
++    /// `hmac_sha256_b64`, `pbkdf2_hmac_sha256_b64`, `sha1_b64`,
++    /// `xor_bytes_b64` for SCRAM/MySQL drivers). ONE crypto entry
++    /// in PUBLISH_CAPABILITY_BUILTINS - do not split it.
++    /// A CPU/memory + entropy surface, denied in untrusted mode;
++    /// declared so `zepa add` can surface it like network/process.
++    pub crypto: bool,
+ }
+ 
+ impl ManifestPermissions {
+@@ -2025,6 +2033,9 @@ impl ManifestPermissions {
+         if self.stdio {
+             permissions.push("stdio".to_string());
+         }
++        if self.crypto {
++            permissions.push("crypto".to_string());
++        }
+         permissions
+     }
+ 
+@@ -2081,6 +2092,9 @@ pub fn manifest_permissions(manifest: &str) -> Result<ManifestPermissions, Strin
+             "stdio" => {
+                 permissions.stdio = parse_permission_bool(key, value, line_number)?;
+             }
++            "crypto" => {
++                permissions.crypto = parse_permission_bool(key, value, line_number)?;
++            }
+             "filesystem" => {
+                 permissions.filesystem = match parse_permission_string(key, value, line_number)? {
+                     "none" => FilesystemPermission::None,
+@@ -2098,7 +2112,7 @@ pub fn manifest_permissions(manifest: &str) -> Result<ManifestPermissions, Strin
+             }
+             _ => {
+                 return Err(format!(
+-                    "zepa.toml: unknown permissions key `{key}` at line {line_number}; known keys are network, filesystem, process, stdio, env"
++                    "zepa.toml: unknown permissions key `{key}` at line {line_number}; known keys are network, filesystem, process, stdio, env, crypto"
+                 ));
+             }
+         }
+@@ -3990,6 +4004,20 @@ pub(crate) const PUBLISH_CAPABILITY_BUILTINS: &[(&str, &[&str])] = &[
+             "stdout_flush",
+         ],
+     ),
++    (
++        "crypto",
++        &[
++            "password_hash",
++            "password_verify",
++            "password_needs_rehash",
++            "random_bytes",
++            "sha256_b64",
++            "hmac_sha256_b64",
++            "pbkdf2_hmac_sha256_b64",
++            "sha1_b64",
++            "xor_bytes_b64",
++        ],
++    ),
+ ];
+ 
+ /// Blank out string literals and `#` comments so a capability name
+@@ -4392,6 +4420,12 @@ mod package_command_tests {
+         assert!(parse_permissions_section("[permissions]\nnetwork = \"yes\"\n").is_err());
+         assert!(parse_permissions_section("[permissions]\nshell = true\n").is_err());
+         assert!(parse_permissions_section("[permissions]\nenv = [\"9HOME\"]\n").is_err());
++        // crypto (argon2id password_* + random_bytes) converts too.
++        assert_eq!(
++            parse_permissions_section("[permissions]\ncrypto = true\n").unwrap(),
++            vec!["crypto"]
++        );
++        assert!(parse_permissions_section("[permissions]\ncrypto = \"yes\"\n").is_err());
+     }
+ 
+     #[test]
+@@ -4431,6 +4465,48 @@ mod package_command_tests {
+             &["filesystem:write".to_string()],
+         )
+         .is_ok());
++        // tcp_* ride under network; password_*/random_bytes under crypto.
++        assert!(scan_publish_capabilities(
++            "let r = tcp_exchange(\"127.0.0.1\", 6379, \"PING\")\n",
++            &none,
++        )
++        .is_err());
++        assert!(scan_publish_capabilities(
++            "let r = tcp_exchange_b64(\"h\", 1, \"AA==\")\n",
++            &["network".to_string()],
++        )
++        .is_ok());
++        let crypto_error = scan_publish_capabilities(
++            "let h = password_hash(pw)\nlet s = random_bytes(32)\n",
++            &none,
++        )
++        .unwrap_err();
++        assert!(
++            crypto_error.contains("`password_hash` needs permission `crypto`"),
++            "{crypto_error}"
++        );
++        assert!(scan_publish_capabilities(
++            "let h = password_hash(pw)\nlet v = password_verify(pw, h)\nlet n = password_needs_rehash(h)\nlet s = random_bytes(32)\n",
++            &["crypto".to_string()],
++        )
++        .is_ok());
++        // Binary auth helpers (SCRAM/MySQL drivers) ride crypto too.
++        assert!(scan_publish_capabilities(
++            "let p = pbkdf2_hmac_sha256_b64(pw, salt, 4096)\n",
++            &["network".to_string()],
++        )
++        .is_err());
++        assert!(scan_publish_capabilities(
++            "let a = sha256_b64(d)\nlet b = hmac_sha256_b64(k, m)\nlet c = pbkdf2_hmac_sha256_b64(pw, s, 4096)\nlet e = sha1_b64(d)\nlet f = xor_bytes_b64(a, b)\n",
++            &["crypto".to_string()],
++        )
++        .is_ok());
++        // Prefixed package functions are not the builtin.
++        assert!(scan_publish_capabilities(
++            "let h = web_password_hash(pw)\n",
++            &none,
++        )
++        .is_ok());
+         // No implication: filesystem:write does not cover read_text,
+         // matching registry tools/validate.py.
+         assert!(scan_publish_capabilities(
+diff --git a/native/src/registry.rs b/native/src/registry.rs
+index cd39ab95..eb0a2ddd 100644
+--- a/native/src/registry.rs
++++ b/native/src/registry.rs
+@@ -33,6 +33,7 @@ pub const KNOWN_PACKAGE_PERMISSIONS: &[&str] = &[
+     "filesystem:write",
+     "process",
+     "stdio",
++    "crypto",
+ ];
+ 
+ #[derive(Debug, Clone, PartialEq, Eq)]
