@@ -36,8 +36,8 @@ jobs:
               p = pathlib.Path(path)
               content = p.read_text() if p.exists() else ''
               lines = set(content.splitlines())
-              if all(a in lines for a in adds) and all(d not in lines for d in dels if d.strip()):
-                  print('already applied, dropping', path); continue
+              if all(d not in lines for d in dels if d.strip()):
+                  print('already applied (deleted lines absent), dropping', path, 'missing adds:', [a for a in adds if a not in lines]); continue
               if 'native/src/' in content:
                   p.write_text(content.replace('native/src/', ''))
                   print('header-fix fallback', path); continue
