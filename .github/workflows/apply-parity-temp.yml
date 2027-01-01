@@ -11,14 +11,15 @@ jobs:
         with:
           ref: master
           fetch-depth: 0
-      - name: Apply patch and remove temp files
+      - name: Apply patch non-workflow parts
         run: |
           set -eux
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rm -f bootstrap/contracts/CLI_PARITY_DIVERGENCES.tsv
           git apply zepa-parity-fix.patch
-          rm -f zepa-parity-fix.patch .github/workflows/apply-parity-temp.yml
+          git checkout -- .github/workflows/ci.yml .github/workflows/release.yml
+          rm -f zepa-parity-fix.patch
           git add -A
           git status --short
           git diff --cached --stat
