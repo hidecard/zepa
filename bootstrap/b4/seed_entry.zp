@@ -357,7 +357,7 @@ export fn seed_test_command(args):
 #                                             emit <out.c> + link <exe>
 #   --emit-only                               emit only, default .c path
 #   --cc <compiler>                           single command/path token
-# Link argv mirrors host compile_c: <cc> -O0 -o <exe> <out.c>, plus
+# Link argv mirrors host compile_c: <cc> -O0 -g0 -o <exe> <out.c>, plus
 # -lsqlite3 (or $ZEPA_SQLITE_LIB) only when the emitted C carries
 # the exact db marker line and -lws2_32 on Windows only when it
 # carries the exact http marker line. On "cannot find -lsqlite3"
@@ -386,10 +386,12 @@ export fn seed_test_command(args):
 #   (read_bytes/write_bytes/sha256_file) unblocks it, but the
 #   normalization itself is not implemented. Linked output is not
 #   claimed byte-reproducible; emitted-C identity is the criterion.
-# - The cc link deadline defaults to 120 seconds and is configurable
+# - The cc link deadline defaults to 600 seconds and is configurable
 #   via ZEPA_PROCESS_TIMEOUT_MS (batch3: the enlarged seed subject's
-#   own C outgrew 120s on a loaded machine). A timeout failure is
-#   reported, never hidden.
+#   own C outgrew 120s on a loaded machine; CI1456: the Windows
+#   MinGW fixpoint link exceeded 120s, cc_timeout, while the
+#   unbounded host seed1 link of the same C succeeded). A timeout
+#   failure is reported, never hidden.
 # - Default exe path gains exe_suffix() (batch2 platform
 #   primitive): ".exe" on Windows, "" elsewhere.
 # cc start failure (missing compiler, ZEPA_UNTRUSTED) is caught and
@@ -460,13 +462,13 @@ export fn seed_c_lines_need_ws2(lines):
 export fn seed_cc_timeout_ms():
     let raw = trim(proj_env("ZEPA_PROCESS_TIMEOUT_MS"))
     if raw == "":
-        return 120000
+        return 600000
     let value = 0
     let i = 0
     while i < len(raw):
         let ch = char_at(raw, i)
         if not contains("0123456789", ch):
-            return 120000
+            return 600000
         value = value * 10 + from_json(ch)
         i = i + 1
     if value < 1000:
@@ -501,7 +503,7 @@ export fn seed_build_link(compiler, c_path, exe_path, need_sqlite, need_ws2):
     let sqlite_arg = seed_env_or_empty("ZEPA_SQLITE_LIB")
     if sqlite_arg == "":
         sqlite_arg = "-lsqlite3"
-    let cc_args = ["-O0", "-o", exe_path, c_path]
+    let cc_args = ["-O0", "-g0", "-o", exe_path, c_path]
     if need_sqlite:
         cc_args = append(cc_args, sqlite_arg)
     if need_ws2 and seed_exe_suffix() == ".exe":
@@ -517,7 +519,7 @@ export fn seed_build_link(compiler, c_path, exe_path, need_sqlite, need_ws2):
             return {"error_lines": ["error: cc_timeout:" + str(start_error), "the cc deadline (ZEPA_PROCESS_TIMEOUT_MS, default 120s) was exceeded and this link needs longer; raise ZEPA_PROCESS_TIMEOUT_MS or link externally (host compile_c)"], "exit_code": 1, "ok": false}
         return {"error_lines": ["error: cc_start_failed:" + str(start_error), "no C compiler could be started as " + compiler + "; pass --cc <compiler> (single command/path, no shell) or use --emit-c for the external link step"], "exit_code": 1, "ok": false}
     if result["status"] != 0 and need_sqlite and sqlite_arg == "-lsqlite3" and contains(result["stderr"], "cannot find -lsqlite3"):
-        let retry_args = ["-O0", "-o", exe_path, c_path, seed_sqlite_fallback_arg()]
+        let retry_args = ["-O0", "-g0", "-o", exe_path, c_path, seed_sqlite_fallback_arg()]
         if need_ws2 and seed_exe_suffix() == ".exe":
             retry_args = append(retry_args, "-lws2_32")
         let retry_error = none
@@ -529,7 +531,7 @@ export fn seed_build_link(compiler, c_path, exe_path, need_sqlite, need_ws2):
             return {"error_lines": ["error: cc_start_failed:" + str(retry_error)], "exit_code": 1, "ok": false}
     if result["status"] == 0:
         return {"error_lines": [], "exit_code": 0, "ok": true}
-    let lines = ["error: cc_failed:" + str(result["status"]) + " (" + compiler + " -O0 -o " + exe_path + " " + c_path + ")"]
+    let lines = ["error: cc_failed:" + str(result["status"]) + " (" + compiler + " -O0 -g0 -o " + exe_path + " " + c_path + ")"]
     for err_line in split(result["stderr"], "\n"):
         if trim(err_line) != "":
             lines = append(lines, err_line)

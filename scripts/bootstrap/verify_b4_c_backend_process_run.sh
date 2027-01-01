@@ -10,8 +10,8 @@
 # deadline is configurable (M5 deadline slice): an explicit
 # timeout_ms argument wins, else ZEPA_PROCESS_TIMEOUT_MS (legacy
 # ZAP_PROCESS_TIMEOUT_MS), else the historical 10000 ms default;
-# valid range 1..3600000 ms. A seed build requests 120000 ms for
-# its cc link (cc needs ~22s user on the seed subject, so the old
+# valid range 1..3600000 ms. A seed build requests 600000 ms for
+# its cc link (Windows MinGW exceeded 120s in CI1456; the old
 # fixed 10s cap made cc_timeout certain). This gate pins: default
 # still times out at 10s, env can lower the deadline (fast proof),
 # the argument overrides a lowered env, an 11s process completes

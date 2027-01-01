@@ -49,7 +49,7 @@
 #   what is implemented, unlike the Rust server's full set.
 # - conformance: process_run capture caps (1 MiB/stream in the
 #   owned runtime) and a per-case deadline (ZEPA_PROCESS_TIMEOUT_MS
-#   or 120s) where Rust has neither; output normalization and
+#   or 600s) where Rust has neither; output normalization and
 #   policy decisions mirror Rust exactly.
 # - explain route: routes() runs on the seed VM slice; a routes
 #   module outside the slice fails closed with the seed error.

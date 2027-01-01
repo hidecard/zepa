@@ -57,12 +57,12 @@ set -uo pipefail
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$ROOT_DIR"
 # The seed-build cc link needs far more than the 10s process_run
-# default (cc ~22s user on the seed subject): the seed_entry cc
-# invocation must request it explicitly as
-# process_run(compiler, cc_args, 120000) (and the retry likewise).
+# default (Windows MinGW exceeded 120s in CI1456): the seed_entry
+# cc invocation requests seed_cc_timeout_ms() (600s default,
+# ZEPA_PROCESS_TIMEOUT_MS overrides; the retry likewise).
 # This env default covers any 2-argument process_run caller this
-# gate drives, so a seed build run from here also gets >=120s.
-export ZEPA_PROCESS_TIMEOUT_MS="${ZEPA_PROCESS_TIMEOUT_MS:-120000}"
+# gate drives, so a seed build run from here also gets >=600s.
+export ZEPA_PROCESS_TIMEOUT_MS="${ZEPA_PROCESS_TIMEOUT_MS:-600000}"
 
 blocked=0
 check_missing() {
@@ -83,8 +83,8 @@ check_missing "c_backend.zp imported by seed chain" \
     'import "bootstrap/b4/c_backend.zp"' bootstrap/b4/seed_entry.zp
 check_missing "seed build command in dispatch" \
     'command == "build"' bootstrap/b4/seed_entry.zp
-check_missing "seed build invokes cc via process_run (120s deadline)" \
-    'process_run(compiler, cc_args, 120000)' bootstrap/b4/seed_entry.zp
+check_missing "seed build invokes cc via process_run (600s deadline)" \
+    'process_run(compiler, cc_args, seed_cc_timeout_ms())' bootstrap/b4/seed_entry.zp
 check_missing "process_run builtin in seed VM" \
     'name == "process_run"' bootstrap/b3/vm.zp
 check_missing "process_run in owned C manifest" \

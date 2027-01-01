@@ -29,7 +29,12 @@
 set -uo pipefail
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$ROOT_DIR"
-export ZEPA_PROCESS_TIMEOUT_MS="${ZEPA_PROCESS_TIMEOUT_MS:-120000}"
+# CI1456: Windows MinGW gcc linking the ~237k-line seed C exceeded
+# the old 120s cc deadline (cc_timeout); the host seed1 link of the
+# same C is unbounded and succeeded. Default the seed cc deadline
+# to 600s here (seed_cc_timeout_ms default matches); an explicit
+# ZEPA_PROCESS_TIMEOUT_MS in the environment still wins.
+export ZEPA_PROCESS_TIMEOUT_MS="${ZEPA_PROCESS_TIMEOUT_MS:-600000}"
 
 OUT="${ZEPA_FIXPOINT_OUT:-}"
 if [ -z "$OUT" ]; then

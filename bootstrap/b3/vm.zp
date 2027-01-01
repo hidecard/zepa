@@ -1781,7 +1781,7 @@ export fn vm_step(state, instruction):
             # capability gate (ZEPA_UNTRUSTED), the deadline
             # (optional timeout_ms arg wins, else
             # ZEPA_PROCESS_TIMEOUT_MS env, else 10000 ms default,
-            # cap 3600000 ms -- seed build requests 120000 for cc),
+            # cap 3600000 ms -- seed build requests 600000 for cc),
             # 1 MiB per-stream cap and UTF-8 checks; both C emitters
             # implement the same contract so a seed-built binary can
             # invoke cc. Arity is checked here first (arity_error:

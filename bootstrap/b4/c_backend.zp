@@ -1299,7 +1299,7 @@ export fn c_backend_emit_list_dir_header():
 # ZEPA_UNTRUSTED capability gate, stdin null, captured
 # stdout/stderr, deadline with group/tree kill (default 10000 ms;
 # optional timeout_ms arg wins, else ZEPA_PROCESS_TIMEOUT_MS env,
-# cap 3600000 ms -- a seed build requests 120000 for cc), 1 MiB
+# cap 3600000 ms -- a seed build requests 600000 for cc), 1 MiB
 # per-stream cap, UTF-8 rejection, status/success/stdout/stderr
 # map. Owned strings are heap-grown, so captured output is
 # returned in full up to the 1 MiB cap (see zepa_process_run).
