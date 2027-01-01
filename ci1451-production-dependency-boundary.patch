@@ -1,0 +1,67 @@
+diff --git a/bootstrap/b4/c_backend.zp b/bootstrap/b4/c_backend.zp
+index 16d27bbc..802f872c 100644
+--- a/bootstrap/b4/c_backend.zp
++++ b/bootstrap/b4/c_backend.zp
+@@ -924,7 +924,7 @@ export fn c_backend_emit_list_dir_header():
+ export fn c_backend_emit_process_header():
+     let lines = []
+     lines = append(lines, "/* process_run (M5 exec slice): direct exec, NO shell, mirroring the")
+-    lines = append(lines, "   Rust reference evaluator (native/src/evaluator.rs process_run):")
++    lines = append(lines, "   Rust reference evaluator (evaluator.rs process_run):")
+     lines = append(lines, "   capability-gated by ZEPA_UNTRUSTED=1 (legacy ZAP_UNTRUSTED=1),")
+     lines = append(lines, "   stdin from the null device, stdout/stderr captured separately,")
+     lines = append(lines, "   deadline with process-group/tree kill (default 10000 ms;")
+diff --git a/bootstrap/b4/seed_project.zp b/bootstrap/b4/seed_project.zp
+index 1ae88a69..6601b29b 100644
+--- a/bootstrap/b4/seed_project.zp
++++ b/bootstrap/b4/seed_project.zp
+@@ -1,7 +1,7 @@
+ # Zepa-owned seed project core, full self-host batch 3 (local pre-do).
+ #
+ # Ports the offline project surface of the Rust reference CLI
+-# (native/src/cli.rs + native/src/project.rs + native/src/new_project.rs
++# (reference cli.rs + project.rs + new_project.rs
+ # at the audited base) into the seed subject, on the batch2 primitives
+ # (env, make_dir, remove_file, remove_dir, rename_path, read_bytes,
+ # write_bytes, sha256_file) plus the b3 package helpers (semver):
+@@ -382,7 +382,7 @@ export fn proj_safe_relative(path):
+     return path != "" and not proj_is_absolute(path) and not proj_has_parent_component(path)
+ 
+ # ---- manifest (zepa.toml) -------------------------------------------
+-# Mirrors native/src/project.rs + lib.rs manifest_value exactly,
++# Mirrors reference project.rs + lib.rs manifest_value exactly,
+ # including quirks (manifest_value scans every section, first match).
+ 
+ export fn proj_manifest_value(text, key):
+diff --git a/bootstrap/b4/seed_registry.zp b/bootstrap/b4/seed_registry.zp
+index 96d2141e..102112fb 100644
+--- a/bootstrap/b4/seed_registry.zp
++++ b/bootstrap/b4/seed_registry.zp
+@@ -1,10 +1,10 @@
+ # Zepa-owned seed registry, full self-host batch 4 (local pre-do).
+ #
+ # Ports the registry surface of the Rust reference CLI
+-# (native/src/cli.rs + native/src/registry.rs +
+-# native/src/registry_index.rs + the package commands in
+-# native/src/project.rs + registry templates in
+-# native/src/new_project.rs, at the audited base) into the seed
++# (reference cli.rs + registry.rs +
++# registry_index.rs + the package commands in
++# project.rs + registry templates in
++# new_project.rs, at the audited base) into the seed
+ # subject, on the batch2 primitives (env, read_bytes, write_bytes,
+ # sha256_bytes, sha256_file, make_dir, remove_file, remove_dir,
+ # rename_path) and the batch3 project core (seed_project.zp):
+diff --git a/bootstrap/b4/seed_tooling.zp b/bootstrap/b4/seed_tooling.zp
+index d506e3ea..a2d012b6 100644
+--- a/bootstrap/b4/seed_tooling.zp
++++ b/bootstrap/b4/seed_tooling.zp
+@@ -1,7 +1,7 @@
+ # Zepa-owned seed tooling, full self-host batch 5 (local pre-do).
+ #
+ # Ports the tooling surface of the Rust reference CLI
+-# (native/src/cli.rs + bootstrap.rs + lsp.rs + project.rs
++# (reference cli.rs + bootstrap.rs + lsp.rs + project.rs
+ # run_conformance at the audited base) into the seed subject, on
+ # the batch5 primitives (codepoints, stdin_read_line,
+ # stdin_read_exact, stdout_write, stdout_flush -- added to the
