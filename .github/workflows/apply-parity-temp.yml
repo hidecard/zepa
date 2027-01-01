@@ -16,6 +16,7 @@ jobs:
           set -eux
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rm -f bootstrap/contracts/CLI_PARITY_DIVERGENCES.tsv
           git apply zepa-parity-fix.patch
           rm -f zepa-parity-fix.patch .github/workflows/apply-parity-temp.yml
           git add -A
