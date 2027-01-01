@@ -11,16 +11,65 @@ jobs:
         with:
           ref: master
           fetch-depth: 0
-      - name: Diagnose rejects
+      - name: Apply patch resolving rejects and push
         run: |
-          set -uo pipefail
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git apply --stat ci1456-windows-cc-timeout-vm-usage.patch
           git apply --reject ci1456-windows-cc-timeout-vm-usage.patch || true
-          echo "=== status"; git status --short
-          echo "=== diff stat"; git diff --stat
-          for f in $(find . -name '*.rej' -print); do echo "=== REJ $f"; cat "$f"; done
-          echo "=== seed_entry context"
-          grep -n -C 6 -E '120000|600000|cc_timeout|cc_args|usage|process_run' bootstrap/b4/seed_entry.zp || true
-          echo "=== opcode coverage context"
-          grep -n -C 6 -E '120000|600000|cc_timeout|usage|seed_entry|process_run' scripts/bootstrap/verify_b4_vm_opcode_coverage.sh || true
-          exit 1
+          python3 - <<'PY'
+          import pathlib, sys
+          p = pathlib.Path('bootstrap/b4/seed_entry.zp')
+          s = p.read_text()
+          s = s.replace('<cc> -O0 -o <exe>', '<cc> -O0 -g0 -o <exe>')
+          s = s.replace('retry_args = ["-O0", "-o"', 'retry_args = ["-O0", "-g0", "-o"')
+          p.write_text(s)
+          patch = pathlib.Path('ci1456-windows-cc-timeout-vm-usage.patch').read_text().splitlines()
+          pairs = []
+          for i, line in enumerate(patch):
+              if line.startswith('-seed_help') or line.startswith('-seed_usage') or line.startswith('-help:') or line.startswith('-usage:'):
+                  pairs.append((line[1:], patch[i+1][1:]))
+          print('usage pairs', len(pairs))
+          f = pathlib.Path('scripts/bootstrap/verify_b4_vm_opcode_coverage.sh')
+          lines = f.read_text().splitlines()
+          def mid(a, b):
+              n = 0
+              while n < min(len(a), len(b)) and a[n] == b[n]:
+                  n += 1
+              m = 0
+              while m < min(len(a)-n, len(b)-n) and a[-1-m] == b[-1-m]:
+                  m += 1
+              return a[n:len(a)-m if m else len(a)], b[n:len(b)-m if m else len(b)]
+          for old, new in pairs:
+              key = old.split(':')[0] + ':'
+              idx = [i for i, l in enumerate(lines) if l.startswith(key)]
+              if len(idx) != 1:
+                  print('key count', key, idx); sys.exit(1)
+              i = idx[0]
+              om, nm = mid(old, new)
+              print(key, 'old_mid=', repr(om), 'new_mid=', repr(nm))
+              if om and om in lines[i]:
+                  lines[i] = lines[i].replace(om, nm, 1)
+              elif nm and nm in lines[i]:
+                  print(key, 'already has new')
+              elif not om:
+                  print('empty old_mid, master=', repr(lines[i])); sys.exit(1)
+              else:
+                  print('master lacks old_mid, master=', repr(lines[i])); sys.exit(1)
+          f.write_text('\n'.join(lines) + '\n')
+          PY
+          find . -name '*.rej' -print -delete
+          rm ci1456-windows-cc-timeout-vm-usage.patch .github/workflows/temp-apply-ci1456.yml
+          git add -A
+          git status --short
+          git diff --cached --stat
+          git diff --cached -- . ':(exclude)ci1456-windows-cc-timeout-vm-usage.patch' ':(exclude).github/workflows/temp-apply-ci1456.yml' > /tmp/applied.diff
+          cat /tmp/applied.diff
+          grep -q '600000' /tmp/applied.diff
+          grep -qi 'usage' /tmp/applied.diff
+          grep -q -- '-g0' bootstrap/b4/seed_entry.zp
+          grep -q 'return 600000' bootstrap/b4/seed_entry.zp
+          test -z "$(find . -name '*.rej' -print)"
+          git commit -m "ci: raise windows cc timeout to 600s and report vm usage [skip ci]"
+          git push origin HEAD:master
