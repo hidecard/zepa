@@ -1,0 +1,196 @@
+diff --git a/bootstrap/b3/vm.zp b/bootstrap/b3/vm.zp
+index 30642b42..2f503111 100644
+--- a/bootstrap/b3/vm.zp
++++ b/bootstrap/b3/vm.zp
+@@ -1781,7 +1781,7 @@ export fn vm_step(state, instruction):
+             # capability gate (ZEPA_UNTRUSTED), the deadline
+             # (optional timeout_ms arg wins, else
+             # ZEPA_PROCESS_TIMEOUT_MS env, else 10000 ms default,
+-            # cap 3600000 ms -- seed build requests 120000 for cc),
++            # cap 3600000 ms -- seed build requests 600000 for cc),
+             # 1 MiB per-stream cap and UTF-8 checks; both C emitters
+             # implement the same contract so a seed-built binary can
+             # invoke cc. Arity is checked here first (arity_error:
+diff --git a/bootstrap/b4/c_backend.zp b/bootstrap/b4/c_backend.zp
+index 317714bd..5db69973 100644
+--- a/bootstrap/b4/c_backend.zp
++++ b/bootstrap/b4/c_backend.zp
+@@ -1299,7 +1299,7 @@ export fn c_backend_emit_list_dir_header():
+ # ZEPA_UNTRUSTED capability gate, stdin null, captured
+ # stdout/stderr, deadline with group/tree kill (default 10000 ms;
+ # optional timeout_ms arg wins, else ZEPA_PROCESS_TIMEOUT_MS env,
+-# cap 3600000 ms -- a seed build requests 120000 for cc), 1 MiB
++# cap 3600000 ms -- a seed build requests 600000 for cc), 1 MiB
+ # per-stream cap, UTF-8 rejection, status/success/stdout/stderr
+ # map. Owned strings are heap-grown, so captured output is
+ # returned in full up to the 1 MiB cap (see zepa_process_run).
+diff --git a/bootstrap/b4/seed_entry.zp b/bootstrap/b4/seed_entry.zp
+index cf4ec96d..afa89ff4 100644
+--- a/bootstrap/b4/seed_entry.zp
++++ b/bootstrap/b4/seed_entry.zp
+@@ -357,7 +357,7 @@ export fn seed_test_command(args):
+ #                                             emit <out.c> + link <exe>
+ #   --emit-only                               emit only, default .c path
+ #   --cc <compiler>                           single command/path token
+-# Link argv mirrors host compile_c: <cc> -O0 -o <exe> <out.c>, plus
++# Link argv mirrors host compile_c: <cc> -O0 -g0 -o <exe> <out.c>, plus
+ # -lsqlite3 only when the emitted C carries the exact db marker line
+ # and -lws2_32 on Windows only when it carries the exact http marker
+ # line. On "cannot find -lsqlite3" one retry swaps in the platform
+@@ -385,10 +385,12 @@ export fn seed_test_command(args):
+ #   (read_bytes/write_bytes/sha256_file) unblocks it, but the
+ #   normalization itself is not implemented. Linked output is not
+ #   claimed byte-reproducible; emitted-C identity is the criterion.
+-# - The cc link deadline defaults to 120 seconds and is configurable
++# - The cc link deadline defaults to 600 seconds and is configurable
+ #   via ZEPA_PROCESS_TIMEOUT_MS (batch3: the enlarged seed subject's
+-#   own C outgrew 120s on a loaded machine). A timeout failure is
+-#   reported, never hidden.
++#   own C outgrew 120s on a loaded machine; CI1456: the Windows
++#   MinGW fixpoint link exceeded 120s, cc_timeout, while the
++#   unbounded host seed1 link of the same C succeeded). A timeout
++#   failure is reported, never hidden.
+ # - Default exe path gains exe_suffix() (batch2 platform
+ #   primitive): ".exe" on Windows, "" elsewhere.
+ # cc start failure (missing compiler, ZEPA_UNTRUSTED) is caught and
+@@ -459,13 +461,13 @@ export fn seed_c_lines_need_ws2(lines):
+ export fn seed_cc_timeout_ms():
+     let raw = trim(proj_env("ZEPA_PROCESS_TIMEOUT_MS"))
+     if raw == "":
+-        return 120000
++        return 600000
+     let value = 0
+     let i = 0
+     while i < len(raw):
+         let ch = char_at(raw, i)
+         if not contains("0123456789", ch):
+-            return 120000
++            return 600000
+         value = value * 10 + from_json(ch)
+         i = i + 1
+     if value < 1000:
+@@ -500,7 +502,7 @@ export fn seed_build_link(compiler, c_path, exe_path, need_sqlite, need_ws2):
+     let sqlite_arg = seed_env_or_empty("ZEPA_SQLITE_LIB")
+     if sqlite_arg == "":
+         sqlite_arg = "-lsqlite3"
+-    let cc_args = ["-O0", "-o", exe_path, c_path]
++    let cc_args = ["-O0", "-g0", "-o", exe_path, c_path]
+     if need_sqlite:
+         cc_args = append(cc_args, sqlite_arg)
+     if need_ws2 and seed_exe_suffix() == ".exe":
+@@ -516,7 +518,7 @@ export fn seed_build_link(compiler, c_path, exe_path, need_sqlite, need_ws2):
+             return {"error_lines": ["error: cc_timeout:" + str(start_error), "cc link exceeded the deadline; raise ZEPA_PROCESS_TIMEOUT_MS or link externally (host compile_c)"], "exit_code": 1, "ok": false}
+         return {"error_lines": ["error: cc_start_failed:" + str(start_error), "no C compiler could be started as " + compiler + "; pass --cc <compiler> (single command/path, no shell) or use --emit-c for the external link step"], "exit_code": 1, "ok": false}
+     if result["status"] != 0 and need_sqlite and sqlite_arg == "-lsqlite3" and contains(result["stderr"], "cannot find -lsqlite3"):
+-        let retry_args = ["-O0", "-o", exe_path, c_path, seed_sqlite_fallback_arg()]
++        let retry_args = ["-O0", "-g0", "-o", exe_path, c_path, seed_sqlite_fallback_arg()]
+         if need_ws2 and seed_exe_suffix() == ".exe":
+             retry_args = append(retry_args, "-lws2_32")
+         let retry_error = none
+@@ -528,7 +530,7 @@ export fn seed_build_link(compiler, c_path, exe_path, need_sqlite, need_ws2):
+             return {"error_lines": ["error: cc_start_failed:" + str(retry_error)], "exit_code": 1, "ok": false}
+     if result["status"] == 0:
+         return {"error_lines": [], "exit_code": 0, "ok": true}
+-    let lines = ["error: cc_failed:" + str(result["status"]) + " (" + compiler + " -O0 -o " + exe_path + " " + c_path + ")"]
++    let lines = ["error: cc_failed:" + str(result["status"]) + " (" + compiler + " -O0 -g0 -o " + exe_path + " " + c_path + ")"]
+     for err_line in split(result["stderr"], "\n"):
+         if trim(err_line) != "":
+             lines = append(lines, err_line)
+diff --git a/bootstrap/b4/seed_tooling.zp b/bootstrap/b4/seed_tooling.zp
+index d2b90c4c..3d67be8b 100644
+--- a/bootstrap/b4/seed_tooling.zp
++++ b/bootstrap/b4/seed_tooling.zp
+@@ -49,7 +49,7 @@
+ #   what is implemented, unlike the Rust server's full set.
+ # - conformance: process_run capture caps (1 MiB/stream in the
+ #   owned runtime) and a per-case deadline (ZEPA_PROCESS_TIMEOUT_MS
+-#   or 120s) where Rust has neither; output normalization and
++#   or 600s) where Rust has neither; output normalization and
+ #   policy decisions mirror Rust exactly.
+ # - explain route: routes() runs on the seed VM slice; a routes
+ #   module outside the slice fails closed with the seed error.
+diff --git a/scripts/bootstrap/seed_self_build_gate.sh b/scripts/bootstrap/seed_self_build_gate.sh
+index 815991ff..e172e6b8 100755
+--- a/scripts/bootstrap/seed_self_build_gate.sh
++++ b/scripts/bootstrap/seed_self_build_gate.sh
+@@ -57,12 +57,12 @@ set -uo pipefail
+ ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+ cd "$ROOT_DIR"
+ # The seed-build cc link needs far more than the 10s process_run
+-# default (cc ~22s user on the seed subject): the seed_entry cc
+-# invocation must request it explicitly as
+-# process_run(compiler, cc_args, 120000) (and the retry likewise).
++# default (Windows MinGW exceeded 120s in CI1456): the seed_entry
++# cc invocation requests seed_cc_timeout_ms() (600s default,
++# ZEPA_PROCESS_TIMEOUT_MS overrides; the retry likewise).
+ # This env default covers any 2-argument process_run caller this
+-# gate drives, so a seed build run from here also gets >=120s.
+-export ZEPA_PROCESS_TIMEOUT_MS="${ZEPA_PROCESS_TIMEOUT_MS:-120000}"
++# gate drives, so a seed build run from here also gets >=600s.
++export ZEPA_PROCESS_TIMEOUT_MS="${ZEPA_PROCESS_TIMEOUT_MS:-600000}"
+ 
+ blocked=0
+ check_missing() {
+@@ -83,8 +83,8 @@ check_missing "c_backend.zp imported by seed chain" \
+     'import "bootstrap/b4/c_backend.zp"' bootstrap/b4/seed_entry.zp
+ check_missing "seed build command in dispatch" \
+     'command == "build"' bootstrap/b4/seed_entry.zp
+-check_missing "seed build invokes cc via process_run (120s deadline)" \
+-    'process_run(compiler, cc_args, 120000)' bootstrap/b4/seed_entry.zp
++check_missing "seed build invokes cc via process_run (600s deadline)" \
++    'process_run(compiler, cc_args, seed_cc_timeout_ms())' bootstrap/b4/seed_entry.zp
+ check_missing "process_run builtin in seed VM" \
+     'name == "process_run"' bootstrap/b3/vm.zp
+ check_missing "process_run in owned C manifest" \
+diff --git a/scripts/bootstrap/verify_b4_c_backend_process_run.sh b/scripts/bootstrap/verify_b4_c_backend_process_run.sh
+index 55938606..9a3b6937 100644
+--- a/scripts/bootstrap/verify_b4_c_backend_process_run.sh
++++ b/scripts/bootstrap/verify_b4_c_backend_process_run.sh
+@@ -10,8 +10,8 @@
+ # deadline is configurable (M5 deadline slice): an explicit
+ # timeout_ms argument wins, else ZEPA_PROCESS_TIMEOUT_MS (legacy
+ # ZAP_PROCESS_TIMEOUT_MS), else the historical 10000 ms default;
+-# valid range 1..3600000 ms. A seed build requests 120000 ms for
+-# its cc link (cc needs ~22s user on the seed subject, so the old
++# valid range 1..3600000 ms. A seed build requests 600000 ms for
++# its cc link (Windows MinGW exceeded 120s in CI1456; the old
+ # fixed 10s cap made cc_timeout certain). This gate pins: default
+ # still times out at 10s, env can lower the deadline (fast proof),
+ # the argument overrides a lowered env, an 11s process completes
+diff --git a/scripts/bootstrap/verify_b4_seed_fixpoint.sh b/scripts/bootstrap/verify_b4_seed_fixpoint.sh
+index 21c5e5c9..adf78dba 100755
+--- a/scripts/bootstrap/verify_b4_seed_fixpoint.sh
++++ b/scripts/bootstrap/verify_b4_seed_fixpoint.sh
+@@ -29,7 +29,12 @@
+ set -uo pipefail
+ ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+ cd "$ROOT_DIR"
+-export ZEPA_PROCESS_TIMEOUT_MS="${ZEPA_PROCESS_TIMEOUT_MS:-120000}"
++# CI1456: Windows MinGW gcc linking the ~237k-line seed C exceeded
++# the old 120s cc deadline (cc_timeout); the host seed1 link of the
++# same C is unbounded and succeeded. Default the seed cc deadline
++# to 600s here (seed_cc_timeout_ms default matches); an explicit
++# ZEPA_PROCESS_TIMEOUT_MS in the environment still wins.
++export ZEPA_PROCESS_TIMEOUT_MS="${ZEPA_PROCESS_TIMEOUT_MS:-600000}"
+ 
+ OUT="${ZEPA_FIXPOINT_OUT:-}"
+ if [ -z "$OUT" ]; then
+diff --git a/scripts/bootstrap/verify_b4_vm_opcode_coverage.sh b/scripts/bootstrap/verify_b4_vm_opcode_coverage.sh
+index a55b7b29..ab859277 100644
+--- a/scripts/bootstrap/verify_b4_vm_opcode_coverage.sh
++++ b/scripts/bootstrap/verify_b4_vm_opcode_coverage.sh
+@@ -831,10 +831,10 @@ runner_argv_index:["second"]:ok:0
+ runner_argv_default_empty:[[],0]:ok:0
+ runner_argv_file:[2]:ok:0
+ zepa_owned_runner_entry_r3
+-seed_help:["usage: zepa run <file> [args...] | zepa new <dir> | zepa new <name> [--template hello|cli|api|library] [--path <dir>] [--json] | zepa init <dir> | zepa check [--json] [dir|file.zp] | zepa build [dir] [--locked] | zepa build <file.zp> [--emit-c <out.c>] [-o <exe>] [--cc <compiler>] [--emit-only] | zepa lock [dir] | zepa update [dir] | zepa lock-migrate [dir] | zepa install [--locked] [dir] | zepa clean [dir] [--json] | zepa fmt [--check] <file.zp> | zepa lint <file.zp> | zepa test <file_test.zp|dir>... | zepa doctor | zepa --help | zepa --version"]:0
+-seed_no_args:["usage: zepa run <file> [args...] | zepa new <dir> | zepa new <name> [--template hello|cli|api|library] [--path <dir>] [--json] | zepa init <dir> | zepa check [--json] [dir|file.zp] | zepa build [dir] [--locked] | zepa build <file.zp> [--emit-c <out.c>] [-o <exe>] [--cc <compiler>] [--emit-only] | zepa lock [dir] | zepa update [dir] | zepa lock-migrate [dir] | zepa install [--locked] [dir] | zepa clean [dir] [--json] | zepa fmt [--check] <file.zp> | zepa lint <file.zp> | zepa test <file_test.zp|dir>... | zepa doctor | zepa --help | zepa --version"]:2
+-seed_unknown:["error: unknown_command:bogus","usage: zepa run <file> [args...] | zepa new <dir> | zepa new <name> [--template hello|cli|api|library] [--path <dir>] [--json] | zepa init <dir> | zepa check [--json] [dir|file.zp] | zepa build [dir] [--locked] | zepa build <file.zp> [--emit-c <out.c>] [-o <exe>] [--cc <compiler>] [--emit-only] | zepa lock [dir] | zepa update [dir] | zepa lock-migrate [dir] | zepa install [--locked] [dir] | zepa clean [dir] [--json] | zepa fmt [--check] <file.zp> | zepa lint <file.zp> | zepa test <file_test.zp|dir>... | zepa doctor | zepa --help | zepa --version"]:2
+-seed_run_no_file:["error: run_requires_file","usage: zepa run <file> [args...] | zepa new <dir> | zepa new <name> [--template hello|cli|api|library] [--path <dir>] [--json] | zepa init <dir> | zepa check [--json] [dir|file.zp] | zepa build [dir] [--locked] | zepa build <file.zp> [--emit-c <out.c>] [-o <exe>] [--cc <compiler>] [--emit-only] | zepa lock [dir] | zepa update [dir] | zepa lock-migrate [dir] | zepa install [--locked] [dir] | zepa clean [dir] [--json] | zepa fmt [--check] <file.zp> | zepa lint <file.zp> | zepa test <file_test.zp|dir>... | zepa doctor | zepa --help | zepa --version"]:2
++seed_help:["usage: zepa run <file> [args...] | zepa new <dir> | zepa new <name> [--template hello|cli|api|library] [--path <dir>] [--json] | zepa init <dir> | zepa check [--json] [dir|file.zp] | zepa build [dir] [--locked] | zepa build <file.zp> [--emit-c <out.c>] [-o <exe>] [--cc <compiler>] [--emit-only] | zepa lock [dir] | zepa update [dir] | zepa lock-migrate [dir] | zepa install [--locked] [dir] | zepa clean [dir] [--json] | zepa add <name>[@<req>] [dir] [--yes] [--json] [--no-install] [--registry <url>] | zepa remove <name> [dir] [--json] [--registry <url>] | zepa search <query> [--json] [--registry <url>] [--offline] [--refresh] [--require-signature] | zepa info <name> [--json] [--registry <url>] [--offline] [--refresh] [--require-signature] | zepa publish --dry-run [dir] [--json] [--registry <url>] | zepa registry check|fetch|cache|gc|serve|publish|trust|credential ... | zepa inspect --bytecode <file.json> | zepa async-check | zepa bootstrap status|vm-demo|tokens|ast|typed-ir|diagnostics [file.zp] | zepa driver status|check|build|run|test [file.zp] | zepa conformance [dir] | zepa explain route <path> [dir] [--json] | zepa dev [dir] | zepa web check [dir] | zepa web routes [dir] [--json] | zepa db check [dir] | zepa db plan [dir] [--json] | zepa db inspect [dir] [--json] | zepa db migrate [dir] [--json] [--dry-run|--check] | zepa lsp | zepa fmt [--check] <file.zp> | zepa lint <file.zp> | zepa test <file_test.zp|dir>... | zepa doctor | zepa --help | zepa --version"]:0
++seed_no_args:["usage: zepa run <file> [args...] | zepa new <dir> | zepa new <name> [--template hello|cli|api|library] [--path <dir>] [--json] | zepa init <dir> | zepa check [--json] [dir|file.zp] | zepa build [dir] [--locked] | zepa build <file.zp> [--emit-c <out.c>] [-o <exe>] [--cc <compiler>] [--emit-only] | zepa lock [dir] | zepa update [dir] | zepa lock-migrate [dir] | zepa install [--locked] [dir] | zepa clean [dir] [--json] | zepa add <name>[@<req>] [dir] [--yes] [--json] [--no-install] [--registry <url>] | zepa remove <name> [dir] [--json] [--registry <url>] | zepa search <query> [--json] [--registry <url>] [--offline] [--refresh] [--require-signature] | zepa info <name> [--json] [--registry <url>] [--offline] [--refresh] [--require-signature] | zepa publish --dry-run [dir] [--json] [--registry <url>] | zepa registry check|fetch|cache|gc|serve|publish|trust|credential ... | zepa inspect --bytecode <file.json> | zepa async-check | zepa bootstrap status|vm-demo|tokens|ast|typed-ir|diagnostics [file.zp] | zepa driver status|check|build|run|test [file.zp] | zepa conformance [dir] | zepa explain route <path> [dir] [--json] | zepa dev [dir] | zepa web check [dir] | zepa web routes [dir] [--json] | zepa db check [dir] | zepa db plan [dir] [--json] | zepa db inspect [dir] [--json] | zepa db migrate [dir] [--json] [--dry-run|--check] | zepa lsp | zepa fmt [--check] <file.zp> | zepa lint <file.zp> | zepa test <file_test.zp|dir>... | zepa doctor | zepa --help | zepa --version"]:2
++seed_unknown:["error: unknown_command:bogus","usage: zepa run <file> [args...] | zepa new <dir> | zepa new <name> [--template hello|cli|api|library] [--path <dir>] [--json] | zepa init <dir> | zepa check [--json] [dir|file.zp] | zepa build [dir] [--locked] | zepa build <file.zp> [--emit-c <out.c>] [-o <exe>] [--cc <compiler>] [--emit-only] | zepa lock [dir] | zepa update [dir] | zepa lock-migrate [dir] | zepa install [--locked] [dir] | zepa clean [dir] [--json] | zepa add <name>[@<req>] [dir] [--yes] [--json] [--no-install] [--registry <url>] | zepa remove <name> [dir] [--json] [--registry <url>] | zepa search <query> [--json] [--registry <url>] [--offline] [--refresh] [--require-signature] | zepa info <name> [--json] [--registry <url>] [--offline] [--refresh] [--require-signature] | zepa publish --dry-run [dir] [--json] [--registry <url>] | zepa registry check|fetch|cache|gc|serve|publish|trust|credential ... | zepa inspect --bytecode <file.json> | zepa async-check | zepa bootstrap status|vm-demo|tokens|ast|typed-ir|diagnostics [file.zp] | zepa driver status|check|build|run|test [file.zp] | zepa conformance [dir] | zepa explain route <path> [dir] [--json] | zepa dev [dir] | zepa web check [dir] | zepa web routes [dir] [--json] | zepa db check [dir] | zepa db plan [dir] [--json] | zepa db inspect [dir] [--json] | zepa db migrate [dir] [--json] [--dry-run|--check] | zepa lsp | zepa fmt [--check] <file.zp> | zepa lint <file.zp> | zepa test <file_test.zp|dir>... | zepa doctor | zepa --help | zepa --version"]:2
++seed_run_no_file:["error: run_requires_file","usage: zepa run <file> [args...] | zepa new <dir> | zepa new <name> [--template hello|cli|api|library] [--path <dir>] [--json] | zepa init <dir> | zepa check [--json] [dir|file.zp] | zepa build [dir] [--locked] | zepa build <file.zp> [--emit-c <out.c>] [-o <exe>] [--cc <compiler>] [--emit-only] | zepa lock [dir] | zepa update [dir] | zepa lock-migrate [dir] | zepa install [--locked] [dir] | zepa clean [dir] [--json] | zepa add <name>[@<req>] [dir] [--yes] [--json] [--no-install] [--registry <url>] | zepa remove <name> [dir] [--json] [--registry <url>] | zepa search <query> [--json] [--registry <url>] [--offline] [--refresh] [--require-signature] | zepa info <name> [--json] [--registry <url>] [--offline] [--refresh] [--require-signature] | zepa publish --dry-run [dir] [--json] [--registry <url>] | zepa registry check|fetch|cache|gc|serve|publish|trust|credential ... | zepa inspect --bytecode <file.json> | zepa async-check | zepa bootstrap status|vm-demo|tokens|ast|typed-ir|diagnostics [file.zp] | zepa driver status|check|build|run|test [file.zp] | zepa conformance [dir] | zepa explain route <path> [dir] [--json] | zepa dev [dir] | zepa web check [dir] | zepa web routes [dir] [--json] | zepa db check [dir] | zepa db plan [dir] [--json] | zepa db inspect [dir] [--json] | zepa db migrate [dir] [--json] [--dry-run|--check] | zepa lsp | zepa fmt [--check] <file.zp> | zepa lint <file.zp> | zepa test <file_test.zp|dir>... | zepa doctor | zepa --help | zepa --version"]:2
+ seed_run_missing:["error: file_not_found:.zepa-seed-missing.zp"]:1
+ seed_run_file:["42"]:0
+ seed_run_argv:["2"]:0
