@@ -1,0 +1,82 @@
+diff --git a/scripts/bootstrap/verify_b4_c_backend_assert.sh b/scripts/bootstrap/verify_b4_c_backend_assert.sh
+index 2eebc2c9..be17b4a5 100644
+--- a/scripts/bootstrap/verify_b4_c_backend_assert.sh
++++ b/scripts/bootstrap/verify_b4_c_backend_assert.sh
+@@ -29,9 +29,9 @@ def const(v): return {"op": "const", "value": v}
+ def call(name, argc): return {"op": "call", "name": name, "argc": argc}
+ PRINT_OK = [const("ok"), {"op": "print"}]
+ # (name, bytecode, expected_exit, expected_stdout, expected_stderr_substr)
+-# Owned-backend "got false" for assert(0): owned values are bare
+-# longs, false/none/0 share 0 (documented in c_backend.zp); the
+-# Python backend keeps kinds and prints "got 0" like the seed VM.
++# assert(0) prints "got 0" in both backends: owned values are
++# tagged words (none/false/0 distinct), like the Python backend
++# and the seed VM.
+ CASES = [
+     ("pass_true", prog(const(True), call("assert", 1), {"op": "pop"}, *PRINT_OK), 0, "ok\n", ""),
+     ("pass_msg", prog(const(True), const("unused"), call("assert", 2), {"op": "pop"}, *PRINT_OK), 0, "ok\n", ""),
+@@ -135,7 +135,7 @@ with tempfile.TemporaryDirectory(prefix="zepa-assert-gate-") as td:
+         c_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+         c_backend.compile_c(str(c_path), str(exe))
+         check("owned", exe, case,
+-              "zero: expected true, got false" if case[0] == "fail_zero" else case[4])
++              "zero: expected true, got 0" if case[0] == "fail_zero" else case[4])
+     for name, bytecode in ARITY:
+         status, lines = owned_emit(bytecode)
+         assert status == "rejected" and any(
+diff --git a/scripts/bootstrap/verify_b4_vm_opcode_coverage.sh b/scripts/bootstrap/verify_b4_vm_opcode_coverage.sh
+index b9651ba7..a55b7b29 100644
+--- a/scripts/bootstrap/verify_b4_vm_opcode_coverage.sh
++++ b/scripts/bootstrap/verify_b4_vm_opcode_coverage.sh
+@@ -309,7 +309,7 @@ for required in \
+     'export fn runner_resolve_imports(' \
+     'seed_compile_program_checked(resolved["source"])' \
+     '"import_not_found:" + import_path' \
+-    'vm_run_with_argv(checked["program"], argv)' \
++    'vm_run_with_argv_base(checked["program"], argv, base_dir)' \
+     '"file_not_found:" + path'; do
+     if ! grep -Fq "$required" "$RUNNER_ENTRY"; then
+         echo "FAIL: runner entry missing required structure: $required" >&2
+diff --git a/scripts/bootstrap/verify_zap_c_backend_structure.sh b/scripts/bootstrap/verify_zap_c_backend_structure.sh
+index 54e33b31..d5d2b80f 100644
+--- a/scripts/bootstrap/verify_zap_c_backend_structure.sh
++++ b/scripts/bootstrap/verify_zap_c_backend_structure.sh
+@@ -79,27 +79,27 @@ let builtin_arity_mismatch = c_backend_emit([{"op": "const", "value": 1}, {"op":
+ say "Generated C lines: " + str(len(result))
+ say "First line: " + result[0]
+ say "Has halt: " + str(contains(result, "  return 0;"))
+-say "Has dup: " + str(contains(result, "  { long value = zepa_pop(); zepa_push(value); zepa_push(value); }"))
+-say "Has and: " + str(contains(result, "  { long rhs = zepa_pop(); long lhs = zepa_pop(); zepa_push(lhs && rhs); }"))
+-say "Has not: " + str(contains(result, "  { long value = zepa_pop(); zepa_push(!value); }"))
+-say "Has or: " + str(contains(result, "  { long rhs = zepa_pop(); long lhs = zepa_pop(); zepa_push(lhs || rhs); }"))
++say "Has dup: " + str(contains(result, "  { zepa_value value = zepa_pop(); zepa_push(value); zepa_push(value); }"))
++say "Has and: " + str(contains(result, "  { zepa_value rhs = zepa_pop(); zepa_value lhs = zepa_pop(); zepa_push(zepa_bool(zepa_truthy(lhs) && zepa_truthy(rhs))); }"))
++say "Has not: " + str(contains(result, "  { zepa_value value = zepa_pop(); zepa_push(zepa_bool(!zepa_truthy(value))); }"))
++say "Has or: " + str(contains(result, "  { zepa_value rhs = zepa_pop(); zepa_value lhs = zepa_pop(); zepa_push(zepa_bool(zepa_truthy(lhs) || zepa_truthy(rhs))); }"))
+ say "Rejects unknown: " + str(unknown["status"] == "rejected")
+ say "Rejects malformed const: " + str(malformed["status"] == "rejected")
+ say "Accepts string validation: " + str(string_validation["status"] == "validated")
+-say "Emits string runtime: " + str(string_runtime["status"] != "rejected" and contains(json(string_runtime["lines"]), "static long zepa_string_new") and contains(json(string_runtime["lines"]), "zepa_string_concat(lhs, rhs)") and contains(json(string_runtime["lines"]), "zepa_is_string(value)"))
++say "Emits string runtime: " + str(string_runtime["status"] != "rejected" and contains(json(string_runtime["lines"]), "static zepa_value zepa_string_new") and contains(json(string_runtime["lines"]), "zepa_string_concat(lhs, rhs)") and contains(json(string_runtime["lines"]), "zepa_is_string(value)"))
+ say "Emits mixed runtime: " + str(mixed_runtime["status"] != "rejected" and contains(json(mixed_runtime["lines"]), "zepa_add(lhs, rhs)") and contains(json(mixed_runtime["lines"]), "zepa_value_equal(zepa_lists[list][index], needle)") and contains(json(mixed_runtime["lines"]), "zepa_list_append(reversed"))
+ say "Emits generic runtime: " + str(generic_runtime["status"] != "rejected" and contains(json(generic_runtime["lines"]), "zepa_less(lhs, rhs)") and contains(json(generic_runtime["lines"]), "zepa_index(handle, index)") and contains(json(generic_runtime["lines"]), "zepa_contains(handle, needle)") and contains(json(generic_runtime["lines"]), "zepa_is_map(handle)"))
+-say "Emits option/error runtime: " + str(option_error_runtime["status"] != "rejected" and contains(json(option_error_runtime["lines"]), "zepa_option_new(0, 0)") and contains(json(option_error_runtime["lines"]), "zepa_option_some") and contains(json(option_error_runtime["lines"]), "zepa_error_new(zepa_pop())") and contains(json(option_error_runtime["lines"]), "zepa_is_error(zepa_pop())"))
++say "Emits option/error runtime: " + str(option_error_runtime["status"] != "rejected" and contains(json(option_error_runtime["lines"]), "zepa_push(ZEPA_NONE);") and contains(json(option_error_runtime["lines"]), "zepa_option_some") and contains(json(option_error_runtime["lines"]), "zepa_error_new(zepa_pop())") and contains(json(option_error_runtime["lines"]), "zepa_is_error(zepa_pop())"))
+ say "Emits locals runtime: " + str(locals_runtime["status"] != "rejected" and contains(json(locals_runtime["lines"]), "zepa_store(") and contains(json(locals_runtime["lines"]), "zepa_load("))
+ say "Emits function runtime: " + str(function_runtime["status"] != "rejected" and contains(json(function_runtime["lines"]), "zepa_frame_depth += 1") and contains(json(function_runtime["lines"]), "zepa_return_labels") and contains(json(function_runtime["lines"]), "switch (zepa_return_target)") and contains(json(function_runtime["lines"]), "goto zepa_label_1;"))
+ say "Emits closure runtime: " + str(closure_runtime["status"] != "rejected" and contains(json(closure_runtime["lines"]), "zepa_closure_new(1") and contains(json(closure_runtime["lines"]), "zepa_closure_get(zepa_closure, 0)") and contains(json(closure_runtime["lines"]), "zepa_store("))
+-say "Emits jump_if_false: " + str(contains(control_flow["lines"], "  if (!zepa_pop()) goto zepa_label_4;"))
++say "Emits jump_if_false: " + str(contains(control_flow["lines"], "  if (!zepa_truthy(zepa_pop())) goto zepa_label_4;"))
+ say "Emits jump: " + str(contains(control_flow["lines"], "  goto zepa_label_4;"))
+-say "Emits list runtime: " + str(contains(json(list_runtime["lines"]), "static long zepa_list_get(long handle, long index)") and contains(json(list_runtime["lines"]), "static long zepa_value_len(long handle)") and contains(json(list_runtime["lines"]), "zepa_value_len(zepa_pop())") and contains(json(list_runtime["lines"]), "zepa_list_append(handle, value)"))
+-say "Emits map/object runtime: " + str(contains(json(map_runtime["lines"]), "static void zepa_map_set(long handle, long key, long value)") and contains(json(map_runtime["lines"]), "zepa_map_keys_list(zepa_pop())") and contains(json(map_runtime["lines"]), "zepa_map_values_list(zepa_pop())"))
+-say "Emits builtin runtime: " + str(builtin_runtime["status"] != "rejected" and contains(json(builtin_runtime["lines"]), "zepa_str_value(value)") and contains(json(builtin_runtime["lines"]), "zepa_int_value(value)") and contains(json(builtin_runtime["lines"]), "static long zepa_value_len(long handle)") and contains(json(builtin_runtime["lines"]), "zepa_value_len(value)") and contains(json(builtin_runtime["lines"]), "zepa_list_join(handle, sep)") and contains(json(builtin_runtime["lines"]), "zepa_option_new(zepa_pop(), 1)") and contains(json(builtin_runtime["lines"]), "zepa_option_new(0, 0)"))
++say "Emits list runtime: " + str(contains(json(list_runtime["lines"]), "static zepa_value zepa_list_get(zepa_value handle, zepa_value index_value)") and contains(json(list_runtime["lines"]), "static zepa_value zepa_value_len(zepa_value handle)") and contains(json(list_runtime["lines"]), "zepa_value_len(zepa_pop())") and contains(json(list_runtime["lines"]), "zepa_list_append(handle, value)"))
++say "Emits map/object runtime: " + str(contains(json(map_runtime["lines"]), "static void zepa_map_set(zepa_value handle, zepa_value key, zepa_value value)") and contains(json(map_runtime["lines"]), "zepa_map_keys_list(zepa_pop())") and contains(json(map_runtime["lines"]), "zepa_map_values_list(zepa_pop())"))
++say "Emits builtin runtime: " + str(builtin_runtime["status"] != "rejected" and contains(json(builtin_runtime["lines"]), "zepa_str_value(value)") and contains(json(builtin_runtime["lines"]), "zepa_int_value(value)") and contains(json(builtin_runtime["lines"]), "static zepa_value zepa_value_len(zepa_value handle)") and contains(json(builtin_runtime["lines"]), "zepa_value_len(value)") and contains(json(builtin_runtime["lines"]), "zepa_list_join(handle, sep)") and contains(json(builtin_runtime["lines"]), "zepa_option_new(zepa_pop(), 1)") and contains(json(builtin_runtime["lines"]), "zepa_push(ZEPA_NONE);"))
+ say "Emits list_concat runtime: " + str(list_concat_runtime["status"] != "rejected" and contains(json(list_concat_runtime["lines"]), "zepa_lists[left][index]") and contains(json(list_concat_runtime["lines"]), "zepa_lists[right][index]") and contains(json(list_concat_runtime["lines"]), "list_concat requires lists or strings"))
+-say "Emits file/json runtime: " + str(file_json_runtime["status"] != "rejected" and contains(json(file_json_runtime["lines"]), "zepa_json_value(zepa_pop())") and contains(json(file_json_runtime["lines"]), "zepa_read_file(zepa_pop())") and contains(json(file_json_runtime["lines"]), "zepa_write_file(path, content)") and contains(json(file_json_runtime["lines"]), "zepa_file_exists(zepa_pop())") and contains(json(file_json_runtime["lines"]), "zepa_diagnostic(code, message)") and contains(json(file_json_runtime["lines"]), "static void zepa_json_scalar") and contains(json(file_json_runtime["lines"]), "static long zepa_read_file"))
++say "Emits file/json runtime: " + str(file_json_runtime["status"] != "rejected" and contains(json(file_json_runtime["lines"]), "zepa_json_value(zepa_pop())") and contains(json(file_json_runtime["lines"]), "zepa_read_file(zepa_pop())") and contains(json(file_json_runtime["lines"]), "zepa_write_file(path, content)") and contains(json(file_json_runtime["lines"]), "zepa_file_exists(zepa_pop())") and contains(json(file_json_runtime["lines"]), "zepa_diagnostic(code, message)") and contains(json(file_json_runtime["lines"]), "static void zepa_json_scalar") and contains(json(file_json_runtime["lines"]), "static zepa_value zepa_read_file"))
+ say "Rejects write_file arity mismatch: " + str(file_arity_mismatch["status"] == "rejected")
+ say "Rejects unknown builtin: " + str(unknown_builtin["status"] == "rejected")
+ say "Rejects builtin arity mismatch: " + str(builtin_arity_mismatch["status"] == "rejected")
