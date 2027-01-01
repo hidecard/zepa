@@ -1,4 +1,4 @@
-**Current release line:** v2.14.0
+**Current release line:** v2.15.0
 # zepa-host Quickstart and Integration Guide
 
 **Verified baseline:** Zepa v2.11.18

@@ -6,13 +6,22 @@ Zepa ၏ version အလိုက် ပြောင်းလဲမှုမျ�
 
 ## [Unreleased]
 
+## [2.15.0] - 2027-01-01
+
+### Release အကျဉ်းချုပ်
+- `http_serve`/`http_serve_options` ပါဝင်လာပြီ (handler-form, network capability, dev server — sequential, TLS မပါ); argon2id `password_hash`/`password_verify`/`password_needs_rehash` + `random_bytes` (crypto capability + `crypto` publish permission); `tcp_exchange`/`tcp_exchange_b64` + TCP connection handle များ; binary SCRAM crypto helper များ — `docs/RELEASE_2.15.0_MM.md` ကြည့်ပါ။
+- Self-host batch 2–6 (project/registry/tooling/web-db seed ထဲတွင်, manifest 86, seed CLI surface gap 0 row) + tagged values (4-bit tag + 60-bit payload) + native parser/typecheck/driver rewire; local fixpoint seed2.c == seed3.c byte-identical။ Shipped CLI သည် Rust reference ပင်; `self_hosted=false` (flip audit: မရသေး)။
+- Registry: **package 79 ခု live** (signing ကျန်, checksum-only; `web` 0.2.0)။
+- B4 အထောက်အထား **partial (Linux+Windows, master `56d4ad1` တွင် CI #1459 green); macOS ကျန်သေး** — full 3-platform B4 မဟုတ်, full green မဟုတ်။ macOS arm64 release asset ကျန်သေးပြီး download လုပ်၍ မရသေးပါ; code signature/release manifest မရသေးပါ။
+- VS Code extension သည် version သီးခြား (Marketplace **v0.3.1** live); Zepa Studio WASM သည် v2.14.0 တွင် pin ဆက်ရှိ။
+
 - Binary auth crypto helper များ `sha256_b64`/`hmac_sha256_b64`/`pbkdf2_hmac_sha256_b64` (dkLen 32 fixed, iterations 1..=1000000)/`xor_bytes_b64` + legacy-only `sha1_b64` (MySQL `mysql_native_password`; MongoDB SCRAM-SHA-1 မထောက်ပံ့ပါ, SCRAM-SHA-256 ပဲ တောင်းရပါမယ်), canonical base64 in/out, crypto-access capability, RFC 3174/4231/7914/7677 vector များ။ Crate အသစ် မပါပါ။ Driver တွေ မရသေးပါ: package + real-server CI + DB TLS လိုသေးပါတယ်။
 
 - TCP connection handles: tcp_open/tcp_send/tcp_send_b64/tcp_recv/tcp_recv_b64/tcp_close (network capability, bounded, no TLS v1); drivers not live yet.
 
-### Argon2id + TCP exchange builtins (local prep)
+### Argon2id + TCP exchange builtins
 - `password_hash`/`password_verify`/`password_needs_rehash` (RustCrypto `argon2 = "=0.5.3"`, pure Rust, host feature; PHC `$argon2id$v=19$m=19456,t=2,p=1$...` OWASP minimum, verify-side param caps) + `random_bytes(n)` base64url CSPRNG; crypto-access capability, untrusted/WASM fail closed.
-- `tcp_exchange`/`tcp_exchange_b64` guest builtins (std-only bounded socket, network capability, timeout/max-bytes/idle/expect framing; base64 = binary convention for Postgres/MySQL/MongoDB frames). Redis RESP live via one-shot pipeline; DB TLS မပါသေး (v1 loopback/VPC), multi-round DB auth က connection handle နောက် batch။
+- `tcp_exchange`/`tcp_exchange_b64` guest builtins (std-only bounded socket, network capability, timeout/max-bytes/idle/expect framing; base64 = binary convention for Postgres/MySQL/MongoDB frames). Redis RESP live via one-shot pipeline; DB TLS မပါသေး (v1 loopback/VPC), multi-round DB auth က အောက်ပါ connection handle များပေါ်တွင် ပြေးသည်; driver တွေ မရသေးပါ။
 
 ## [2.14.0] - 2026-12-30
 

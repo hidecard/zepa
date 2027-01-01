@@ -6,7 +6,7 @@
 
 **English** · [မြန်မာ](README_MM.md) · [Documentation hub (EN)](docs/DOCUMENTATION_NAVIGATION_EN.md) · [Documentation hub (MM)](docs/DOCUMENTATION_NAVIGATION_MM.md) · [Language guide](docs/LEARN_ZEPA_EN.md) · [Roadmap](docs/ROADMAP.md) · [Roadmap board](https://github.com/users/hidecard/projects/6) · [Contributors](docs/CONTRIBUTORS.md)
 
-> **Announcement:** [v2.14.0 release notes](https://github.com/hidecard/zepa/releases/tag/v2.14.0) · [Discussion #28](https://github.com/hidecard/zepa/discussions/28)
+> **Announcement:** [v2.15.0 release notes](https://github.com/hidecard/zepa/releases/tag/v2.15.0) · [Discussion #28](https://github.com/hidecard/zepa/discussions/28)
 
 Zepa is a readable, AI-native programming language with a standalone native CLI and runtime. It is designed so people and AI coding tools can read, write, check, format, and test the same `.zp` source with clear diagnostics.
 
@@ -31,43 +31,43 @@ Zepa was formerly named **Zap**. Source files still use the `.zp` extension, and
 
 | Item | Current value |
 | --- | --- |
-| Current release line | `v2.14.0` |
+| Current release line | `v2.15.0` |
 | Source files | `.zp` (commonly `main.zp`) |
 | Project files | `zepa.toml`, `zepa.lock` (legacy `zap.toml` / `zap.lock` still readable) |
 | Runtime | Standalone native CLI/runtime; no Python, Node.js, or Rust runtime is required to run Zepa programs |
 | Release platforms | Linux x86_64, Windows x86_64 (macOS ARM64 asset pending) |
-| Bootstrap stage | B4 partial (Linux+Windows, CI #1396 22/22), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false` |
+| Bootstrap stage | B4 partial (Linux+Windows, CI #1459 green on master `56d4ad1`), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false` |
 | Reference implementation | Rust native CLI/runtime remains the owner of complete semantics (`self_hosted=false`) |
 | License | MIT |
 
-**Honest boundary:** B4 evidence for this tree is partial (Linux+Windows, CI #1396 22/22; macOS pending; last full 3-platform evidence CI #1303 on `6a471fa`) and covers the acceptance contract only. It does not mean the Zepa-written implementation owns all language semantics yet; the Rust reference implementation still does (`self_hosted=false`).
+**Honest boundary:** B4 evidence for this tree is partial (Linux+Windows, CI #1459 green on master `56d4ad1`; macOS pending; last full 3-platform evidence CI #1303 on `6a471fa`) and covers the acceptance contract only. It does not mean the Zepa-written implementation owns all language semantics yet; the Rust reference implementation still does (`self_hosted=false`).
 
 Canonical status, kept in sync in English and Burmese: [docs/CURRENT_STATUS_EN.md](docs/CURRENT_STATUS_EN.md) · [docs/CURRENT_STATUS_MM.md](docs/CURRENT_STATUS_MM.md). Release history: [CHANGELOG.md](CHANGELOG.md).
 
 ## Install
 
-Download the Linux or Windows archive from the [v2.14.0 release](https://github.com/hidecard/zepa/releases/tag/v2.14.0), verify it against its per-archive `.sha256` file, extract it, and put `zepa` on your `PATH`. **macOS is pending:** v2.14.0 has no macOS archive, code signatures, or release manifest yet — there is nothing to verify a signature against in this release.
+Download the Linux or Windows archive from the [v2.15.0 release](https://github.com/hidecard/zepa/releases/tag/v2.15.0), verify it against its per-archive `.sha256` file, extract it, and put `zepa` on your `PATH`. **macOS is pending:** v2.15.0 has no macOS archive, code signatures, or release manifest yet — there is nothing to verify a signature against in this release.
 
 | Platform | Archive |
 | --- | --- |
-| Linux x86_64 | `zepa-2.14.0-linux-x86_64.tar.gz` |
-| macOS ARM64 | `zepa-2.14.0-macos-arm64.tar.gz` (pending — not yet downloadable; macOS asset pending, see release notes) |
-| Windows x86_64 | `zepa-2.14.0-windows-x86_64.zip` |
+| Linux x86_64 | `zepa-2.15.0-linux-x86_64.tar.gz` |
+| macOS ARM64 | `zepa-2.15.0-macos-arm64.tar.gz` (pending — not yet downloadable; macOS asset pending, see release notes) |
+| Windows x86_64 | `zepa-2.15.0-windows-x86_64.zip` |
 
 There is no macOS x86_64 (Intel) archive in this release; Intel Mac users can build from source. Keep the install in a user-owned directory — no administrator rights are needed.
 
 ```bash
 # Linux
-tar -xzf zepa-2.14.0-linux-x86_64.tar.gz
+tar -xzf zepa-2.15.0-linux-x86_64.tar.gz
 cd zepa
 bash install.sh
 zepa --version
 
-# macOS (ARM64) — pending, no v2.14.0 archive yet; build from source for now.
+# macOS (ARM64) — pending, no v2.15.0 archive yet; build from source for now.
 ```
 
 ```bat
-:: Windows (x86_64), after extracting zepa-2.14.0-windows-x86_64.zip
+:: Windows (x86_64), after extracting zepa-2.15.0-windows-x86_64.zip
 cd C:\Zepa
 install_windows.bat
 zepa.exe --version
@@ -104,7 +104,7 @@ Projects are simple and user-managed — there is no hidden registry. A typical 
 
 - **Readable syntax** — functions, classes, modules, and control flow (`if` / `elif` / `else`, loops, `try` / `except`) that read close to plain English.
 - **Static checking** — type inference and clear, actionable diagnostics from `zepa check`.
-- **Web-native** — routes, middleware, and UI support for building web apps in `.zp` files. Note: `http_serve` (serving HTTP from the CLI) is on `master` for v2.15 and is **not** in the v2.14.0 release.
+- **Web-native** — routes, middleware, and UI support for building web apps in `.zp` files. `http_serve` / `http_serve_options` (handler-form HTTP serving from the CLI, network capability, dev server — sequential, no TLS) ship in v2.15.0.
 - **Data builtins** — capability-gated, workspace-confined SQLite builtins (`db_open` / `db_exec` / `db_query` / `db_close`) and `constant_time_equals` for safe comparisons.
 - **AI-friendly tooling** — deterministic formatting (`zepa fmt`), tests (`zepa test`), and machine-readable output for AI coding tools.
 
@@ -148,7 +148,7 @@ The published SDKs (v0.3.0) wrap the `zepa` CLI — install the CLI first; the S
 
 SDK source and releases: [ZepaLang-Dev/zepa-sdk](https://github.com/ZepaLang-Dev/zepa-sdk).
 
-AI agent tooling: [ZepaLang-Dev/zepa-skills](https://github.com/ZepaLang-Dev/zepa-skills) — Agent Skills + MCP server for Claude Code, Codex, and Cursor (v0.3.0).
+AI agent tooling: [ZepaLang-Dev/zepa-skills](https://github.com/ZepaLang-Dev/zepa-skills) — Agent Skills + MCP server for Claude Code, Codex, and Cursor (v0.3.1).
 
 ## Documentation
 

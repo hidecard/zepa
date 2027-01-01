@@ -18,10 +18,17 @@ Two different claims are often conflated:
    `http_serve`, package resolution, diagnostics parity) is owned
    by Zepa code, not the Rust reference.
 
-Claim 1 is the M5 fixpoint. Claim 2 is false today: seed `doctor`
-itself reports `scope: seed_frontend` and "Rust reference owns
-project/registry/lsp", and the seed dispatch covers only
-`run/build/check/fmt/lint/test/doctor/--help/--version`.
+Claim 1 is the M5 fixpoint. Claim 2 is still false today, but the
+gap has narrowed: seed `doctor` reports
+`scope: seed_frontend+project+registry+tooling+web+db` with
+declared divergences (registry HTTP(S) fails closed, LSP providers
+diagnostic/formatting/symbols only, dev/web/db on seed VM +
+primitives), the seed CLI surface-gap list
+(`bootstrap/contracts/CLI_SURFACE_GAPS.tsv`) is at 0 rows, and
+`bootstrap`/`driver` run the owned parser/typecheck/driver cores
+— yet the shipped binary is still built from the Rust reference,
+driver status is candidate/`delegation_ready: false`, and no
+release artifact is the seed-built binary.
 `self_hosted=true` without scoping would assert claim 2, so the
 flip requires either claim 2 or an explicit, documented narrowing
 of what the flag means (owner decision, recorded in
@@ -43,17 +50,37 @@ of what the flag means (owner decision, recorded in
   `INCOMPLETE F8`: repo M2–M4/B4 gates were not run against
   seed2/seed3, and it was one Linux machine, pre-landing tree.
 
+- Batches 2–6 + tagged values + native rewire (2027-01-01, on
+  master `56d4ad1`, CI #1459 green Linux+Windows): seed subject
+  covers project/registry/tooling/web/db, CLI surface gaps 0 rows,
+  manifest 86, tagged 64-bit values, owned b1/b2/driver cores
+  native-compiled in the seed; local fixpoint seed2.c == seed3.c
+  byte-identical (395,226 emitted-C lines). The seed fixpoint gate
+  is wired into the CI B4 job (Linux+Windows matrix, evidence.json
+  artifact per target).
+
+## Flip audit (2027-01-01, v2.15.0 prep) — not ready
+
+`self_hosted=false` stands. Claim 1 evidence is strong; claim 2
+is not met. Remaining, in order: (a) read the CI #1459 fixpoint
+`evidence.json` per platform and confirm seed2==seed3 status on
+both Linux and Windows (a green run whose fixpoint job was
+skipped/cancelled is not evidence); (b) repo gates against seed2
+on this master; (c) shipped-artifact switch — release archives
+built from the seed chain, or the documented scope narrowing;
+(d) macOS fixpoint/B4/asset when budget exists (partial wording
+until then); (e) full EN+MM docs flip in the same batch.
+
 ## Evidence still owed (exact gaps)
 
-1. Fixpoint executed **in CI on current master** — no CI job runs
-   seed1→seed2→seed3 today; `seed_self_build_gate.sh` was a static
-   grep gate that always exited BLOCKED.
-2. **Windows** fixpoint (seed build `--cc` MinGW path, `.exe`
-   handling, `process_run` deadline on the seed subject) and
-   **macOS** fixpoint when a runner/budget exists. Until then any
+1. Fixpoint `evidence.json` status read per platform from the
+   current-master CI run (gate is wired; artifact verdict, not
+   just the run colour, is the evidence).
+2. **macOS** fixpoint when a runner/budget exists. Until then any
    wording must say Linux+Windows partial, like partial B4.
 3. Repo gates (M2–M4 seed CLI, B4 evidence) run **against seed2**
-   (the self-built binary), not only the Python-produced seed1.
+   (the self-built binary) on current master, not only the
+   Python-produced seed1 or a pre-landing tree.
 4. Shipped-CLI ownership scope decision (claim 2 above), plus
    declared seed divergences: no reproducibility normalization
    (binary byte-identity is platform-dependent evidence, emitted-C

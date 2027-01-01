@@ -1,12 +1,12 @@
 # Zepa Roadmap
 
-Honest status: v2.14.0 is the Latest published release (2026-12-30,
-master `d06d705`); registry index has 79 packages live (signing
-pending, checksum-only); B4 partial (Linux+Windows, CI #1396 22/22), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false`; macOS asset pending; shipped
+Honest status: v2.15.0 is prepared (2027-01-01, tag/assets pending; v2.14.0 still Latest downloadable,
+master `56d4ad1`); registry index has 79 packages live (signing
+pending, checksum-only); B4 partial (Linux+Windows, CI #1459 green), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false`; macOS asset pending; shipped
 CLI is still the Rust reference (`self_hosted=false`). Language first — compiler correctness before
 ecosystem features.
 
-B4 status (literal): B4 partial (Linux+Windows, CI #1396 22/22), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false`; shipped CLI is the Rust reference (`self_hosted=false`).
+B4 status (literal): B4 partial (Linux+Windows, CI #1459 green), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false`; shipped CLI is the Rust reference (`self_hosted=false`).
 
 
 ## Now (compiler maturity)

@@ -1,4 +1,4 @@
-**လက်ရှိ release line:** v2.14.0
+**လက်ရှိ release line:** v2.15.0
 # zepa-host Axum/Tower Adapter
 
 **အတည်ပြုထားသော baseline:** Zepa v2.11.18

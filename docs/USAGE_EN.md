@@ -1,4 +1,4 @@
-**Current release line:** v2.14.0
+**Current release line:** v2.15.0
 # Zepa Usage Guide
 
 **Verified baseline:** Zepa v2.11.18 development line

@@ -1,6 +1,6 @@
 # zepa check --json — diagnostic schema
 
-**လက်ရှိ release line:** v2.14.0
+**လက်ရှိ release line:** v2.15.0
 
 `zepa check [--json] [dir|file.zp]` သည် project directory (default `.`)
 သို့မဟုတ် source file တစ်ခုတည်းကို စစ်ဆေးသည်။ `--json` ပါလျှင် JSON

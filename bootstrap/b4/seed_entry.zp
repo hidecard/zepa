@@ -29,7 +29,7 @@ import "bootstrap/b4/seed_web.zp"
 import "bootstrap/b4/seed_db.zp"
 
 export fn seed_version():
-    return "zepa 2.14.0 (seed)"
+    return "zepa 2.15.0 (seed)"
 
 export fn seed_usage():
     return "usage: zepa run <file> [args...] | zepa new <dir> | zepa new <name> [--template hello|cli|api|library] [--path <dir>] [--json] | zepa init <dir> | zepa check [--json] [dir|file.zp] | zepa build [dir] [--locked] | zepa build <file.zp> [--emit-c <out.c>] [-o <exe>] [--cc <compiler>] [--emit-only] | zepa lock [dir] | zepa update [dir] | zepa lock-migrate [dir] | zepa install [--locked] [dir] | zepa clean [dir] [--json] | zepa add <name>[@<req>] [dir] [--yes] [--json] [--no-install] [--registry <url>] | zepa remove <name> [dir] [--json] [--registry <url>] | zepa search <query> [--json] [--registry <url>] [--offline] [--refresh] [--require-signature] | zepa info <name> [--json] [--registry <url>] [--offline] [--refresh] [--require-signature] | zepa publish --dry-run [dir] [--json] [--registry <url>] | zepa registry check|fetch|cache|gc|serve|publish|trust|credential ... | zepa inspect --bytecode <file.json> | zepa async-check | zepa bootstrap status|vm-demo|tokens|ast|typed-ir|diagnostics [file.zp] | zepa driver status|check|build|run|test [file.zp] | zepa conformance [dir] | zepa explain route <path> [dir] [--json] | zepa dev [dir] | zepa web check [dir] | zepa web routes [dir] [--json] | zepa db check [dir] | zepa db plan [dir] [--json] | zepa db inspect [dir] [--json] | zepa db migrate [dir] [--json] [--dry-run|--check] | zepa lsp | zepa fmt [--check] <file.zp> | zepa lint <file.zp> | zepa test <file_test.zp|dir>... | zepa doctor | zepa --help | zepa --version"

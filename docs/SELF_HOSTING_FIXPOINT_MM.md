@@ -22,10 +22,17 @@
    ပိုင်သည်။
 
 ဆိုချက် ၁ သည် M5 fixpoint ဖြစ်သည်။ ဆိုချက် ၂ သည် ယနေ့
-မမှန်သေးပါ: seed `doctor` ကိုယ်တိုင်က `scope: seed_frontend` နှင့်
-"Rust reference owns project/registry/lsp" ဟု report လုပ်ပြီး
-seed dispatch သည် `run/build/check/fmt/lint/test/doctor/
---help/--version` သာ ကာမိသည်။ Scope မသတ်မှတ်ဘဲ
+မမှန်သေးသော်လည်း ကွာဟချက် ကျဉ်းလာပြီ: seed `doctor` က
+`scope: seed_frontend+project+registry+tooling+web+db` ဟု
+ကြေညာထားသော divergence များနှင့် report လုပ်ပြီး (registry
+HTTP(S) fail closed, LSP provider diagnostic/formatting/symbols
+သာ, dev/web/db seed VM + primitive များပေါ်တွင်), seed CLI
+surface-gap စာရင်း
+(`bootstrap/contracts/CLI_SURFACE_GAPS.tsv`) 0 row ဖြစ်ကာ
+`bootstrap`/`driver` သည် owned parser/typecheck/driver core
+များကို ပြေးသည် — သို့သော် shipped binary သည် Rust reference
+မှ ဆောက်ထားဆဲ, driver status candidate/`delegation_ready:
+false`, release artifact မည်သည်မျှ seed-built binary မဟုတ်ပါ။ Scope မသတ်မှတ်ဘဲ
 `self_hosted=true` ဟု ပြောင်းခြင်းသည် ဆိုချက် ၂ ကို
 အတည်ပြုရာရောက်သောကြောင့် flip အတွက် ဆိုချက် ၂ ပြည့်စုံရန်
 သို့မဟုတ် flag ၏ အဓိပ္ပာယ်ကို ရှင်းလင်းစွာ ကျဉ်းမြောင်းသတ်မှတ်ရန်
@@ -50,19 +57,41 @@ flag နှင့်အတူ မှတ်တမ်းတင်ရန်) လိ
   နှင့် မစမ်းရသေးဘဲ Linux စက်တစ်လုံးတည်း၊ landing မတိုင်မီ
   tree ပေါ်တွင်သာ ဖြစ်သည်။
 
+- Batch 2–6 + tagged values + native rewire (2027-01-01, master
+  `56d4ad1`, CI #1459 green Linux+Windows): seed subject သည်
+  project/registry/tooling/web/db ကို ဖုံးအုပ်ပြီး CLI surface
+  gap 0 row, manifest 86, tagged 64-bit value များ, owned
+  b1/b2/driver core များ seed ထဲတွင် native-compile; local
+  fixpoint seed2.c == seed3.c byte-identical (emitted-C
+  395,226 line)။ Seed fixpoint gate ကို CI B4 job တွင်
+  ချိတ်ထားပြီး (Linux+Windows matrix, target အလိုက်
+  evidence.json artifact)။
+
+## Flip audit (2027-01-01, v2.15.0 prep) — မရသေးပါ
+
+`self_hosted=false` ဆက်ရှိသည်။ ဆိုချက် ၁ သက်သေ အားကောင်း
+သော်လည်း ဆိုချက် ၂ မပြည့်စုံပါ။ ကျန်သည်များ အစဉ်လိုက်:
+(a) CI #1459 fixpoint `evidence.json` ကို platform အလိုက်
+ဖတ်ပြီး Linux နှင့် Windows နှစ်ခုလုံးတွင် seed2==seed3 status
+အတည်ပြုရန် (fixpoint job skipped/cancelled ဖြစ်သော green run
+သည် သက်သေ မဟုတ်ပါ); (b) ဤ master တွင် seed2 နှင့် repo
+gate များ; (c) shipped-artifact switch — release archive များ
+seed chain မှ ဆောက်ရန်, သို့မဟုတ် မှတ်တမ်းတင်ထားသော scope
+ကျဉ်းမြောင်းသတ်မှတ်ချက်; (d) budget ရှိလာသောအခါ macOS
+fixpoint/B4/asset (ထိုအချိန်အထိ partial စကားလုံး); (e) batch
+တစ်ခုတည်းတွင် EN+MM docs flip အပြည့်အစုံ။
+
 ## လိုအပ်နေသေးသော သက်သေ (အတိအကျ ကွာဟချက်များ)
 
-1. **Current master ပေါ် CI တွင်** fixpoint run ရန် — ယနေ့ CI job
-   မည်သည်မျှ seed1→seed2→seed3 ကို မစမ်းပါ;
-   `seed_self_build_gate.sh` သည် အမြဲ BLOCKED ထွက်သော static
-   grep gate သာ ဖြစ်ခဲ့သည်။
-2. **Windows** fixpoint (seed build `--cc` MinGW လမ်းကြောင်း,
-   `.exe` handling, seed subject ပေါ် `process_run` deadline) နှင့်
-   runner/budget ရှိလာသောအခါ **macOS** fixpoint။ ထိုအချိန်အထိ
+1. Current-master CI run မှ fixpoint `evidence.json` status ကို
+   platform အလိုက် ဖတ်ရန် (gate ချိတ်ပြီး; run အရောင်သာမက
+   artifact verdict သည် သက်သေ)။
+2. Runner/budget ရှိလာသောအခါ **macOS** fixpoint။ ထိုအချိန်အထိ
    စကားလုံးတိုင်းတွင် partial B4 ကဲ့သို့ Linux+Windows partial ဟု
    ပြောရမည်။
-3. Repo gate များ (M2–M4 seed CLI, B4 evidence) ကို Python-produced
-   seed1 နှင့်သာမက **seed2** (self-built binary) နှင့် စမ်းရန်။
+3. Repo gate များ (M2–M4 seed CLI, B4 evidence) ကို current
+   master တွင် Python-produced seed1 သို့မဟုတ် pre-landing tree
+   နှင့်သာမက **seed2** (self-built binary) နှင့် စမ်းရန်။
 4. Shipped-CLI ownership scope ဆုံးဖြတ်ချက် (အထက်ဆိုချက် ၂) နှင့်
    ကြေညာထားသော seed divergence များ: reproducibility
    normalization မရှိ (binary byte-identity သည် platform အပေါ်

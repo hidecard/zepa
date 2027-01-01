@@ -2,9 +2,9 @@
 
 > **Redirect:** The full 15-step roadmap, 7 milestones, and contribution tracker lives in [TODO.md](../TODO.md). This file is a convenience entry point.
 >
-> B4 status (literal): B4 partial (Linux+Windows, CI #1396 22/22), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false`; shipped CLI is the Rust reference (`self_hosted=false`).
+> B4 status (literal): B4 partial (Linux+Windows, CI #1459 green), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false`; shipped CLI is the Rust reference (`self_hosted=false`).
 >
-> Current release: v2.14.0 Latest published (2026-12-30, master `d06d705`). Registry index: 79 packages live (signing pending, checksum-only). B4 partial (Linux+Windows, CI #1396 22/22), macOS pending — not full 3-platform B4, not full green; last full 3-platform evidence CI #1303 on `6a471fa`; macOS asset pending; `self_hosted=false`. The phase table below is the 2026-11-14 plan and its "Current boundary" column is historical where it conflicts with this line and [CURRENT_STATUS_EN.md](CURRENT_STATUS_EN.md).
+> Current release: v2.15.0 prepared ( 2027-01-01, master `56d4ad1`; tag/assets pending). Registry index: 79 packages live (signing pending, checksum-only). B4 partial (Linux+Windows, CI #1459 green), macOS pending — not full 3-platform B4, not full green; last full 3-platform evidence CI #1303 on `6a471fa`; macOS asset pending; `self_hosted=false`. The phase table below is the 2026-11-14 plan and its "Current boundary" column is historical where it conflicts with this line and [CURRENT_STATUS_EN.md](CURRENT_STATUS_EN.md).
 
 ## AI-native roadmap (2026-11-14)
 

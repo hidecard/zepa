@@ -2,9 +2,9 @@
 
 **စစ်ဆေး/Update သည့်နေ့:** 2026-12-23
 **Repository:** [hidecard/zepa](https://github.com/hidecard/zepa)
-**Latest release:** [v2.14.0](https://github.com/hidecard/zepa/releases/tag/v2.14.0) (published 2026-12-30, master `d06d705`); registry **79 packages live** (signing pending, checksum-only); B4 **partial (Linux+Windows, CI #1396 22/22), macOS pending** — not full 3-platform B4 / not full green (last full 3-platform evidence CI #1303 on `6a471fa`); macOS release asset pending; M5 integration landed on master (fixpoint local pass seed2=seed3); shipped CLI is the Rust reference (`self_hosted=false`).
+**Latest release:** [v2.15.0](https://github.com/hidecard/zepa/releases/tag/v2.15.0) (prepared 2027-01-01, master `56d4ad1`; tag/assets pending, v2.14.0 still Latest downloadable); registry **79 packages live** (signing pending, checksum-only); B4 **partial (Linux+Windows, CI #1459 green), macOS pending** — not full 3-platform B4 / not full green (last full 3-platform evidence CI #1303 on `6a471fa`); macOS release asset pending; M5 integration landed on master (fixpoint local pass seed2=seed3); shipped CLI is the Rust reference (`self_hosted=false`).
 **Current branch:** `master`
-**Bootstrap stage:** B4 partial (Linux+Windows, CI #1396 22/22), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false` (earlier acceptance-contract certification is historical; production ownership beyond contract remains open)
+**Bootstrap stage:** B4 partial (Linux+Windows, CI #1459 green), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false` (earlier acceptance-contract certification is historical; production ownership beyond contract remains open)
 
 ### Status update (2026-12-20, master `0b07cce`) — CURRENT
 
@@ -205,7 +205,7 @@ Zepa သည် established languages များနှင့် feature အရ 
 
 | အချက် | လက်ရှိအခြေအနေ | လိုအပ်ချက် |
 |---|---|---|
-| Public release | `v2.14.0` Latest published 2026-12-30, master `d06d705` (B4 partial Linux+Windows CI #1396 22/22, macOS pending — not full green; self_hosted=false) | နောက် release ကို clean preflight အောင်မြင်ပြီးမှ ထုတ်ရန် |
+| Public release | `v2.15.0` prepared 2027-01-01, master `56d4ad1`, CI #1459 green Linux+Windows; tag/assets pending, v2.14.0 still Latest downloadable (B4 partial, macOS pending — not full green; self_hosted=false) | နောက် release ကို clean preflight အောင်မြင်ပြီးမှ ထုတ်ရန် |
 | Native implementation | Rust reference/native owner | Zepa-owned implementation နှင့် differential parity လိုအပ် |
 | Bootstrap B1/B2 | Provisional, corpus-limited | General parser/type-checker/typed-IR acceptance လိုအပ် |
 | B3 package/build | Reference-only | Registry၊ resolver၊ lockfile၊ reproducible build လိုအပ် |
