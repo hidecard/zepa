@@ -18,11 +18,21 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git apply --stat ci1456-windows-cc-timeout-vm-usage.patch
-          git apply --check ci1456-windows-cc-timeout-vm-usage.patch
-          git apply ci1456-windows-cc-timeout-vm-usage.patch
+          if ! git apply --3way ci1456-windows-cc-timeout-vm-usage.patch; then
+            echo "3way conflicts:"
+            git status --short
+            git diff --name-only --diff-filter=U
+            for f in $(git diff --name-only --diff-filter=U); do echo "=== $f"; grep -n -C 25 '<<<<<<<' "$f" || true; done
+            exit 1
+          fi
           rm ci1456-windows-cc-timeout-vm-usage.patch .github/workflows/temp-apply-ci1456.yml
           git add -A
           git status --short
           git diff --cached --stat
+          git diff --cached -- . ':(exclude)ci1456-windows-cc-timeout-vm-usage.patch' ':(exclude).github/workflows/temp-apply-ci1456.yml' > /tmp/applied.diff
+          cat /tmp/applied.diff
+          grep -q '600000' /tmp/applied.diff
+          grep -qi 'usage' /tmp/applied.diff
+          test -z "$(git diff --cached --name-only --diff-filter=U)"
           git commit -m "ci: raise windows cc timeout to 600s and report vm usage [skip ci]"
           git push origin HEAD:master
