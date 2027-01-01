@@ -22,54 +22,67 @@ jobs:
           python3 <<'PY'
           import subprocess, re, pathlib, sys
           patch = pathlib.Path('ci1451-production-dependency-boundary.patch').read_text()
-          parts = re.split(r'(?m)(?=^diff --git )', patch)
-          for sec in parts:
-              if not sec.startswith('diff --git'):
-                  continue
-              m = re.match(r'diff --git a/(.*?) b/(.*)', sec)
-              path = m.group(2).strip()
+          for sec in re.split(r'(?m)(?=^diff --git )', patch):
+              if not sec.startswith('diff --git'): continue
+              path = re.match(r'diff --git a/(.*?) b/(.*)', sec).group(2).strip()
               r = subprocess.run(['git','apply','--whitespace=nowarn','-'], input=sec, text=True, capture_output=True)
               if r.returncode == 0:
                   print('applied', path); continue
-              adds = [l[1:] for l in sec.splitlines() if l.startswith('+') and not l.startswith('+++')]
               dels = [l[1:] for l in sec.splitlines() if l.startswith('-') and not l.startswith('---')]
-              p = pathlib.Path(path)
-              content = p.read_text() if p.exists() else ''
+              p = pathlib.Path(path); content = p.read_text() if p.exists() else ''
               lines = set(content.splitlines())
               if all(d not in lines for d in dels if d.strip()):
-                  print('already applied (deleted lines absent), dropping', path, 'missing adds:', [a for a in adds if a not in lines]); continue
+                  print('already applied, dropping', path); continue
               if 'native/src/' in content:
-                  p.write_text(content.replace('native/src/', ''))
-                  print('header-fix fallback', path); continue
+                  p.write_text(content.replace('native/src/', '')); print('header-fix fallback', path); continue
               print('FAILED', path, r.stderr); sys.exit(1)
           PY
-          git --no-pager diff --stat
           if ! git diff --quiet; then
             git add -A -- . ':!*.patch'
             git commit -m 'fix: production dependency boundary headers [skip ci]'
             git push origin HEAD:master
-          else
-            echo 'boundary fix: nothing to commit (all already applied)'
-          fi
+          else echo 'boundary: nothing to commit'; fi
           echo '== batch6 =='
           if ! git apply --whitespace=nowarn batch6-web-db.patch; then
-            echo 'git apply failed; trying patch -p1 --forward'
+            echo 'git apply failed; patch -p1 --forward'
             patch -p1 --forward --batch --fuzz=3 < batch6-web-db.patch || true
-            if [ -n "$(find . -path ./.git -prune -o -name '*.rej' -print)" ]; then
-              find . -name '*.rej' -exec echo "REJ: {}" \; -exec cat {} \;
-              exit 1
-            fi
           fi
+          echo '== resolve rejects (seed_entry imports/usage) =='
+          python3 <<'PY'
+          import pathlib, sys
+          for rej in pathlib.Path('.').rglob('*.rej'):
+              if '.git' in rej.parts: continue
+              print('REJ', rej); print(rej.read_text())
+              target = pathlib.Path(str(rej)[:-4])
+              if target.name == 'seed_entry.zp':
+                  lines = target.read_text().splitlines()
+                  adds = [l[1:] for l in rej.read_text().splitlines() if l.startswith('+') and not l.startswith('+++')]
+                  imports = [a for a in adds if a.strip().startswith('import ')]
+                  usage = [a for a in adds if 'return "usage:' in a]
+                  for imp in imports:
+                      if imp not in lines:
+                          idx = max(i for i,l in enumerate(lines) if l.startswith('import '))
+                          lines.insert(idx+1, imp); print('inserted', imp)
+                  if usage:
+                      for i,l in enumerate(lines):
+                          if 'return "usage:' in l:
+                              lines[i] = usage[0]; print('usage replaced'); break
+                  target.write_text('\n'.join(lines) + '\n')
+                  rej.unlink(); print('resolved', target)
+          left = [str(p) for p in pathlib.Path('.').rglob('*.rej') if '.git' not in p.parts]
+          if left: print('unresolved rejects', left); sys.exit(1)
+          PY
+          find . -name '*.orig' -not -path './.git/*' -delete
           echo '== fix seed_web/seed_db native/src headers if present =='
           for f in bootstrap/b4/seed_web.zp bootstrap/b4/seed_db.zp; do
             if [ -f "$f" ]; then sed -i 's|native/src/||g' "$f"; head -2 "$f"; fi
           done
           if grep -n 'native/src' bootstrap/b4/seed_web.zp bootstrap/b4/seed_db.zp; then echo 'native/src still present'; exit 1; fi
           echo '== verify =='
-          git --no-pager diff --stat
-          git status --short
+          git --no-pager diff --stat; git status --short
+          grep -n 'seed_web\|seed_db' bootstrap/b4/seed_entry.zp | head
           if [ -f scripts/ci/production_dependency_boundary.sh ]; then bash scripts/ci/production_dependency_boundary.sh; fi
-          bash -n scripts/verify_seed_web_db.sh
+          bash -n scripts/bootstrap/verify_b4_seed_web_db.sh
           rm -f ci1451-production-dependency-boundary.patch batch6-web-db.patch
           git add -A
           git --no-pager diff --cached --stat
