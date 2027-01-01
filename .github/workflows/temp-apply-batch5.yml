@@ -16,8 +16,14 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git apply --stat .ci-staging/batch5-tooling.patch
-          git apply --check .ci-staging/batch5-tooling.patch
-          git apply .ci-staging/batch5-tooling.patch
+          if ! git apply --3way .ci-staging/batch5-tooling.patch; then
+            echo "--- status ---"
+            git status --short
+            echo "--- unmerged ---"
+            git diff --name-only --diff-filter=U
+            for f in $(git diff --name-only --diff-filter=U); do echo "=== $f ==="; cat "$f"; done
+            exit 1
+          fi
           rm .ci-staging/batch5-tooling.patch
           git add -A
           git status --short
