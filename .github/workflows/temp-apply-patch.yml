@@ -1,0 +1,31 @@
+name: temp-apply-patch
+on:
+  push:
+    branches: [master]
+    paths:
+      - .github/workflows/temp-apply-patch.yml
+permissions:
+  contents: write
+concurrency: temp-apply-patch
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - name: Apply PATCH.diff and push to master
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git apply --stat PATCH.diff
+          git apply --check PATCH.diff
+          git apply PATCH.diff
+          rm PATCH.diff .github/workflows/temp-apply-patch.yml
+          git add -A
+          git status --short
+          git diff --cached --stat
+          git commit -m "Apply PATCH.diff"
+          git push origin HEAD:master
