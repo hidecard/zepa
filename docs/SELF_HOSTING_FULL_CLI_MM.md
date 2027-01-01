@@ -7,35 +7,39 @@ criterion အားလုံး မပြည့်စုံမချင်း `s
 
 ## လက်ရှိအခြေအနေ
 
-- Seed subject (`bootstrap/b4/seed_main.zp`) တွင် `run`, `build`
-  (file -> C -> native link), `check`, `fmt`, `lint`, `test`, `doctor`
-  တို့ seed-frontend scope ဖြင့် ပါဝင်သည်။ Fixpoint
-  (seed2.c == seed3.c) ကို `verify_b4_seed_fixpoint.sh` ဖြင့် စစ်သည်။
-- Shipped Rust CLI တွင် project/package/registry (`lock`, `add`,
-  `remove`, `install`, `update`, `search`, `info`, `registry`, `new`,
-  `init`, `clean`, `publish`), web/db (`dev`, `web`, `explain`, `db`),
-  tooling (`lsp`, `inspect`, `driver`, `bootstrap`, `conformance`,
-  `async-check`) တို့ ထပ်ပါသေးသည်။ ကျန်နေသော command တိုင်းကို
-  `bootstrap/contracts/CLI_SURFACE_GAPS.tsv` တွင် pin လုပ်ထားသည်။
-- Seed `build <file.zp>` နှင့် Rust `build [dir]` သည် command မတူပါ;
-  shipped binary မပြောင်းမီ နှစ်မျိုးလုံး အလုပ်လုပ်ရမည်။
-- ပျောက်နေသော seed primitive များ: env read, stderr, platform/exe
-  suffix, binary IO, network, owned runtime ထဲ full stdlib။
+- Seed subject (`bootstrap/b4/seed_main.zp`) သည် CLI surface
+  အပြည့်ကို လွှမ်းခြုံသည် — batch 2-6 (project/registry/tooling/
+  web/db) + tagged values + native parser/typecheck/driver rewire
+  တို့ 2027-01-01 တွင် land ဖြစ်ပြီး
+  `bootstrap/contracts/CLI_SURFACE_GAPS.tsv` သည် 0 row ဖြစ်သည်။
+  Declared divergence များ ကျန်သေးသည် (registry HTTP(S) fail
+  closed၊ LSP providers diagnostics/formatting/symbols သာ၊
+  dev/web/db seed VM + primitives၊ help/doctor wording)။
+- Shipped-artifact switch mechanism land ဖြစ်ပြီ — release
+  workflow က shipped binary ကို seed chain ဖြင့် build လုပ်ပြီး
+  (`scripts/build_seed_release_binary.sh`၊ fixpoint-checked) CLI
+  parity gate (`scripts/bootstrap/verify_seed_cli_parity.sh` +
+  `bootstrap/contracts/CLI_PARITY_DIVERGENCES.tsv`) ဖြင့် gate
+  လုပ်သည်။ Seed-built release မထွက်သေးပါ။ အစီအစဉ်၊ စည်းမျဉ်း၊
+  မသက်သေပြရသေးသည်များ — `docs/RUST_FREE_SHIPPED_BINARY_MM.md`။
 
 ## Gate များ
 
 - `verify_b4_seed_fixpoint.sh`: seed1 -> seed2 -> seed3, emitted-C
   byte identity, seed2/seed3 acceptance။
 - `verify_b4_seed2_repo_gates.sh` (F8): self-built seed2 binary ပေါ်
-  တိုက်ရိုက် repo acceptance + CLI gap ratchet — gap command တစ်ခု
-  အလုပ်စလုပ်လာလျှင် parity test ပါသော batch တွင်ပင် TSV row
-  ဖယ်ရှားမှသာ gate pass မည်။ Gap ကျန်နေသရွေ့ `doctor` က
-  `self_hosted: true` ဟု မပြောရ။
+  တိုက်ရိုက် repo acceptance + CLI gap ratchet။
+- `verify_seed_cli_parity.sh`: Rust reference vs seed-built CLI
+  case အလိုက် (exit code၊ stdout၊ stderr၊ file tree) —
+  undeclared divergence fail၊ declared row များ လျော့သာလျော့ရမည်။
+- `build_seed_release_binary.sh`: seed2 shipped candidate + seed3
+  fixpoint + dependency audit — mismatch ရှိလျှင် ship ငြင်းသည်။
 
 ## Flip criterion (အားလုံးလိုအပ်, Linux + Windows)
 
-1. Release packaging က seed-built binary ကို ship လုပ်ပြီး Rust က
-   reference-only ဖြစ်ရမည်။
+1. Published release က seed-built binary ကို အမှန် ship လုပ်ရမည်
+   (mechanism land ဖြစ်ပြီး၊ ပထမ tag run + downloaded-asset smoke
+   ကျန်သေးသည်)။ Rust က reference-only ဖြစ်ရမည်။
 2. Fixpoint + F8 gate များ CI Linux/Windows တွင် green ဖြစ်ရမည်။
 3. Gap TSV ဗလာဖြစ်ရမည်: documented command တိုင်း parity test နှင့်
    seed တွင် အလုပ်လုပ်ရမည်၊ သို့မဟုတ် owner approval ဖြင့် shipped

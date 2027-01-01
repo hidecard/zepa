@@ -1,0 +1,1686 @@
+name: Zepa CI
+
+on:
+  push:
+    branches:
+      - master
+      - main
+    tags:
+      - 'v*'
+    # Patch-apply staging commits only add a root *.patch; the bot apply
+    # commit does not trigger CI and the final head is dispatched manually.
+    paths-ignore:
+      - '*.patch'
+  pull_request:
+    branches:
+      - master
+      - main
+  # Full-evidence tier: nightly 02:00 Asia/Yangon (19:30 UTC), on v* tags,
+  # and on manual dispatch. Plain master pushes run the fast tier only:
+  # quality shards + Build x3 + C Backend Linux. No gate is deleted; the
+  # heavy evidence jobs move to the full tier (see CI tier notes).
+  schedule:
+    - cron: '30 19 * * *'
+  workflow_dispatch:
+    inputs:
+      include_macos:
+        description: 'Include macOS runners'
+        type: boolean
+        default: false
+      tier:
+        description: "CI tier: fast (quality only), standard, full"
+        type: choice
+        options: [fast, standard, full]
+        default: standard
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zepa-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  quality-rust:
+    name: Quality / Rust fmt clippy tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.89.0
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            native
+            host/zepa-host
+
+      - name: Initialize CI evidence fallback paths
+        run: scripts/ensure_ci_evidence_reports.sh
+
+      - name: Build binary for version validation
+        run: cargo build --release --locked --manifest-path native/Cargo.toml
+
+      - name: Provision prebuilt Zepa bootstrap seed
+        run: |
+          test -x "$GITHUB_WORKSPACE/native/target/release/zepa"
+          echo "ZEPA_BOOTSTRAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZAP_BOOTSTRAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZEPA_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+
+      - name: Check formatting
+        run: cargo fmt --manifest-path native/Cargo.toml --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --manifest-path native/Cargo.toml --all-targets --all-features -- -D warnings
+
+      - name: Run Cargo check
+        run: cargo check --manifest-path native/Cargo.toml --all-targets --all-features
+
+      - name: Run integration tests
+        run: cargo test --manifest-path native/Cargo.toml --all-targets --all-features
+
+      - name: Run type-check conformance TC-001 through TC-005
+        run: cargo test --manifest-path native/Cargo.toml --test core typecheck_p0_conformance_matrix_tc001_to_tc005 --all-features -- --exact --nocapture
+
+      - name: Run type-check conformance TC-006 through TC-008
+        run: cargo test --manifest-path native/Cargo.toml --test core typecheck_p1_conformance_tc006_to_tc008 --all-features -- --exact --nocapture
+
+      - name: Run type-check conformance TC-009 and TC-010
+        run: |
+          cargo test --manifest-path native/Cargo.toml --test core typecheck_p1_conformance_tc009_conditional_expression --all-features -- --exact --nocapture
+          cargo test --manifest-path native/Cargo.toml --test core typecheck_p1_conformance_tc010_alias_wrapper_narrowing --all-features -- --exact --nocapture
+
+      - name: Run CLI/LSP diagnostic parity regression
+        run: cargo test --manifest-path native/Cargo.toml --lib lsp_diagnostics_match_cli_type_error_contract --all-features -- --nocapture
+
+      - name: Run security property corpus
+        run: cargo test --manifest-path native/Cargo.toml security_property --all-features
+
+      - name: Run registry transport edge-case corpus
+        run: cargo test --manifest-path native/Cargo.toml --lib registry_client --all-features -- --nocapture
+
+      - name: Run filesystem confinement corpus
+        run: cargo test --manifest-path native/Cargo.toml filesystem_builtins --all-features
+
+      - name: Run standard-library security corpus
+        run: cargo test --manifest-path native/Cargo.toml stdlib_security_corpus --all-features
+
+      - name: Run threaded async I/O and scheduler tests
+        run: "cargo test --manifest-path native/Cargo.toml async_runtime --all-features"
+
+      - name: Run socket and process adapter tests
+        run: |
+          cargo test --manifest-path native/Cargo.toml nonblocking_tcp_exchange --all-features
+          cargo test --manifest-path native/Cargo.toml async_process_adapter --all-features
+
+      - name: Run forced process cancellation tests
+        run: "cargo test --manifest-path native/Cargo.toml --lib async_runtime::tests::async_process_cancellation_terminates_child --all-features -- --exact --nocapture"
+
+      - name: Run authenticated registry service tests
+        run: "cargo test --manifest-path native/Cargo.toml registry_service --all-features"
+
+      - name: Run parser JSON lockfile corpus
+        run: |
+          cargo test --manifest-path native/Cargo.toml adversarial_corpus --all-features
+          cargo test --manifest-path native/Cargo.toml malformed_program_corpus --all-features
+          cargo test --manifest-path native/Cargo.toml json_security_corpus --all-features
+          cargo test --manifest-path native/Cargo.toml malformed_lockfile_corpus --all-features
+          cargo test --manifest-path native/Cargo.toml lockfile_quoted_values --all-features
+
+      - name: Check zepa-host formatting
+        run: cargo fmt --manifest-path host/zepa-host/Cargo.toml -- --check
+
+      - name: Run zepa-host Clippy
+        run: cargo clippy --manifest-path host/zepa-host/Cargo.toml --all-targets --all-features -- -D warnings
+
+      - name: Run zepa-host check
+        run: cargo check --manifest-path host/zepa-host/Cargo.toml --all-targets --all-features
+
+      - name: Run zepa-host tests
+        run: cargo test --manifest-path host/zepa-host/Cargo.toml --all-targets
+
+  quality-docs:
+    name: Quality / version docs policy audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.89.0
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            native
+            host/zepa-host
+
+      - name: Initialize CI evidence fallback paths
+        run: scripts/ensure_ci_evidence_reports.sh
+
+      - name: Build binary for version validation
+        run: cargo build --release --locked --manifest-path native/Cargo.toml
+
+      - name: Provision prebuilt Zepa bootstrap seed
+        run: |
+          test -x "$GITHUB_WORKSPACE/native/target/release/zepa"
+          echo "ZEPA_BOOTSTRAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZAP_BOOTSTRAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZEPA_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+
+      - name: Validate release version consistency
+        env:
+          ZEPA_VERSION_REPORT: target/version-consistency.tsv
+          ZEPA_CLI_BINARY: native/target/release/zepa
+          ZAP_CLI_BINARY: native/target/release/zepa
+          ZEPA_EXPECTED_ARCH: x86-64
+        run: scripts/validate_release_version.sh
+
+      - name: Upload version consistency evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-version-consistency-${{ github.sha }}
+          path: target/version-consistency.tsv
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Run version consistency regression
+        run: scripts/test_validate_release_version.sh
+
+      - name: Validate documentation consistency
+        env:
+          ZEPA_DOCS_REPORT: target/documentation-consistency.tsv
+        run: scripts/validate_documentation_consistency.sh
+
+      - name: Upload documentation consistency evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-documentation-consistency-${{ github.sha }}
+          path: target/documentation-consistency.tsv
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Run documentation consistency regression
+        run: scripts/test_validate_documentation_consistency.sh
+
+      - name: Cache cargo-audit binary
+        id: cargo-audit-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.22.2-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install cargo-audit
+        if: steps.cargo-audit-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-audit --version 0.22.2 --locked
+
+      - name: Run developer environment doctor regression
+        run: bash scripts/test_doctor.sh
+
+      - name: Run malformed-source no-panic regression
+        run: bash scripts/test_malformed_source_safety.sh
+
+      - name: Validate repository Markdown links
+        run: python3 scripts/validate_markdown_links.py
+
+      - name: Run native RustSec audit
+        run: cargo audit --file native/Cargo.lock
+
+      - name: Run host RustSec audit
+        run: cargo audit --file host/zepa-host/Cargo.lock
+
+      - name: Run standard-library stability policy contract
+        run: scripts/test_stdlib_policy.sh
+
+      - name: Run P0-01 native/legacy parity matrix
+        env:
+          ZEPA_PARITY_REPORT: target/p001-parity-report.tsv
+        run: scripts/test_p001_parity.sh
+
+      - name: Upload P0-01 parity evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-p001-parity-${{ github.sha }}
+          path: target/p001-parity-report.tsv
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Inventory tracked native/legacy fixtures
+        env:
+          ZEPA_LEGACY_PARITY_INVENTORY: target/legacy-parity-inventory.tsv
+        run: bash scripts/inventory_legacy_parity.sh
+
+      - name: Upload P0-01 inventory evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-p001-parity-inventory-${{ github.sha }}
+          path: target/legacy-parity-inventory.tsv
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Validate P0-02 specification ownership index
+        env:
+          ZEPA_SPEC_OWNERSHIP_REPORT: target/spec-ownership-report.tsv
+        run: scripts/validate_spec_ownership.sh
+
+      - name: Upload P0-02 ownership evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-p002-ownership-${{ github.sha }}
+          path: target/spec-ownership-report.tsv
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Validate registry deployment policy
+        run: scripts/validate_registry_deployment.sh
+
+      - name: Validate zepa-host deployment policy
+        run: scripts/validate_zap_host_deployment.sh
+
+      - name: Check repository whitespace
+        run: git diff --check
+
+  quality-hygiene:
+    name: Quality / repo-root hygiene smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.89.0
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            native
+            host/zepa-host
+
+      - name: Initialize CI evidence fallback paths
+        run: scripts/ensure_ci_evidence_reports.sh
+
+      - name: Build binary for version validation
+        run: cargo build --release --locked --manifest-path native/Cargo.toml
+
+      - name: Provision prebuilt Zepa bootstrap seed
+        run: |
+          test -x "$GITHUB_WORKSPACE/native/target/release/zepa"
+          echo "ZEPA_BOOTSTRAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZAP_BOOTSTRAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZEPA_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+
+      - name: Verify bootstrap repo-root cleanliness
+        # P0 release-hygiene gate: runs a representative subset of bootstrap
+        # verifiers (success + forced-failure paths) and fails if any new
+        # $ROOT_DIR scratch artifact is left behind after EXIT. Uses a
+        # before/after snapshot diff so it is correct in environments
+        # where zepa lsp is creating its own .zepa-*.zp files.
+        run: scripts/bootstrap/assert_clean_repo_root.sh
+
+      - name: Verify run_zepa() portability refactor smoke
+        # P0 release-hygiene gate: smoke-runs the full 150-script run_zepa()
+        # portability refactor through bash -n parse check, end-to-end
+        # smoke run with 60s timeout per script, and a before/after
+        # repo-root diff. Provides concrete cleanup-safety evidence for
+        # the in-flight refactor commit.
+        env:
+          ZEPA_REFACTOR_SMOKE_TIMEOUT: 60
+        run: scripts/bootstrap/run_zap_refactor_smoke.sh
+
+  quality-b1-b2:
+    name: Quality / B0-B2 bootstrap contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.89.0
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            native
+            host/zepa-host
+
+      - name: Initialize CI evidence fallback paths
+        run: scripts/ensure_ci_evidence_reports.sh
+
+      - name: Build binary for version validation
+        run: cargo build --release --locked --manifest-path native/Cargo.toml
+
+      - name: Provision prebuilt Zepa bootstrap seed
+        run: |
+          test -x "$GITHUB_WORKSPACE/native/target/release/zepa"
+          echo "ZEPA_BOOTSTRAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZAP_BOOTSTRAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZEPA_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+
+      - name: Verify B0 bootstrap artifacts
+        run: scripts/bootstrap/verify_b0_artifacts.sh --release
+
+      - name: Verify B1 lexer differential corpus
+        run: scripts/bootstrap/verify_b1_lexer.sh
+
+      - name: Verify B1 full-language lexer corpus
+        run: scripts/bootstrap/verify_b1_full_language_corpus.sh
+
+      - name: Verify B1 full-language parser corpus
+        run: scripts/bootstrap/verify_b1_full_language_parser.sh
+
+      - name: Verify B4 module-resolution ownership
+        run: scripts/bootstrap/verify_b4_module_resolution_ownership.sh
+
+      - name: Verify B4 Zepa-owned source-to-C path
+        run: scripts/bootstrap/verify_b4_source_to_c_ownership.sh
+
+      - name: Verify B4 three-stage Rust-free self-hosting
+        run: scripts/bootstrap/verify_b4_three_stage_self_hosting.sh
+
+      - name: Verify B1 lexer ownership contract
+        run: scripts/bootstrap/verify_b1_lexer_contract.sh
+
+      - name: Verify B1 reference parser differential corpus
+        run: scripts/bootstrap/verify_b1_parser.sh
+
+      - name: Verify B1 Zepa parser candidate differential corpus
+        run: scripts/bootstrap/verify_b1_parser_candidate.sh
+
+      - name: Verify B1 arbitrary-block candidate coverage
+        run: scripts/bootstrap/verify_b1_arbitrary_blocks.sh
+
+      - name: Verify B1 Zepa parser no-Rust proof
+        run: scripts/bootstrap/verify_b1_parser_zap_only.sh
+
+      - name: Verify B1 Zepa lexer no-Rust proof
+        run: scripts/bootstrap/verify_b1_lexer_zap_only.sh
+
+      - name: Verify B2 typed-IR and type-check conformance fixtures
+        run: scripts/bootstrap/verify_b2_typecheck.sh
+
+      - name: Verify B2 Zepa type-checker candidate
+        run: scripts/bootstrap/verify_b2_typecheck_candidate.sh
+
+      - name: Verify B2 Zepa typed-IR candidate
+        run: scripts/bootstrap/verify_b2_typed_ir_candidate.sh
+
+      - name: Verify B2 milestone aggregate contract
+        run: scripts/bootstrap/verify_b2_milestone.sh
+
+      - name: Verify B2 flow-edge safety
+        run: bash scripts/bootstrap/verify_b2_p0_flow_edge_safety_26.sh
+
+      - name: Verify B2 generic runtime and recursion limits
+        run: bash scripts/bootstrap/verify_b2_generic_runtime_recursive_10.sh
+
+      - name: Upload B2 milestone evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-b2-milestone-${{ github.sha }}
+          path: target/b2-milestone-report.tsv
+          if-no-files-found: warn
+          retention-days: 14
+
+  quality-b3-b4:
+    name: Quality / B3-B4 pipeline contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.89.0
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            native
+            host/zepa-host
+
+      - name: Initialize CI evidence fallback paths
+        run: scripts/ensure_ci_evidence_reports.sh
+
+      - name: Build binary for version validation
+        run: cargo build --release --locked --manifest-path native/Cargo.toml
+
+      - name: Provision prebuilt Zepa bootstrap seed
+        run: |
+          test -x "$GITHUB_WORKSPACE/native/target/release/zepa"
+          echo "ZEPA_BOOTSTRAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZAP_BOOTSTRAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZEPA_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+
+      - name: Verify B3 package/build/test-runner foundations
+        run: scripts/bootstrap/verify_b3_foundations.sh
+
+      - name: Verify package reproducibility gate
+        run: |
+          test -x "$ZEPA_BIN"
+          bash scripts/bootstrap/verify_package_reproducibility.sh
+
+      - name: Verify B3 typed-IR to bytecode lowering contract
+        run: bash scripts/bootstrap/verify_b3_typed_ir_bytecode_lowering_12.sh
+
+      - name: Verify B3 bytecode disassembler contract
+        run: bash scripts/bootstrap/verify_b3_bytecode_disassembler_13.sh
+
+      - name: Verify native inspect bytecode CLI
+        env:
+          ZEPA_CLI_BINARY: native/target/release/zepa
+          ZAP_CLI_BINARY: native/target/release/zepa
+        run: bash scripts/bootstrap/verify_cli_inspect_bytecode_14.sh
+
+      - name: Verify reference VM and platform seed
+        run: scripts/bootstrap/verify_vm_platform.sh
+
+      - name: Verify Rust-free bootstrap seed pipeline
+        run: scripts/bootstrap/verify_non_rust_seed_pipeline.sh
+
+      - name: Verify Zepa compiler-driver contract
+        run: bash scripts/bootstrap/verify_compiler_driver_contract.sh
+
+      - name: Verify full-language backend ownership wiring
+        run: bash scripts/bootstrap/verify_full_language_backend_ownership.sh
+
+      - name: Verify Zepa compiler source ownership boundary
+        env:
+          COMPILER_OWNERSHIP_REPORT: target/compiler-ownership.tsv
+        run: scripts/bootstrap/verify_compiler_ownership.sh
+
+      - name: Upload compiler ownership evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-compiler-ownership-${{ github.sha }}
+          path: target/compiler-ownership.tsv
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Verify production dependency boundary
+        env:
+          PRODUCTION_DEPENDENCY_REPORT: target/production-dependency-boundary.tsv
+        run: bash scripts/bootstrap/verify_production_dependency_boundary_51.sh
+
+      - name: Upload production dependency evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-production-dependency-${{ github.sha }}
+          path: target/production-dependency-boundary.tsv
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Verify B4 user-facing command integration
+        env:
+          B4_USER_COMMAND_REPORT: target/b4-user-commands.tsv
+        run: bash scripts/bootstrap/verify_b4_user_commands_50.sh
+
+      - name: Upload B4 user-command evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-b4-user-commands-${{ github.sha }}
+          path: target/b4-user-commands.tsv
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Verify B4 typed-IR to VM execution
+        run: bash scripts/bootstrap/verify_b4_typed_ir_to_vm_27.sh
+
+      - name: Verify B4 VM execution contract
+        run: bash scripts/bootstrap/verify_b4_vm_execution_contract_47.sh
+
+      - name: Verify B4 owned package build
+        run: bash scripts/bootstrap/verify_b4_owned_package_build_45.sh
+
+      - name: Verify B4 owned source-to-VM pipeline
+        run: bash scripts/bootstrap/verify_b4_owned_pipeline_42.sh
+
+      - name: Verify B4 source-to-VM extended language coverage
+        run: bash scripts/bootstrap/verify_b4_source_to_vm_extended_12.sh
+
+      - name: Verify B4 source-to-VM control flow
+        run: bash scripts/bootstrap/verify_b4_source_to_vm_control_flow_8.sh
+
+      - name: Verify B4 source-to-VM functions and recursion
+        run: bash scripts/bootstrap/verify_b4_source_to_vm_functions_14.sh
+
+      - name: Verify B4 source-to-VM loops and exceptions
+        run: bash scripts/bootstrap/verify_b4_source_to_vm_loops_try_12.sh
+
+      - name: Verify B4 malformed pipeline safety
+        run: bash scripts/bootstrap/verify_b4_pipeline_malformed_safety_46.sh
+
+      - name: Generate B4 evidence report
+        # The certified-contract gate below requires
+        # target/b4-evidence-report.tsv in this job's workspace. Generate it
+        # with the evidence verifier (contract/acceptance/evidence-document
+        # validation); the executable --run-gates evidence run stays in the
+        # c-backend job, and the platform-evidence matrix re-runs the gates
+        # with the Zepa-produced seed. All jobs must pass for the run to pass.
+        run: bash scripts/bootstrap/verify_b4_evidence.sh
+
+      - name: Verify B4 Rust-free full-language contract boundary
+        env:
+          B4_CONTRACT_REPORT: target/b4-rust-free-contract.tsv
+        run: scripts/bootstrap/verify_b4_rust_free_contract.sh
+
+      - name: Upload B4 Rust-free contract evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-b4-rust-free-contract-${{ github.sha }}
+          path: target/b4-rust-free-contract.tsv
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Verify B4 byte-determinism gate
+        env:
+          B4_BYTE_DETERMINISM_REPORT: target/b4-byte-determinism.tsv
+        run: scripts/bootstrap/verify_b4_byte_determinism.sh
+
+      - name: Upload B4 byte-determinism evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-b4-byte-determinism-${{ github.sha }}
+          path: target/b4-byte-determinism.tsv
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Verify B4 second-stage rebuild gate
+        env:
+          B4_SECOND_STAGE_REPORT: target/b4-second-stage-rebuild.tsv
+        run: scripts/bootstrap/verify_b4_second_stage_rebuild.sh
+
+      - name: Upload B4 second-stage rebuild evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-b4-second-stage-rebuild-${{ github.sha }}
+          path: target/b4-second-stage-rebuild.tsv
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Verify B4 clean-environment gate
+        env:
+          B4_CLEAN_ENVIRONMENT_REPORT: target/b4-clean-environment.tsv
+        run: scripts/bootstrap/verify_b4_clean_environment.sh
+
+      - name: Upload B4 clean-environment evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-b4-clean-environment-${{ github.sha }}
+          path: target/b4-clean-environment.tsv
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Verify B4 full acceptance matrix
+        run: scripts/bootstrap/verify_b4_full_acceptance_matrix.sh
+
+      - name: Upload B4 full acceptance matrix evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-b4-full-acceptance-matrix-${{ github.sha }}
+          path: target/b4-full-acceptance-matrix.tsv
+          if-no-files-found: warn
+          retention-days: 14
+
+  quality-seed-structure:
+    name: Quality / seed structure and VM opcode
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.89.0
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            native
+            host/zepa-host
+
+      - name: Initialize CI evidence fallback paths
+        run: scripts/ensure_ci_evidence_reports.sh
+
+      - name: Build binary for version validation
+        run: cargo build --release --locked --manifest-path native/Cargo.toml
+
+      - name: Provision prebuilt Zepa bootstrap seed
+        run: |
+          test -x "$GITHUB_WORKSPACE/native/target/release/zepa"
+          echo "ZEPA_BOOTSTRAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZAP_BOOTSTRAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZEPA_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+
+      - name: Verify Zepa-owned C backend structure
+        run: bash scripts/bootstrap/verify_zap_c_backend_structure.sh
+
+      - name: Verify Zepa-owned C backend Result contract
+        run: bash scripts/bootstrap/verify_b4_c_backend_result_contract.sh
+
+      - name: B4 C backend assert gate (M5)
+        run: bash scripts/bootstrap/verify_b4_c_backend_assert.sh
+
+      - name: Verify Zepa-owned seed frontend structure
+        # Sibling of the seed lowering gate below: same ZEPA_BIN provisioning
+        # and test -x guard so the script's SKIP path cannot pass silently.
+        run: |
+          test -x "$ZEPA_BIN"
+          bash scripts/bootstrap/verify_b4_seed_frontend_structure.sh
+
+      - name: Verify Zepa-owned seed parser structure
+        run: |
+          test -x "$ZEPA_BIN"
+          bash scripts/bootstrap/verify_b4_seed_parser_structure.sh
+
+      - name: Verify Zepa-owned seed lowering structure
+        # Gate fixtures (1263) are proven here, not by the other CI jobs:
+        # ZEPA_BIN is provisioned above from the cargo-built release binary,
+        # and the test -x guard prevents the script's SKIP path (exit 0
+        # when no Zepa binary is available) from passing silently.
+        # Budgets: one zepa process runs all 1263 fixtures and the runtime
+        # charges memory/output cumulatively per execution (no release
+        # between fixtures), so the default 64 MiB memory / 8 MiB output
+        # profile is exhausted (expected stdout alone is 8,470,858 bytes).
+        # 256 MiB is the runtime's configured memory cap
+        # (MAX_CONFIGURED_MEMORY_BUDGET_BYTES, same profile the typed-IR
+        # determinism gate uses); 16 MiB output is ~1.9x expected stdout,
+        # under the 64 MiB configured output cap. Step-scoped only: the
+        # normal application profile is unchanged.
+        # Depth: the Zepa-owned seed compiler/validator recurses per
+        # nesting level and per bytecode instruction (largest fixture
+        # ~1004 instructions, 50 nesting levels), exceeding the default
+        # execution-depth limit of 256 (chunk 15, fixtures 367-375).
+        # 2048 is ~2x the deepest gate recursion, under the runtime's
+        # 4096 configured cap. Step-scoped only: the normal application
+        # profile is unchanged.
+        env:
+          ZEPA_MEMORY_BUDGET_BYTES: "268435456"
+          ZEPA_OUTPUT_BUDGET_BYTES: "16777216"
+          ZEPA_EXECUTION_DEPTH_LIMIT: "2048"
+        run: |
+          test -x "$ZEPA_BIN"
+          bash scripts/bootstrap/verify_b4_seed_lowering_structure.sh
+
+      - name: Verify B4 VM opcode coverage
+        # VM sub-step (a): 15 seed-dialect list/map opcodes wired into
+        # vm_step (31->46/66 of the bytecode manifest). Same ZEPA_BIN
+        # provisioning and test -x guard as the seed gates above so the
+        # script's SKIP path cannot pass silently.
+        run: |
+          test -x "$ZEPA_BIN"
+          bash scripts/bootstrap/verify_b4_vm_opcode_coverage.sh
+
+  quality-maturity:
+    name: Quality / compiler maturity gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.89.0
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            native
+            host/zepa-host
+
+      - name: Initialize CI evidence fallback paths
+        run: scripts/ensure_ci_evidence_reports.sh
+
+      - name: Build binary for version validation
+        run: cargo build --release --locked --manifest-path native/Cargo.toml
+
+      - name: Provision prebuilt Zepa bootstrap seed
+        run: |
+          test -x "$GITHUB_WORKSPACE/native/target/release/zepa"
+          echo "ZEPA_BOOTSTRAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZAP_BOOTSTRAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZEPA_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+
+      - name: Verify parser conformance (compiler maturity P0)
+        # Valid programs run with expected stdout; invalid programs fail with a located diagnostic. test -x guard: SKIP path cannot pass silently.
+        run: |
+          test -x "$ZEPA_BIN"
+          bash scripts/bootstrap/verify_parser_conformance.sh
+
+      - name: Verify type inference conformance (compiler maturity P0)
+        # zepa check --json must accept valid shapes and statically reject invalid ones (TypeError). A failure is a real inference gap; do not weaken.
+        run: |
+          test -x "$ZEPA_BIN"
+          bash scripts/bootstrap/verify_type_inference_conformance.sh
+
+      - name: Verify typed IR generalization (compiler maturity P0)
+        # General programs through emit_inferred_program_typed_ir + typed_ir_general_contract, deterministic repeat emission.
+        run: |
+          test -x "$ZEPA_BIN"
+          bash scripts/bootstrap/verify_typed_ir_generalization.sh
+
+      - name: Verify diagnostics parity (compiler maturity P0)
+        # Human/JSON/LSP/bootstrap surfaces agree on code+kind+severity+line; style-warning divergence pinned.
+        run: |
+          test -x "$ZEPA_BIN"
+          bash scripts/bootstrap/verify_diagnostics_parity.sh
+
+      - name: Verify VM semantic differential pin tier (compiler maturity P1)
+        # Pin+error tiers on the Rust reference. Diff tier needs ZEPA_SEED_BIN (seed jobs); its SKIP here is NOT differential proof.
+        run: |
+          test -x "$ZEPA_BIN"
+          bash scripts/bootstrap/verify_vm_semantic_differential.sh
+
+      - name: Verify CLI check --json schema v1 (compiler maturity P2)
+        # Schema v1 envelope + legacy fields; single-file parity with project check.
+        run: |
+          test -x "$ZEPA_BIN"
+          bash scripts/bootstrap/verify_cli_check_json.sh
+
+      - name: Verify AI agent tools doctor/fmt/lint --json (compiler maturity P2)
+        # zepa.doctor/fmt/lint schema v1 envelopes, usage exit 2.
+        run: |
+          test -x "$ZEPA_BIN"
+          bash scripts/bootstrap/verify_ai_agent_tools.sh
+
+      - name: Verify sample projects (compiler maturity P3)
+        # todo-cli/json-api/sqlite-crud run x2 deterministic; FAIL without ZEPA_BIN.
+        run: |
+          test -x "$ZEPA_BIN"
+          bash scripts/bootstrap/verify_sample_projects.sh
+
+      - name: Verify agent SDK starter (compiler maturity P2)
+        # Tool registry deny-by-default, audit log, deterministic replay x2.
+        run: |
+          test -x "$ZEPA_BIN"
+          bash scripts/bootstrap/verify_agent_sdk.sh
+
+      - name: Verify Python bridge example (compiler maturity P3)
+        # Interim file-JSON process bridge; python3 required (FAIL, never SKIP).
+        run: |
+          test -x "$ZEPA_BIN"
+          bash scripts/bootstrap/verify_python_bridge.sh
+
+      - name: Verify security permissions (compiler maturity P1)
+        # ZEPA_UNTRUSTED=1 deny fs/env/process/network; trusted runs same programs.
+        run: |
+          test -x "$ZEPA_BIN"
+          bash scripts/bootstrap/verify_security_permissions.sh
+
+      - name: Verify parser fuzz (compiler maturity P0)
+        # 176 check-only cases: accept/reject pins, seeded mutation, stress. Fix gaps, never weaken.
+        run: |
+          test -x "$ZEPA_BIN"
+          bash scripts/bootstrap/verify_parser_fuzz.sh
+
+      - name: Verify performance benchmarks (compiler maturity P1)
+        # 10 benches, checksum pinned, report-only timing (no baseline yet).
+        env:
+          ZEPA_BENCH_RUNS: 1
+          ZEPA_BENCH_OUT: target/zepa-bench.json
+        run: |
+          test -x "$ZEPA_BIN"
+          bash scripts/bootstrap/verify_performance_benchmarks.sh
+
+  quality-tail:
+    name: Quality / tail contracts and benchmarks
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.89.0
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            native
+            host/zepa-host
+
+      - name: Initialize CI evidence fallback paths
+        run: scripts/ensure_ci_evidence_reports.sh
+
+      - name: Build binary for version validation
+        run: cargo build --release --locked --manifest-path native/Cargo.toml
+
+      - name: Provision prebuilt Zepa bootstrap seed
+        run: |
+          test -x "$GITHUB_WORKSPACE/native/target/release/zepa"
+          echo "ZEPA_BOOTSTRAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZAP_BOOTSTRAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZEPA_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+          echo "ZAP_BIN=$GITHUB_WORKSPACE/native/target/release/zepa" >> "$GITHUB_ENV"
+
+      - name: Verify B3 AST schema compatibility matrix
+        run: scripts/test_b3_ast_schema_compatibility.sh
+
+      - name: Run M3-LSP-01 semantic parity contract
+        run: scripts/test_lsp_semantic_parity.sh
+
+      - name: Run LSP protocol synchronization contract
+        run: scripts/test_lsp_protocol_sync.sh
+
+      - name: Generate unified B3 evidence report
+        env:
+          B3_EVIDENCE_REPORT: target/b3-unified-evidence.tsv
+        run: scripts/verify_b3_unified_evidence.sh
+
+      - name: Upload unified B3 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-b3-unified-evidence-${{ github.sha }}
+          path: |
+            target/b3-unified-evidence.tsv
+            target/b3-unified-evidence-*.log
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Run canonical VS Code extension package contract
+        run: scripts/test_vscode_extension.sh
+
+      - name: Run benchmark schema and regression contract
+        run: scripts/test_benchmark_regression.sh
+
+      - name: Run benchmark provenance contract
+        run: scripts/test_benchmark_provenance.sh
+
+      - name: Run B2 typed-IR benchmark contract
+        run: scripts/test_b2_typed_ir_benchmark.sh
+
+      - name: Run B2 typed-IR aggregate contract
+        run: scripts/test_aggregate_b2_typed_ir.sh
+
+      - name: Run B2 typed-IR performance and memory baseline
+        env:
+          ZEPA_TYPED_IR_BENCH_REPEATS: 5
+          ZEPA_TYPED_IR_BENCH_WARMUPS: 1
+          ZEPA_TYPED_IR_BENCH_OUTPUT: benchmark-results/b2-typed-ir.csv
+          ZEPA_TYPED_IR_BENCH_PROVENANCE: benchmark-results/b2-typed-ir.csv.provenance.tsv
+          ZEPA_TYPED_IR_BENCH_BASELINE: benchmark-results/b2-typed-ir.baseline.tsv
+        run: scripts/benchmark_b2_typed_ir.sh
+
+      - name: Aggregate B2 typed-IR benchmark summary
+        env:
+          ZEPA_TYPED_IR_AGG_INPUT: benchmark-results/b2-typed-ir.csv
+          ZEPA_TYPED_IR_AGG_OUTPUT: benchmark-results/b2-typed-ir.summary.csv
+        run: scripts/aggregate_b2_typed_ir.sh
+
+      - name: Upload B2 typed-IR cross-platform baseline evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-b2-typed-ir-baseline-${{ github.sha }}
+          path: |
+            benchmark-results/b2-typed-ir.csv
+            benchmark-results/b2-typed-ir.csv.provenance.tsv
+            benchmark-results/b2-typed-ir.summary.csv
+            benchmark-results/b2-typed-ir.baseline.tsv
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Run dependency-free benchmark regression gate
+        env:
+          ZEPA_BENCH_REPEATS: 5
+          ZEPA_BENCH_WARMUPS: 1
+          ZEPA_BENCH_OUTPUT: benchmark-results/native.csv
+          ZEPA_BENCH_PROVENANCE: benchmark-results/native.provenance.tsv
+          ZEPA_BENCH_MAX_REGRESSION_PERCENT: 200
+        run: |
+          set -o pipefail
+          cargo build --manifest-path native/Cargo.toml --release --locked
+          scripts/benchmark_native.sh
+          scripts/aggregate_benchmark.sh benchmark-results/native.csv benchmark-results/native-summary-current.csv
+          test "$(awk 'END { print NR - 1 }' benchmark-results/native-summary-current.csv)" -eq 7
+          test "$(awk -F, 'NR == 1 { if ($0 != "suite,iterations,min_seconds,mean_seconds,p95_seconds,max_seconds,stddev_seconds,variance_seconds,cv_percent") exit 1 } NR > 1 && NF != 9 { exit 1 } END { print "ok" }' benchmark-results/native-summary-current.csv)" = ok
+          test "$(awk -F '\t' 'NR > 1 { seen[$1]++ } END { if (seen["schema_version"] != 1 || seen["status"] != 1 || seen["git_commit"] != 1 || seen["target_triple"] != 1 || seen["binary_sha256"] != 1 || seen["repeats"] != 1 || seen["warmups"] != 1) exit 1; print "ok" }' benchmark-results/native.provenance.tsv)" = ok
+          scripts/check_benchmark_regression.sh benchmark-results/native-summary.csv benchmark-results/native-summary-current.csv "$ZEPA_BENCH_MAX_REGRESSION_PERCENT" 2>&1 | tee benchmark-results/regression.txt
+
+      - name: Validate Framework starter runtime contracts
+        env:
+          ZEPA_BIN: native/target/release/zepa
+          ZAP_BIN: native/target/release/zepa
+          ZEPA_FRAMEWORK_REPORT: target/framework-starters.tsv
+        run: scripts/validate_framework_starters.sh
+
+      - name: Upload Framework starter evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-framework-starters-${{ github.sha }}
+          path: target/framework-starters.tsv
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload benchmark evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-benchmark-${{ github.sha }}
+          path: benchmark-results/*
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Run P1-05 deterministic and replayable layer validation
+        env:
+          ZEPA_CORPUS_SEED: 20260821
+          ZEPA_CORPUS_REPLAY_LOG: target/p105-replay.log
+        run: scripts/test_p105_layers.sh
+
+      - name: Upload P1-05 replay evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-p105-replay-${{ github.sha }}
+          path: target/p105-replay.log
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Run M2-VERIFY-01 bounded replay job
+        env:
+          ZEPA_CORPUS_SEED: 20260821
+          ZEPA_CORPUS_ROUNDS: 12
+          ZEPA_BOUNDED_REPLAY_REPORT: target/m2-verify-replay.tsv
+          ZEPA_BOUNDED_REPLAY_LOG: target/m2-verify-replay.log
+        run: scripts/test_m2_verify_replay.sh
+
+      - name: Run M2-VERIFY-01 contract regression
+        run: scripts/test_m2_verify_replay_contract.sh
+
+      - name: Upload M2-VERIFY-01 replay evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-m2-verify-replay-${{ github.sha }}
+          path: |
+            target/m2-verify-replay.tsv
+            target/m2-verify-replay.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  quality:
+    name: Rust quality checks
+    needs: [quality-rust, quality-docs, quality-hygiene, quality-b1-b2, quality-b3-b4, quality-seed-structure, quality-maturity, quality-tail]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require every quality shard to pass
+        run: |
+          test "${{ needs.quality-rust.result }}" = success
+          test "${{ needs.quality-docs.result }}" = success
+          test "${{ needs.quality-hygiene.result }}" = success
+          test "${{ needs.quality-b1-b2.result }}" = success
+          test "${{ needs.quality-b3-b4.result }}" = success
+          test "${{ needs.quality-seed-structure.result }}" = success
+          test "${{ needs.quality-maturity.result }}" = success
+          test "${{ needs.quality-tail.result }}" = success
+  build-matrix:
+    name: Build Matrix Selection
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      include: ${{ steps.select.outputs.include }}
+    steps:
+      - name: Select Build platforms for this tier
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          linux='{"name":"Linux x86_64","os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu"}'
+          windows='{"name":"Windows x86_64","os":"windows-latest","target":"x86_64-pc-windows-msvc"}'
+          macos='{"name":"macOS ARM64","os":"macos-15","target":"aarch64-apple-darwin"}'
+          # macOS runners bill at a multiple of Linux and were the first
+          # jobs starved/cancelled under the spending limit. Fast tier
+          # (push/PR) keeps Linux+Windows; macOS runs in the full tier
+          # (nightly / v* tag / manual dispatch), same as C Backend.
+          # No gate is deleted; macOS evidence moves to the full tier.
+          if [ "$EVENT_NAME" = "schedule" ] || [ "$EVENT_NAME" = "workflow_dispatch" ] || [ "${REF#refs/tags/}" != "$REF" ]; then
+            if [ "${{ inputs.include_macos }}" = "true" ]; then echo "include=[$linux,$windows,$macos]" >> "$GITHUB_OUTPUT"; else echo "include=[$linux,$windows]" >> "$GITHUB_OUTPUT"; fi
+          else
+            echo "include=[$linux,$windows]" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build ${{ matrix.name }}
+    needs: build-matrix
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.build-matrix.outputs.include) }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            native
+            host/zepa-host
+          key: ${{ matrix.target }}
+
+      - name: Build native runtime
+        run: cargo build --release --manifest-path native/Cargo.toml --target ${{ matrix.target }}
+
+      - name: Run target-native tests
+        run: cargo test --manifest-path native/Cargo.toml --target ${{ matrix.target }} --all-targets --all-features
+
+      - name: Run focused async matrix
+        shell: bash
+        env:
+          ZEPA_ASYNC_TARGET: ${{ matrix.target }}
+          ZEPA_ASYNC_LOG: target/p005c-async-${{ matrix.target }}.log
+        run: scripts/test_p005c_async_matrix.sh
+
+      - name: Upload async matrix evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p005c-async-${{ matrix.target }}
+          path: target/p005c-async-${{ matrix.target }}.log
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Verify Linux/macOS binary
+        if: runner.os != 'Windows'
+        run: test -x native/target/${{ matrix.target }}/release/zepa
+
+      - name: Verify Windows binary
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: if (-not (Test-Path "native/target/${{ matrix.target }}/release/zepa.exe")) { throw "zepa.exe was not produced" }
+
+      - name: Run Linux/macOS CLI smoke checks
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          zepa="native/target/${{ matrix.target }}/release/zepa"
+          "$zepa" --version
+          "$zepa" --help >/dev/null
+          for example in examples/*.zp; do
+            "$zepa" "$example"
+          done
+          "$zepa" scripts/p3_smoke.zp
+
+      - name: Run Windows CLI smoke checks
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zepa = "native/target/${{ matrix.target }}/release/zepa.exe"
+          & $zepa --version
+          & $zepa --help | Out-Null
+          Get-ChildItem examples/*.zp | ForEach-Object { & $zepa $_.FullName }
+          @'
+          let parsed = url_parse("https://example.com:8443/api?q=zap")
+          assert(parsed["scheme"] == "https", "URL scheme mismatch")
+          assert(parsed["port"] == some(8443), "URL port mismatch")
+          let setting = env_get("ZEPA_CI_MISSING_SETTING", "fallback")
+          assert(setting == "fallback", "environment default mismatch")
+          let root = config_dir()
+          let safe = config_path("zap-ci-smoke.conf")
+          assert(type(root) == "text", "configuration directory must be text")
+          assert(type(safe) == "text", "configuration path must be text")
+          let result = process_run("cmd", ["/C", "echo", "zap"])
+          assert(result["success"] == true, "process smoke failed")
+          assert(trim(result["stdout"]) == "zap", "process output mismatch")
+          '@ | Set-Content -Encoding utf8 p3_smoke.zp
+          & $zepa p3_smoke.zp
+          if ($LASTEXITCODE -ne 0) { throw "P3.3 smoke test failed" }
+      - name: Package Unix current-master seed
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          seed_dir="target/platform-seed/${{ matrix.target }}"
+          mkdir -p "$seed_dir"
+          cp "native/target/${{ matrix.target }}/release/zepa" "$seed_dir/zepa"
+          sha256sum "$seed_dir/zepa" > "$seed_dir/zepa.sha256"
+          printf 'commit\t%s\nplatform\t%s\nartifact\tzepa\nbuilt_with\tcargo-rust\nrust_free_provenance\tfalse\ncertification_ready\tfalse\nstatus\tci-built-native-seed\n' "$GITHUB_SHA" "${{ matrix.target }}" > "$seed_dir/SEED.tsv"
+      - name: Package Windows current-master seed
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $seedDir = "target/platform-seed/${{ matrix.target }}"
+          New-Item -ItemType Directory -Force $seedDir | Out-Null
+          $seed = "native/target/${{ matrix.target }}/release/zepa.exe"
+          Copy-Item $seed "$seedDir/zepa.exe"
+          $hash = (Get-FileHash "$seedDir/zepa.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  zepa.exe" | Set-Content "$seedDir/zepa.exe.sha256" -Encoding ascii
+          "commit`t$env:GITHUB_SHA`nplatform`t${{ matrix.target }}`nartifact`tzepa.exe`nbuilt_with`tcargo-rust`nrust_free_provenance`tfalse`ncertification_ready`tfalse`nstatus`tci-built-native-seed" | Set-Content "$seedDir/SEED.tsv" -Encoding utf8
+      - name: Upload current-master platform seed
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-platform-seed-${{ matrix.target }}-${{ github.sha }}
+          path: target/platform-seed/${{ matrix.target }}
+          # warn, not error: this upload runs if: always(), so when an
+          # earlier step (build/test/smoke) fails and the package step
+          # is skipped, an error here replaces the real failure with a
+          # missing-file message in the job summary (CI #1429/#1430).
+          # The package step itself still fails the job if cp fails.
+          if-no-files-found: warn
+          retention-days: 14
+
+  b4-platform-evidence:
+    name: B4 Platform Evidence ${{ matrix.name }} shard ${{ matrix.shard }}
+    # Full tier only (nightly / v* tag / manual dispatch): this job waits
+    # for C Backend, then re-runs the multi-hour B4 executable gates.
+    # Shard b split into b1 (three-stage + second-stage) and b2
+    # (clean-environment + byte-determinism) after Windows shard b
+    # timed out at 240m in run #1376; timeout raised to 330m.
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      inputs.tier == 'full' ||
+      (inputs.tier == 'standard' && inputs.include_macos)
+    needs: [build, c-backend]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            shard: a
+          - name: Linux x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            shard: b1
+          - name: Linux x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            shard: b2
+          - name: Windows x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            shard: a
+          - name: Windows x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            shard: b1
+          - name: Windows x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            shard: b2
+          # macOS B4 evidence excluded by default; restore by uncommenting:
+          # - name: macOS ARM64
+          #   os: macos-15
+          #   target: aarch64-apple-darwin
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download Zepa-produced seed artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: zepa-produced-seed-${{ matrix.target }}-${{ github.sha }}
+          # The uploaded artifact contains the seed files at its root; place
+          # them in the per-target directory used by the exported seed path.
+          path: target/platform-seed/${{ matrix.target }}
+
+      - name: Restore Unix platform seed executable bit
+        if: runner.os != 'Windows'
+        shell: bash
+        run: chmod +x "target/platform-seed/${{ matrix.target }}/zepa"
+
+      - name: Set platform seed path
+        shell: bash
+        run: |
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            echo "ZEPA_BOOTSTRAP_BIN=$(pwd)/target/platform-seed/${{ matrix.target }}/zepa.exe" >> "$GITHUB_ENV"
+            echo "ZAP_BOOTSTRAP_BIN=$(pwd)/target/platform-seed/${{ matrix.target }}/zepa.exe" >> "$GITHUB_ENV"
+          else
+            echo "ZEPA_BOOTSTRAP_BIN=$(pwd)/target/platform-seed/${{ matrix.target }}/zepa" >> "$GITHUB_ENV"
+            echo "ZAP_BOOTSTRAP_BIN=$(pwd)/target/platform-seed/${{ matrix.target }}/zepa" >> "$GITHUB_ENV"
+          fi
+
+      - name: Verify Zepa-owned C-backend validation parity
+        if: matrix.shard == 'a'
+        shell: bash
+        run: bash scripts/bootstrap/verify_b4_c_backend_validation_parity.sh
+
+      - name: Download B4 evidence report from C Backend
+        # The certified-contract gate below requires
+        # target/b4-evidence-report.tsv; use the genuine --run-gates report
+        # produced by the c-backend job for this platform (needs: c-backend).
+        uses: actions/download-artifact@v4
+        with:
+          name: zepa-b4-c-backend-${{ matrix.target }}-${{ github.sha }}
+          path: target/c-backend-evidence
+
+      - name: Place B4 evidence report for contract gate
+        shell: bash
+        run: |
+          if [[ -f target/c-backend-evidence/b4-evidence-report.tsv ]]; then
+            cp target/c-backend-evidence/b4-evidence-report.tsv target/b4-evidence-report.tsv
+          elif [[ -f target/c-backend-evidence/target/b4-evidence-report.tsv ]]; then
+            cp target/c-backend-evidence/target/b4-evidence-report.tsv target/b4-evidence-report.tsv
+          else
+            echo "ERROR: b4-evidence-report.tsv not found in C Backend artifact"
+            find target/c-backend-evidence -type f | head -50
+            exit 1
+          fi
+          cat target/b4-evidence-report.tsv
+
+      - name: Verify B4 Rust-free contract boundary
+        if: matrix.shard == 'a'
+        shell: bash
+        run: scripts/bootstrap/verify_b4_rust_free_contract.sh
+
+      - name: Verify B4 cross-platform artifact manifest
+        if: matrix.shard == 'a'
+        shell: bash
+        run: scripts/bootstrap/verify_b4_cross_platform_artifact_manifest.sh
+
+      - name: Verify B4 full acceptance matrix
+        if: matrix.shard == 'a'
+        shell: bash
+        env:
+          ZEPA_BIN: ${{ env.ZEPA_BOOTSTRAP_BIN }}
+          ZAP_BIN: ${{ env.ZEPA_BOOTSTRAP_BIN }}
+        run: scripts/bootstrap/verify_b4_full_acceptance_matrix.sh
+
+      - name: Verify B4 three-stage Rust-free self-hosting
+        if: matrix.shard == 'b1'
+        shell: bash
+        env:
+          ZEPA_BOOTSTRAP_BIN: ${{ env.ZEPA_BOOTSTRAP_BIN }}
+          ZAP_BOOTSTRAP_BIN: ${{ env.ZEPA_BOOTSTRAP_BIN }}
+        run: scripts/bootstrap/verify_b4_three_stage_self_hosting.sh
+
+      - name: Verify B4 second-stage rebuild
+        if: matrix.shard == 'b1'
+        shell: bash
+        env:
+          ZEPA_BOOTSTRAP_BIN: ${{ env.ZEPA_BOOTSTRAP_BIN }}
+          ZAP_BOOTSTRAP_BIN: ${{ env.ZEPA_BOOTSTRAP_BIN }}
+        run: scripts/bootstrap/verify_b4_second_stage_rebuild.sh
+
+      - name: Verify B4 clean-environment gate
+        if: matrix.shard == 'b2'
+        shell: bash
+        env:
+          ZEPA_BOOTSTRAP_BIN: ${{ env.ZEPA_BOOTSTRAP_BIN }}
+          ZAP_BOOTSTRAP_BIN: ${{ env.ZEPA_BOOTSTRAP_BIN }}
+        run: scripts/bootstrap/verify_b4_clean_environment.sh
+
+      - name: Verify B4 byte-determinism gate
+        if: matrix.shard == 'b2'
+        shell: bash
+        env:
+          ZEPA_BOOTSTRAP_BIN: ${{ env.ZEPA_BOOTSTRAP_BIN }}
+          ZAP_BOOTSTRAP_BIN: ${{ env.ZEPA_BOOTSTRAP_BIN }}
+        run: scripts/bootstrap/verify_b4_byte_determinism.sh
+
+      - name: Upload B4 platform evidence artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-b4-platform-evidence-${{ matrix.target }}-shard-${{ matrix.shard }}-${{ github.sha }}
+          path: |
+            target/b4-rust-free-contract.tsv
+            target/b4-cross-platform-manifest.tsv
+            target/b4-full-acceptance-matrix.tsv
+            target/b4-three-stage-self-hosting.tsv
+            target/b4-second-stage-rebuild.tsv
+            target/b4-clean-environment.tsv
+            target/b4-byte-determinism.tsv
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Job-level `if` cannot reference the matrix context, so the tier
+  # selection happens here: fast tier (master push / PR) emits only the
+  # Linux C Backend entry; full tier (nightly schedule, v* tag, manual
+  # dispatch) emits all three platforms.
+  c-backend-matrix:
+    name: C Backend matrix (tier selection)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      include: ${{ steps.select.outputs.include }}
+    steps:
+      - name: Select C Backend platforms for this tier
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          linux='{"name":"Linux x86_64","os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu"}'
+          windows='{"name":"Windows x86_64","os":"windows-latest","target":"x86_64-pc-windows-msvc"}'
+          macos='{"name":"macOS ARM64","os":"macos-15","target":"aarch64-apple-darwin"}'
+          if [ "$EVENT_NAME" = "schedule" ] || [ "$EVENT_NAME" = "workflow_dispatch" ] || [ "${REF#refs/tags/}" != "$REF" ]; then
+            if [ "${{ inputs.include_macos }}" = "true" ]; then echo "include=[$linux,$windows,$macos]" >> "$GITHUB_OUTPUT"; else echo "include=[$linux,$windows]" >> "$GITHUB_OUTPUT"; fi
+          else
+            echo "include=[$linux,$windows]" >> "$GITHUB_OUTPUT"
+          fi
+
+  c-backend:
+    name: C Backend ${{ matrix.name }}
+    needs: c-backend-matrix
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.c-backend-matrix.outputs.include) }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux C compiler
+        if: runner.os == 'Linux'
+        run: cc --version
+
+      - name: Run C backend acceptance
+        shell: bash
+        env:
+          B4_C_BACKEND_ACCEPTANCE_REPORT: target/b4-c-backend-acceptance-${{ matrix.target }}.tsv
+        run: bash scripts/bootstrap/verify_b4_c_backend_acceptance.sh
+
+      - name: Run B3 bytecode C bridge parity verifier
+        shell: bash
+        env:
+          B3_BYTECODE_C_BRIDGE_REPORT: target/b3-bytecode-c-bridge-${{ matrix.target }}.tsv
+        run: bash scripts/bootstrap/verify_b3_bytecode_c_bridge.sh
+
+      - name: Run C backend clean environment verification
+        shell: bash
+        run: python3 host/zepa-bootstrap/verify_c_backend_clean_environment.py
+
+      - name: Run C backend reproducibility verification
+        shell: bash
+        run: python3 host/zepa-bootstrap/verify_c_backend_reproducibility.py
+
+      - name: Produce Zepa-produced seed binary
+        shell: bash
+        run: python3 host/zepa-bootstrap/produce_zepa_seed.py bootstrap/b4/seed_main.zp target/seeds/${{ matrix.target }}
+
+      - name: Generate B4 evidence report with Zepa-produced seed
+        shell: bash
+        run: |
+          seed_path="target/seeds/${{ matrix.target }}/zepa"
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            seed_path="target/seeds/${{ matrix.target }}/zepa.exe"
+          fi
+          if [[ -x "$seed_path" ]]; then
+            bash scripts/bootstrap/verify_b4_evidence.sh --seed-path="$seed_path"
+          else
+            echo "ERROR: Zepa-produced seed not found at $seed_path"
+            exit 1
+          fi
+
+      - name: Upload Zepa-produced seed artifacts
+        if: >-
+          always() &&
+          (github.event_name != 'workflow_dispatch' || inputs.tier == 'full')
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-produced-seed-${{ matrix.target }}-${{ github.sha }}
+          path: target/seeds/${{ matrix.target }}
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Run C backend regression verifier
+        shell: bash
+        run: python3 host/zepa-bootstrap/verify_c_backend.py
+
+      - name: Upload C backend acceptance results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-b4-c-backend-${{ matrix.target }}-${{ github.sha }}
+          path: |
+            target/b4-c-backend-acceptance-*.tsv
+            target/b3-bytecode-c-bridge-*.tsv
+            target/c-backend-reports/*.tsv
+            target/b4-evidence-report.tsv
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload C backend regression results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-c-backend-regression-${{ matrix.target }}-${{ github.sha }}
+          path: target/c-backend-verification.tsv
+          if-no-files-found: warn
+          retention-days: 14
+
+      # Seed fixpoint gate runs LAST in this job, after the B4 evidence
+      # report and the C backend regression verifier: when it sat right
+      # after "Produce Zepa-produced seed binary", its failure skipped
+      # those steps, so c-backend-verification.tsv and the fixpoint
+      # evidence were both missing and the real failure was masked
+      # (CI #1429/#1430, Windows). The gate is still fail-closed: a
+      # fixpoint failure still fails the job, it just cannot take the
+      # B4 evidence down with it.
+      - name: Provision MinGW C compiler for seed fixpoint (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Discover an existing gcc first (the runner image ships
+          # MinGW/MSYS2); choco is only a fallback. The choco mingw
+          # package does NOT install to C:\tools\mingw64 -- it extracts
+          # under C:\ProgramData\chocolatey\lib\mingw\tools\install\
+          # mingw64 -- and Get-ChildItem returns FileInfo (.FullName),
+          # not the CommandInfo (.Source) Get-Command returns; the old
+          # step mixed those up and could write an empty ZEPA_CC.
+          function Find-Gcc {
+            $candidates = @(
+              'C:\mingw64\bin\gcc.exe',
+              'C:\msys64\mingw64\bin\gcc.exe',
+              'C:\msys64\ucrt64\bin\gcc.exe',
+              'C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin\gcc.exe',
+              'C:\tools\mingw64\bin\gcc.exe',
+              'C:\TDM-GCC-64\bin\gcc.exe'
+            )
+            foreach ($candidate in $candidates) {
+              if (Test-Path $candidate) { return $candidate }
+            }
+            $cmd = Get-Command gcc -ErrorAction SilentlyContinue
+            if ($cmd) { return $cmd.Source }
+            return $null
+          }
+          $gcc = Find-Gcc
+          if (-not $gcc) {
+            choco install mingw -y --no-progress
+            Write-Host "choco install mingw exit code: $LASTEXITCODE"
+            $gcc = Find-Gcc
+          }
+          if (-not $gcc) { Write-Error "no MinGW gcc found (discovery + choco install)"; exit 1 }
+          & $gcc --version
+          if ($LASTEXITCODE -ne 0) { Write-Error "gcc at $gcc does not run"; exit 1 }
+          "ZEPA_CC=$($gcc -replace '\\','/')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "ZEPA_CC=$($gcc -replace '\\','/')"
+          exit 0
+
+      - name: Run seed fixpoint gate (seed1 -> seed2 -> seed3)
+        shell: bash
+        env:
+          ZEPA_FIXPOINT_OUT: target/seed-fixpoint-${{ matrix.target }}
+        run: |
+          # Probe what "Produce Zepa-produced seed binary" actually
+          # wrote instead of assuming one name: produce_zepa_seed.py
+          # writes zepa.exe on Windows and zepa elsewhere, into
+          # target/seeds/<target>/ (never a bare zepa-seed, and it
+          # does not populate any .seed-fixpoint/stage1 dir). Listing
+          # the dir makes an empty/missing stage visible in the log.
+          seed_dir="target/seeds/${{ matrix.target }}"
+          echo "seed1 dir $seed_dir:"; ls -la "$seed_dir" || true
+          seed_path=""
+          for cand in "$seed_dir/zepa.exe" "$seed_dir/zepa" \
+                      "$seed_dir/zepa-seed.exe" "$seed_dir/zepa-seed"; do
+            if [[ -f "$cand" ]]; then seed_path="$cand"; break; fi
+          done
+          if [[ -z "$seed_path" ]]; then
+            echo "ERROR: stage1/seed1 binary missing in $seed_dir (checked zepa.exe, zepa, zepa-seed.exe, zepa-seed)"
+            exit 1
+          fi
+          echo "seed1: $seed_path (ZEPA_CC=${ZEPA_CC:-<unset, script defaults to cc>})"
+          # $PWD is a POSIX path in Git Bash (/d/a/<repo>/<repo>);
+          # $GITHUB_WORKSPACE is D:\a\<repo>\<repo> on Windows, which
+          # the fixpoint script treated as a relative path and
+          # prefixed with the repo root, so seed1 looked missing on
+          # Windows only (CI #1432). Pass the POSIX form.
+          ZEPA_SEED1_BIN="$PWD/$seed_path" \
+            bash scripts/bootstrap/verify_b4_seed_fixpoint.sh
+
+      - name: Upload seed fixpoint evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-seed-fixpoint-${{ matrix.target }}-${{ github.sha }}
+          path: |
+            target/seed-fixpoint-${{ matrix.target }}/evidence.json
+            target/seed-fixpoint-${{ matrix.target }}/logs/*.log
+          if-no-files-found: warn
+          retention-days: 14
+
+      # Seed CLI parity: Rust reference (oracle) vs the fixpoint
+      # seed2 from this job. This is the shipped-binary gate
+      # (docs/RUST_FREE_SHIPPED_BINARY_EN.md) run per platform in
+      # the standard/full tier; undeclared divergence fails here
+      # before it can block a release.
+      - name: Install stable Rust (parity reference oracle)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Rust reference binary (oracle, not shipped)
+        run: cargo build --release --manifest-path native/Cargo.toml
+
+      - name: Run seed CLI parity gate (reference vs seed2)
+        shell: bash
+        env:
+          ZEPA_PARITY_OUT: target/seed-parity-${{ matrix.target }}
+        run: |
+          ref="native/target/release/zepa"
+          seed="target/seed-fixpoint-${{ matrix.target }}/seed2"
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            ref="native/target/release/zepa.exe"
+            seed="target/seed-fixpoint-${{ matrix.target }}/seed2.exe"
+          fi
+          test -x "$ref" && test -x "$seed"
+          ZEPA_REF_BIN="$PWD/$ref" ZEPA_SEED_BIN="$PWD/$seed" \
+            bash scripts/bootstrap/verify_seed_cli_parity.sh
+
+      - name: Upload seed parity evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-seed-parity-${{ matrix.target }}-${{ github.sha }}
+          path: |
+            target/seed-parity-${{ matrix.target }}/evidence.json
+            target/seed-parity-${{ matrix.target }}/results.tsv
+          if-no-files-found: warn
+          retention-days: 14
+
+  b4-c-backend-cross-platform:
+    name: B4 C Backend Cross-Platform Comparison
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      inputs.tier != 'fast'
+    needs: c-backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Test cross-platform report validation
+        run: python3 host/zepa-bootstrap/test_b4_c_backend_cross_platform.py
+
+      - name: Download C backend reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: zepa-b4-c-backend-*
+          path: target/c-backend-reports
+          merge-multiple: true
+
+      - name: Compare emitted C and stdout hashes
+        env:
+          B4_C_BACKEND_REPORT_DIR: target/c-backend-reports
+          B4_C_BACKEND_CROSS_PLATFORM_REPORT: target/b4-c-backend-cross-platform.tsv
+        run: bash scripts/bootstrap/verify_b4_c_backend_cross_platform.sh
+
+      - name: Upload cross-platform C backend evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zepa-b4-c-backend-cross-platform-${{ github.sha }}
+          path: target/b4-c-backend-cross-platform.tsv
+          if-no-files-found: error
+          retention-days: 14

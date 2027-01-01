@@ -66,8 +66,10 @@ is not met. Remaining, in order: (a) read the CI #1459 fixpoint
 `evidence.json` per platform and confirm seed2==seed3 status on
 both Linux and Windows (a green run whose fixpoint job was
 skipped/cancelled is not evidence); (b) repo gates against seed2
-on this master; (c) shipped-artifact switch — release archives
-built from the seed chain, or the documented scope narrowing;
+on this master; (c) shipped-artifact switch — mechanism landed
+(release workflow seed build + parity gate, see
+`docs/RUST_FREE_SHIPPED_BINARY_EN.md`); a published seed-built
+release with downloaded-asset smoke is still owed;
 (d) macOS fixpoint/B4/asset when budget exists (partial wording
 until then); (e) full EN+MM docs flip in the same batch.
 

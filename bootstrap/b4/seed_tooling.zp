@@ -219,7 +219,7 @@ export fn tool_diagnostics_json_items(diagnostics, source_name):
 export fn tool_bootstrap_status():
     # Exact bootstrap.rs status_json shape (sorted keys via the
     # tagged renderer). Version mirrors seed_version's number.
-    let artifact = reg_jobj([["bootstrap_stage", reg_jstr("B0")], ["compiler_version", reg_jstr("2.15.0")], ["language_version", reg_jstr("2.15.0")], ["reference_owner", reg_jstr("native Rust implementation")], ["schemas", reg_jobj([["ast", reg_jnum("1")], ["diagnostic", reg_jnum("1")], ["lockfile", reg_jnum("1")], ["manifest", reg_jnum("1")], ["token", reg_jnum("1")], ["typed_ir", reg_jnum("1")]])], ["self_hosted", reg_jbool(false)], ["stdlib_version", reg_jstr("2.13.0")]])
+    let artifact = reg_jobj([["bootstrap_stage", reg_jstr("B0")], ["compiler_version", reg_jstr("2.15.0")], ["language_version", reg_jstr("2.15.0")], ["reference_owner", reg_jstr("native Rust implementation")], ["schemas", reg_jobj([["ast", reg_jnum("1")], ["diagnostic", reg_jnum("1")], ["lockfile", reg_jnum("1")], ["manifest", reg_jnum("1")], ["token", reg_jnum("1")], ["typed_ir", reg_jnum("1")]])], ["self_hosted", reg_jbool(false)], ["stdlib_version", reg_jstr("2.15.0")]])
     return tool_result([reg_json_compact(artifact)], 0)
 
 export fn tool_bootstrap_vm_demo():

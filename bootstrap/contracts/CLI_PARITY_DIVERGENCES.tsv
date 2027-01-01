@@ -1,0 +1,49 @@
+# Declared seed-vs-Rust CLI divergences for the parity gate
+# (scripts/bootstrap/verify_seed_cli_parity.sh). Each row is a case
+# id whose exit code / stdout / stderr / file tree is KNOWN to
+# differ between the Rust reference CLI and the seed-built CLI,
+# measured by running the gate (Linux, 2027-01-02: 73 cases).
+# Rows only shrink: a declared case that starts matching fails the
+# gate until its row is deleted in the same batch; an undeclared
+# difference fails the gate until it is fixed or declared here with
+# a class and reason. Declaring is not parity -- these are the
+# shipped-surface differences a seed-built release carries, and
+# docs/RUST_FREE_SHIPPED_BINARY_EN.md must list the same classes.
+# Classes: help-text, doctor-scope, registry-network, lsp-providers,
+# diagnostic-wording, json-schema, seed-superset, typecheck-scope,
+# language-feature, test-surface, driver-standalone, artifact-schema.
+# case	class	reason
+no-args	help-text	seed prints one-line usage to stdout; Rust prints full help to stderr (both exit 2)
+help	help-text	seed prints one-line usage; Rust prints full multi-section help
+help-short	help-text	seed prints one-line usage; Rust prints full multi-section help
+unknown	help-text	same exit 2 and unknown_command line, but usage text/stream differ as in help
+run-noarg	help-text	usage text/stream differ as in help (both exit 2)
+run-greet	language-feature	seed VM does not apply default parameter values: greet() fails arity_error:greet; Rust prints both greetings. Also breaks examples/default_parameters.zp on the seed binary
+run-builtins	language-feature	seed VM lacks url_parse/config_dir/config_path guest builtins (unknown_call:url_parse); scripts/p3_smoke.zp fails on the seed binary
+run-argv	seed-superset	seed run passes trailing args to argv(); Rust run rejects extra args with usage exit 2
+run-bad	diagnostic-wording	same exit 1; seed syntax diagnostic wording/position differ from Rust
+run-missing	diagnostic-wording	same exit 1; seed error: file_not_found:<path> vs Rust OS error wording
+check-bad	diagnostic-wording	same exit 1; seed reports 4 frontend diagnostics, Rust one check error
+check-typebad	typecheck-scope	seed check is frontend-only and accepts a type error (exit 0); Rust check typechecks and exits 1. Seed driver check does typecheck
+check-json-good	json-schema	seed check JSON has path field; Rust has project field (same ok/schema)
+check-json-bad	json-schema	seed diagnostics list/positions differ and no top-level code/kind duplication as in Rust
+check-noarg	diagnostic-wording	same exit 1; manifest-missing wording differs (seed names ./zepa.toml)
+test-pass	seed-superset	seed test accepts *_test.zp file args; Rust test accepts only a directory
+test-fail	seed-superset	seed test accepts *_test.zp file args and reports FAIL line; Rust rejects file arg
+test-dir	test-surface	both run the directory and exit 1; per-file ok/FAIL line format and stream differ
+test-json	seed-superset	seed test --json accepts multiple file args; Rust accepts one directory only (usage exit 2)
+test-noarg	test-surface	Rust test with no arg discovers tests/ and runs it; seed requires an explicit file/dir (exit 2)
+doctor	doctor-scope	seed doctor reports seed scope + declared divergences; Rust reports native checks
+doctor-json	doctor-scope	seed doctor JSON scope/checks differ from Rust native doctor JSON
+clean-json	json-schema	same fields, different key order (seed ok first, Rust command first)
+build-file	seed-superset	seed build <file.zp> --emit-c/-o links a native exe; Rust build is project-form only and rejects file form exit 2
+build-emit-only	seed-superset	seed build --emit-only emits C; Rust rejects file form exit 2
+add-local	registry-network	seed registry HTTP(S) fails closed with named no-network error; Rust attempts TLS fetch. Local index/file sources work in both
+search-json	json-schema	seed error JSON adds permissions/suggestions arrays Rust omits on this path
+registry-check	diagnostic-wording	same exit 1; seed names the path, Rust reports OS Is-a-directory wording
+inspect-missing	diagnostic-wording	same exit 1; seed file_not_found:<path> vs Rust OS error wording
+bootstrap-typed-ir	artifact-schema	seed typed-IR is candidate schema 4 with diagnostics/coverage; Rust is reference schema 1 reference_only
+driver-check	driver-standalone	seed driver works standalone; Rust driver requires bootstrap/b4/compiler_driver.zp in cwd and fails ZEPA-DRIVER-004 in a clean dir
+driver-check-bad	driver-standalone	seed emits driver envelope with type diagnostic; Rust fails module-not-found outside repo cwd
+driver-run	driver-standalone	seed driver run executes standalone; Rust fails module-not-found outside repo cwd
+lsp-initialize	lsp-providers	seed LSP initialize advertises diagnostics/formatting/symbols only (359-byte result); Rust advertises full providers (743-byte)

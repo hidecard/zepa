@@ -504,6 +504,11 @@ export fn seed_build_link(compiler, c_path, exe_path, need_sqlite, need_ws2):
     if sqlite_arg == "":
         sqlite_arg = "-lsqlite3"
     let cc_args = ["-O0", "-g0", "-o", exe_path, c_path]
+    if seed_exe_suffix() == ".exe":
+        # Shipped-binary hygiene: a MinGW-linked exe must not depend
+        # on libgcc DLLs that end-user Windows machines do not have.
+        # System DLLs (winsqlite3, ws2_32, msvcrt/ucrt) stay dynamic.
+        cc_args = append(cc_args, "-static-libgcc")
     if need_sqlite:
         cc_args = append(cc_args, sqlite_arg)
     if need_ws2 and seed_exe_suffix() == ".exe":
@@ -520,6 +525,8 @@ export fn seed_build_link(compiler, c_path, exe_path, need_sqlite, need_ws2):
         return {"error_lines": ["error: cc_start_failed:" + str(start_error), "no C compiler could be started as " + compiler + "; pass --cc <compiler> (single command/path, no shell) or use --emit-c for the external link step"], "exit_code": 1, "ok": false}
     if result["status"] != 0 and need_sqlite and sqlite_arg == "-lsqlite3" and contains(result["stderr"], "cannot find -lsqlite3"):
         let retry_args = ["-O0", "-g0", "-o", exe_path, c_path, seed_sqlite_fallback_arg()]
+        if seed_exe_suffix() == ".exe":
+            retry_args = append(retry_args, "-static-libgcc")
         if need_ws2 and seed_exe_suffix() == ".exe":
             retry_args = append(retry_args, "-lws2_32")
         let retry_error = none
@@ -780,7 +787,14 @@ export fn seed_main():
         # bytes reach stdout untouched.
         return tool_lsp_serve()
     let result = seed_dispatch(arguments)
-    for line in result["lines"]:
+    for raw_line in result["lines"]:
+        let line = raw_line
+        if starts_with(line, "error: Zepa "):
+            # Dispatch error lines already carry the reference
+            # wording ("Zepa <cmd> error: ..."); the extra prefix
+            # was only the stderr routing marker. Strip it so the
+            # shipped seed CLI prints the reference line verbatim.
+            line = substring(line, 7, len(line))
         if starts_with(line, "error: ") or starts_with(line, "ZEPA-DRIVER-") or (starts_with(line, "Zepa ") and contains(line, " error: ")) or starts_with(line, "conformance: ") or starts_with(line, "Zepa DB migrate check failed:"):
             let written = 0
             try:

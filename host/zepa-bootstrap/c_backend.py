@@ -3890,6 +3890,10 @@ def compile_c(c_path, out_path, compiler=None, extra_args=None):
         bat_path = None
         object_path = None
         args = [cc, f"-O{_opt}", "-o", out_path, c_path]
+        if platform.system() == "Windows":
+            # No libgcc DLL dependency on end-user machines (mirrors
+            # seed_build_link in the seed subject).
+            args.append("-static-libgcc")
         # db_* programs carry the ZEPA_DB_SQLITE_LINK marker and need the
         # system SQLite library; other programs stay dependency-free.
         if platform.system() == "Windows" and _c_needs_ws2(c_path):
