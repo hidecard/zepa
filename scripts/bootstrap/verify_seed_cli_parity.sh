@@ -31,16 +31,26 @@
 # ZEPA_PARITY_TIMEOUT (per-case seconds, default 120).
 # Exit: 0 pass, 1 undeclared/stale divergence, 3 blocked.
 set -uo pipefail
-ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-cd "$ROOT_DIR"
+ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd) || exit 3
+cd "$ROOT_DIR" || { echo "BLOCKED: cannot cd to repo root $ROOT_DIR"; exit 3; }
 export ZEPA_PROCESS_TIMEOUT_MS="${ZEPA_PROCESS_TIMEOUT_MS:-600000}"
 
 REF="${ZEPA_REF_BIN:-}"
 SEED="${ZEPA_SEED_BIN:-}"
-DIVERGENCES="bootstrap/contracts/CLI_PARITY_DIVERGENCES.tsv"
+# Absolute path: the contract must be found from the repo root this
+# script lives in, never from the caller's cwd (CI #1469 ran the
+# gate with the TSV absent from the checkout and every declared
+# divergence surfaced as undeclared / 0 declared).
+DIVERGENCES_REL="bootstrap/contracts/CLI_PARITY_DIVERGENCES.tsv"
+DIVERGENCES="$ROOT_DIR/$DIVERGENCES_REL"
 [ -n "$REF" ] && [ -x "$REF" ] || { echo "BLOCKED: set ZEPA_REF_BIN to the Rust reference binary"; exit 3; }
 [ -n "$SEED" ] && [ -x "$SEED" ] || { echo "BLOCKED: set ZEPA_SEED_BIN to the seed-built binary"; exit 3; }
-[ -f "$DIVERGENCES" ] || { echo "FAIL: missing $DIVERGENCES"; exit 1; }
+if [ ! -f "$DIVERGENCES" ]; then
+    echo "FAIL: missing $DIVERGENCES_REL (looked in $ROOT_DIR)"
+    echo "bootstrap/contracts/ contains:"
+    ls -la "$ROOT_DIR/bootstrap/contracts" 2>&1 | head -n 30
+    exit 1
+fi
 case "$REF" in /*|[A-Za-z]:/*) ;; *) REF="$ROOT_DIR/$REF" ;; esac
 case "$SEED" in /*|[A-Za-z]:/*) ;; *) SEED="$ROOT_DIR/$SEED" ;; esac
 CC_BIN="${ZEPA_CC:-cc}"
@@ -68,8 +78,31 @@ printf 'say "proj main"\n' > "$FIX/proj/main.zp"
 printf 'say "proj main"\n' > "$FIX/proj/src_main.zp"
 
 # ---- declared divergences ----------------------------------------
+# Parse defensively: strip a UTF-8 BOM and CR (Windows checkout),
+# require id<TAB>class<TAB>reason per row, and refuse to run with
+# 0 declared rows -- an empty, comment-only, or tab-collapsed TSV
+# must fail here with its own diagnostic, not as dozens of
+# "undeclared divergence" case failures (CI #1469: 0 declared).
 DECLARED="$OUT/declared.txt"
-grep -v '^#' "$DIVERGENCES" | grep -v '^[[:space:]]*$' | cut -f1 > "$DECLARED" || true
+: > "$DECLARED"
+DECLARED_ROWS=0
+while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    line=${line#$'\xef\xbb\xbf'}
+    case "$line" in ''|'#'*) continue ;; esac
+    case "$line" in
+        *$'\t'*$'\t'*) ;;
+        *) echo "FAIL: malformed row in $DIVERGENCES_REL (want id<TAB>class<TAB>reason): $line"; exit 1 ;;
+    esac
+    printf '%s\n' "${line%%$'\t'*}" >> "$DECLARED"
+    DECLARED_ROWS=$((DECLARED_ROWS+1))
+done < "$DIVERGENCES"
+if [ "$DECLARED_ROWS" -eq 0 ]; then
+    echo "FAIL: 0 declared rows parsed from $DIVERGENCES_REL -- contract is empty, comment-only, or not tab-separated"
+    head -n 20 "$DIVERGENCES"
+    exit 1
+fi
+echo "declared divergences: $DECLARED_ROWS rows from $DIVERGENCES_REL"
 is_declared() { grep -Fxq "$1" "$DECLARED"; }
 
 PASS=0; DECLARED_HIT=0; FAIL=0; SEEN="$OUT/seen.txt"; : > "$SEEN"
@@ -295,7 +328,8 @@ cat > "$OUT/evidence.json" <<EOF
   "cases_match": $PASS,
   "cases_declared_divergence": $DECLARED_HIT,
   "cases_failed": $FAIL,
-  "divergences_contract": "$DIVERGENCES",
+  "divergences_contract": "$DIVERGENCES_REL",
+  "divergences_declared_rows": $DECLARED_ROWS,
   "scope": "exit code + stdout + stderr + file tree per case; identity-only normalization; declared divergences are shipped-surface differences, not parity",
   "self_hosted_flip": false
 }

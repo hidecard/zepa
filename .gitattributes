@@ -1,0 +1,5 @@
+# Parity gate contract + script must check out with LF endings on
+# every platform (Windows CRLF would break the bash gate and could
+# corrupt declared-row parsing; CI #1469).
+bootstrap/contracts/CLI_PARITY_DIVERGENCES.tsv text eol=lf
+scripts/bootstrap/verify_seed_cli_parity.sh text eol=lf
