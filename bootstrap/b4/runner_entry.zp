@@ -211,17 +211,24 @@ export fn runner_raw_lines(source):
     return lines
 
 export fn runner_format_line(line):
-    let expanded = ""
+    # Chunked slices + one join (see seed_diag_mask_strings):
+    # char-by-char concat retains O(n^2) intermediates on long
+    # lines in the no-GC runtime.
+    let parts = []
     let i = 0
+    let segment_start = 0
     while true:
         if i >= len(line):
             break
-        let ch = char_at(line, i)
-        if ch == "\t":
-            expanded = expanded + "    "
-        else:
-            expanded = expanded + ch
+        if char_at(line, i) == "\t":
+            if i > segment_start:
+                parts = append(parts, substring(line, segment_start, i))
+            parts = append(parts, "    ")
+            segment_start = i + 1
         i = i + 1
+    if segment_start < len(line):
+        parts = append(parts, substring(line, segment_start, len(line)))
+    let expanded = join(parts, "")
     let end = len(expanded)
     while true:
         if end <= 0:
@@ -234,10 +241,11 @@ export fn runner_format_line(line):
     return substring(expanded, 0, end)
 
 export fn runner_format_source(source):
-    let formatted = ""
+    let parts = []
     for line in runner_raw_lines(source):
-        formatted = formatted + runner_format_line(line) + "\n"
-    return formatted
+        parts = append(parts, runner_format_line(line))
+        parts = append(parts, "\n")
+    return join(parts, "")
 
 export fn runner_lint_source(source):
     let issues = []

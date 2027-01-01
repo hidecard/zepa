@@ -68,30 +68,42 @@ export fn seed_tokenize_expr(text):
             i = i + 1
         else:
             if ch == "\"":
+                # Chunked slices + one join, never char-by-char
+                # concat: the owned runtime retains every
+                # intermediate string, so building a long literal
+                # (the c_backend runtime strings are kilobytes)
+                # one character at a time retains O(n^2) bytes
+                # and OOMs the seed compiling itself once the
+                # parser/typecheck/driver cores joined the chain.
                 let j = i + 1
-                let value = ""
+                let parts = []
+                let chunk_start = j
                 while true:
                     if j >= n:
                         break
                     if char_at(text, j) == "\"":
                         break
                     if char_at(text, j) == "\\" and j + 1 < n:
+                        if j > chunk_start:
+                            parts = append(parts, substring(text, chunk_start, j))
                         let esc = char_at(text, j + 1)
                         if esc == "n":
-                            value = value + "\n"
+                            parts = append(parts, "\n")
                         else:
                             if esc == "t":
-                                value = value + "\t"
+                                parts = append(parts, "\t")
                             else:
                                 if esc == "r":
-                                    value = value + "\r"
+                                    parts = append(parts, "\r")
                                 else:
-                                    value = value + esc
+                                    parts = append(parts, esc)
                         j = j + 2
+                        chunk_start = j
                     else:
-                        value = value + char_at(text, j)
                         j = j + 1
-                tokens = append(tokens, {"kind": "STRING", "value": value})
+                if j > chunk_start:
+                    parts = append(parts, substring(text, chunk_start, j))
+                tokens = append(tokens, {"kind": "STRING", "value": join(parts, "")})
                 i = j + 1
             else:
                 if ch == "[":

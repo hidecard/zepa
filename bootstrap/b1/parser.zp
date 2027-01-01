@@ -1072,7 +1072,11 @@ export fn parse_atom(raw, start_column):
         if len(parts) > 1 and trim(parts[0]) != "":
             if not is_numeric(trim(parts[0])):
                 return parse_member_parts(parts, 1, name(trim(parts[0]), start_column), start_column, len(value))
-    return if is_numeric(value) then number(value, start_column) else name(value, start_column)
+    if is_numeric(value):
+
+        return number(value, start_column)
+
+    return name(value, start_column)
 
 
 export fn is_numeric(value):

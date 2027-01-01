@@ -2212,6 +2212,19 @@ export fn seed_lowering_closure_captures(stmt):
     return captures
 
 export fn seed_lowering_concat(left, right):
+    # In-place: appends right onto left and returns left. Every
+    # caller passes a fresh accumulator as left (audited); the
+    # copying version retained O(n^2) instruction-list arrays in
+    # the no-GC runtime when seed_compile_program concatenated
+    # each function body onto the growing program list, which
+    # OOMed the seed compiling itself once the parser/typecheck/
+    # driver cores joined the chain. Use _copy when left is
+    # reused after the call.
+    for right_item in right:
+        left = append(left, right_item)
+    return left
+
+export fn seed_lowering_concat_copy(left, right):
     let result = []
     for left_item in left:
         result = append(result, left_item)
@@ -2290,9 +2303,12 @@ export fn seed_compile_expr(node, base):
         let cond_part = seed_compile_expr(node["cond"], base)
         let then_part = seed_compile_expr(node["then"], base + len(cond_part) + 1)
         let else_part = seed_compile_expr(node["else"], base + len(cond_part) + 1 + len(then_part) + 1)
-        let cond_result = seed_lowering_concat(cond_part, [{"op": "jump_if_false", "target": base + len(cond_part) + 1 + len(then_part) + 1}])
+        # cond_len precomputed: concat is in-place, so len(cond_part)
+        # grows as cond_result is built and must not be re-read.
+        let cond_len = len(cond_part)
+        let cond_result = seed_lowering_concat(cond_part, [{"op": "jump_if_false", "target": base + cond_len + 1 + len(then_part) + 1}])
         cond_result = seed_lowering_concat(cond_result, then_part)
-        cond_result = append(cond_result, {"op": "jump", "target": base + len(cond_part) + 1 + len(then_part) + 1 + len(else_part)})
+        cond_result = append(cond_result, {"op": "jump", "target": base + cond_len + 1 + len(then_part) + 1 + len(else_part)})
         cond_result = seed_lowering_concat(cond_result, else_part)
         return cond_result
     if kind == "none":
@@ -2519,9 +2535,11 @@ export fn seed_lower_stmt_ctx(stmt, base, ctx):
             if_instrs = seed_lowering_concat(if_instrs, then_instrs)
             return if_instrs
         let else_instrs = seed_lower_stmts_ctx(stmt["else"], base + len(if_cond) + 1 + len(then_instrs) + 1, ctx)
-        let if_else_instrs = seed_lowering_concat(if_cond, [{"op": "jump_if_false", "target": base + len(if_cond) + 1 + len(then_instrs) + 1}])
+        # if_cond_len precomputed: concat is in-place (see above).
+        let if_cond_len = len(if_cond)
+        let if_else_instrs = seed_lowering_concat(if_cond, [{"op": "jump_if_false", "target": base + if_cond_len + 1 + len(then_instrs) + 1}])
         if_else_instrs = seed_lowering_concat(if_else_instrs, then_instrs)
-        if_else_instrs = append(if_else_instrs, {"op": "jump", "target": base + len(if_cond) + 1 + len(then_instrs) + 1 + len(else_instrs)})
+        if_else_instrs = append(if_else_instrs, {"op": "jump", "target": base + if_cond_len + 1 + len(then_instrs) + 1 + len(else_instrs)})
         if_else_instrs = seed_lowering_concat(if_else_instrs, else_instrs)
         return if_else_instrs
     if kind == "while":
@@ -2833,7 +2851,7 @@ export fn seed_compile_program(source):
                 let method = class_methods[class_method_index]
                 let method_stmts = method["body"]
                 if method["name"] == "__init__" and has_init:
-                    method_stmts = seed_lowering_concat(field_stmts, method_stmts)
+                    method_stmts = seed_lowering_concat_copy(field_stmts, method_stmts)
                 let mdef_index = class_index + 1 + len(class_block)
                 let method_body = seed_lower_stmts(method_stmts, mdef_index + 1)
                 if method["name"] == "__init__":
@@ -2949,34 +2967,56 @@ export fn seed_diag_code_part(raw):
         return {"code": raw, "unterminated_column": quote_column}
     return {"code": raw, "unterminated_column": 0}
 
+export fn seed_diag_spaces(count):
+    # Doubling build: O(log count) retained intermediates.
+    let result = ""
+    let chunk = " "
+    let remaining = count
+    while remaining > 0:
+        if remaining % 2 == 1:
+            result = result + chunk
+        remaining = remaining / 2
+        if remaining > 0:
+            chunk = chunk + chunk
+    return result
+
 export fn seed_diag_mask_strings(code):
     if not contains(code, "\"") and not contains(code, "'"):
         return code
-    let masked = ""
+    # Chunked slices + one join, never char-by-char concat: the
+    # runtime retains every intermediate string, so masking a
+    # kilobyte-long runtime-string line one character at a time
+    # retained O(n^2) bytes per line in the seed self-compile.
+    let parts = []
     let i = 0
     let n = len(code)
     let quote = ""
+    let segment_start = 0
     while true:
         if i >= n:
             break
         let ch = char_at(code, i)
         if quote != "":
-            masked = masked + " "
             if ch == "\\":
-                if i + 1 < n:
-                    masked = masked + " "
-                    i = i + 1
+                i = i + 1
             else:
                 if ch == quote:
+                    parts = append(parts, seed_diag_spaces(i + 1 - segment_start))
                     quote = ""
+                    segment_start = i + 1
         else:
             if ch == "\"" or ch == "'":
+                if i > segment_start:
+                    parts = append(parts, substring(code, segment_start, i))
                 quote = ch
-                masked = masked + " "
-            else:
-                masked = masked + ch
+                segment_start = i
         i = i + 1
-    return masked
+    if segment_start < n:
+        if quote != "":
+            parts = append(parts, seed_diag_spaces(n - segment_start))
+        else:
+            parts = append(parts, substring(code, segment_start, n))
+    return join(parts, "")
 
 export fn seed_diag_is_header(text):
     if starts_with(text, "fn ") or starts_with(text, "export fn ") or starts_with(text, "def "):

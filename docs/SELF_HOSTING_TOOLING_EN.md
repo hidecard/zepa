@@ -35,14 +35,25 @@ audited base:
 - `bootstrap status|vm-demo` — exact artifact shapes;
   `bootstrap tokens <file>` — owned b1 lexer artifact
   (`zepa.token_stream` schema 1); `bootstrap diagnostics <file>` —
-  seed diagnostics in the `zepa.diagnostics` shape, exit 0 always;
-  `bootstrap ast|typed-ir <file>` — seed-frontend statement
-  artifacts, labelled `scope: seed_frontend` (typed-ir is
-  candidate schema 4, like the owned b2 core).
+  b1 parser diagnostics in the `zepa.diagnostics` shape, exit 0
+  always; `bootstrap ast <file>` — the b1 parser artifact verbatim
+  (schema 1, canonical statement/expression shapes, no scope
+  label); `bootstrap typed-ir <file>` — the b2 typed-IR artifact
+  verbatim (candidate schema 4, `candidate_only: true`, coverage
+  `owned_ast_with_checker_inferred_types`; type diagnostics ride
+  inside the artifact, a parse rejection is an error).
 - `driver status` — exact boundary JSON (seed path from
-  `ZEPA_BOOTSTRAP_BIN`); `driver check|build|run|test <file.zp>` —
-  driver envelope shape/status/exit codes on the seed pipeline
-  (bytecode artifact only, no typed-IR artifact).
+  `ZEPA_BOOTSTRAP_BIN`, still candidate/`delegation_ready: false`);
+  `driver check|build|run|test <file.zp>` — the owned
+  `compiler_driver.zp` `driver_command` itself, native-compiled in
+  the seed (the reference CLI runs the same module on its
+  evaluator): parse + typecheck + typed-IR promotion + lowering +
+  VM execution, exact envelope with typed-IR + bytecode artifacts
+  (check: typed-IR only), no scope field, `status != ok` also
+  prints `ZEPA-DRIVER-004` to stderr with exit 1. `driver check`
+  now fails on type diagnostics too (`driver_typecheck_source`
+  no longer ignores the diagnostics inside the typed-IR artifact,
+  so check and build agree on ill-typed source).
 - `conformance [dir]` — full P0-01 port: manifest, native binary
   candidates, legacy Python, normalized-stdout SHA-256, policy
   decisions, exact line shapes.
@@ -67,34 +78,53 @@ audited base:
 (`inspect`, `lsp`, `async-check`, `driver`, `bootstrap`,
 `conformance`, `explain`); only `dev`, `web`, `db` remain.
 
-## Why the b1/b2/driver cores are not imported
+## Native cores rewired (2027-01-01, on master 5c10f01)
 
-They compile through the seed frontend slice, but they are written
-for the Rust host value model where `none`/`false`/`0` are
-distinct. The owned C runtime used bare longs (false/none/0 shared
-0), so the native-compiled b1 parser misdiagnosed trivial source
-(`inconsistent dedent at line 1` for `say 1`, because
-`indentation_stack_find` returns 0 and `0 == none`) and `json()`
-rendered false/none as 0, corrupting AST/typed-IR/driver
-artifacts. Tagged values have since landed in the owned runtime
-(see SELF_HOSTING_TAGGED_VALUES_EN.md) and the native-compiled
-parser/typecheck/driver now match the seed VM semantically on the
-gate harness; driver/bootstrap artifacts here remain seed-frontend
-scope and labelled until that surface is rewired and re-gated.
-One rename landed anyway: b2 `diagnostic()` →
-`typecheck_diagnostic()` (it collided with the `diagnostic`
-builtin arity in the owned C backend).
+`seed_tooling.zp` now imports `bootstrap/b4/compiler_driver.zp`,
+pulling the b1 parser, b2 typecheck/typed-IR, b3 lower/VM and the
+driver into the seed subject (zero function-name collisions with
+the existing seed chain). That was impossible before tagged
+values: the owned C runtime used bare longs (false/none/0 shared
+0), so the native-compiled parser misdiagnosed trivial source
+(`inconsistent dedent at line 1` for `say 1`) and `json()`
+rendered false/none as 0. With tagged values the cores run
+native-compiled and match the reference delegation exactly,
+because it is literally the same `driver_command` module.
+
+Joining the chain grew the seed subject by ~12.7k source lines
+(emitted C 237,392 → 395,226 lines) and first OOMed the seed
+compiling itself (>5.5 GiB peak, no-GC runtime retaining every
+intermediate). Three memory fixes landed with the rewire, each
+semantics-preserving: `seed_lowering_concat` appends in place
+(copy variant kept where the left list is reused; jump-target
+lengths precomputed where they were re-read after concat) —
+copying the growing program list per function retained O(n²)
+instruction arrays; string-literal tokenizing, diagnostic
+masking and formatting build chunked slices + one `join` instead
+of char-by-char concat (O(n²) retained intermediates on the
+kilobyte-long runtime-string lines); the owned C runtime
+hash-conses strings (one copy per distinct string, mirroring the
+Python host runtime; equality was already by value). Seed
+self-emit peak is now 2.74 GiB. One parser line also changed:
+the sole `return if … then … else …` expression in
+`bootstrap/b1/parser.zp` became if/return, because the Python
+seed compiler cannot lower if-expressions and seed1 must compile
+the parser now.
 
 ## Declared divergences
 
-- LSP: capability trim above; diagnostics are seed syntax/style
-  only (no type diagnostics); document version 0 is treated as
+- LSP: capability trim above; diagnostics are b1 parser + b2
+  typecheck + style; document version 0 is treated as
   absent in publishDiagnostics;
-  symbols are top-level declarations only (no nested children).
-- `bootstrap ast` statement shapes and `typed-ir` nodes are not
-  the canonical B0/Rust-reference artifacts.
-- `driver check` is syntax-only; build/run/test artifacts omit
-  the typed-IR artifact; envelope carries `scope: seed_frontend`.
+  symbols are top-level declarations only (no nested children,
+  still line-classified, not AST-derived).
+- `bootstrap typed-ir` is the b2 candidate schema 4 artifact,
+  not the reference-only schema 1 inference; `bootstrap ast` is
+  the b1 parser artifact (canonical shapes).
+- `driver run/test` execute through the driver pipeline (lower +
+  owned VM), so a source importing other files is not resolved —
+  the same boundary as the reference driver command. Guest
+  execution output is the VM output list inside the envelope.
 - `conformance`: `process_run` capture caps and a per-case
   deadline (`ZEPA_PROCESS_TIMEOUT_MS`, default 120 s) where Rust
   has neither.
@@ -106,8 +136,12 @@ builtin arity in the owned C backend).
 ## Evidence
 
 Gate `scripts/bootstrap/verify_b4_seed_tooling.sh` (black-box,
-seed binary as subject) plus the batch3/4 project/registry gates
-and the seed fixpoint; results recorded in the batch README.
-Windows branches (binary-mode stdio, `.exe` candidates) are
-unverified locally; CI Linux+Windows after apply-check on current
-master, one push, gates wired next to the fixpoint gate.
+seed binary as subject; 83/83 on seed2 after the rewire,
+including native AST/typed-IR shapes, driver typed-IR+bytecode
+artifacts, driver check/build type-error rejection and LSP type
+diagnostics) plus the seed fixpoint (seed2.c == seed3.c
+byte-identical, 395,226 lines). Windows branches (binary-mode
+stdio, `.exe` candidates, MSVC/MinGW link of the larger seed C)
+are unverified locally; CI Linux+Windows after apply-check on
+current master, one push, gates wired next to the fixpoint gate.
+`self_hosted` stays `false`.

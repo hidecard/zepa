@@ -42,9 +42,18 @@ LF/CRLF ဖယ်ပြီး EOF မှာ `none` ပြန်တယ်၊ exac
   artifact, `scope: seed_frontend` လို့ label တပ်ထားတယ်
   (typed-ir က candidate schema 4, owned b2 core လိုပဲ)။
 - `driver status` — boundary JSON အတိအကျ (seed path က
-  `ZEPA_BOOTSTRAP_BIN` က)၊ `driver check|build|run|test <file.zp>` —
-  driver envelope shape/status/exit code ကို seed pipeline ပေါ်မှာ
-  (bytecode artifact ပဲ၊ typed-IR artifact မပါ)။
+  `ZEPA_BOOTSTRAP_BIN` က၊ candidate/`delegation_ready: false` ပဲ)၊
+  `driver check|build|run|test <file.zp>` — owned
+  `compiler_driver.zp` ရဲ့ `driver_command` ကိုယ်တိုင်ကို seed ထဲမှာ
+  native-compiled run တယ် (reference CLI ကလည်း module တူတူကို
+  သူ့ evaluator ပေါ် run တာပါ) — parse + typecheck + typed-IR
+  promotion + lowering + VM execution, envelope အတိအကျ
+  typed-IR + bytecode artifact နဲ့ (check က typed-IR ပဲ), scope
+  field မပါ၊ `status != ok` ဆို `ZEPA-DRIVER-004` ကို stderr ပို့ပြီး
+  exit 1။ `driver check` က type diagnostic ရှိရင်လည်း fail
+  တော့တယ် (`driver_typecheck_source` က typed-IR artifact ထဲက
+  diagnostic ကို လျစ်လျူမရှုတော့ဘူး၊ check နဲ့ build က ill-typed
+  source မှာ သဘောတူတယ်)။
 - `conformance [dir]` — P0-01 port အပြည့် — manifest, native
   binary candidate, legacy Python, normalized-stdout SHA-256,
   policy decision, line shape အတိအကျ။
@@ -57,7 +66,7 @@ LF/CRLF ဖယ်ပြီး EOF မှာ `none` ပြန်တယ်၊ exac
   line dispatch မတိုင်ခင် ကြားဖြတ်လို့ framing byte တွေ stdout ကို
   မပျက်ဘဲ ရောက်တယ်။ Framing/lifecycle/incremental sync က
   `lsp_core.zp` က၊ ဒီ batch မှာ publish/pull diagnostics အစစ်
-  (seed syntax + style), formatting, document symbol, workspace
+  (b1 parser + b2 typecheck + style), formatting, document symbol, workspace
   symbol ထည့်ပြီး advertised capability ကို လုပ်နိုင်တာနဲ့
   ကိုက်အောင် ဖြတ်ထားတယ်။ Completion/hover/definition/rename/
   codeAction/signatureHelp/references/documentHighlight/
@@ -70,36 +79,48 @@ LF/CRLF ဖယ်ပြီး EOF မှာ `none` ပြန်တယ်၊ exac
 `bootstrap`, `conformance`, `explain`) — `dev`, `web`, `db` ပဲ
 ကျန်တော့တယ်။
 
-## b1/b2/driver core တွေကို ဘာလို့ import မလုပ်တာလဲ
+## Native core တွေ rewire လုပ်ပြီး (2027-01-01, master 5c10f01 ပေါ်)
 
-Seed frontend slice နဲ့ compile ရပေမယ့် `none`/`false`/`0`
-ကွဲတဲ့ Rust host value model အတွက် ရေးထားတာပါ။ Owned C
-runtime က bare long သုံးခဲ့တယ် (false/none/0 က 0 တစ်ခုတည်း)၊
-ဒါကြောင့် native-compiled b1 parser က `say 1` လို trivial
-source ကိုတောင် `inconsistent dedent at line 1` လို့ မှားပြောခဲ့တယ်
-(`indentation_stack_find` က 0 ပြန်ပြီး `0 == none` ဖြစ်လို့)၊
-`json()` ကလည်း false/none ကို 0 လို့ render လုပ်လို့
-AST/typed-IR/driver artifact တွေ ပျက်ခဲ့တယ်။ Tagged values က
-owned runtime မှာ ဝင်ပြီးပြီ (SELF_HOSTING_TAGGED_VALUES_MM.md
-ကြည့်ပါ)၊ native-compiled parser/typecheck/driver က seed VM နဲ့
-semantic ကိုက်တာ gate harness မှာ သက်သေပြပြီးသား — ဒီ surface ကို
-rewire + re-gate မလုပ်မချင်း driver/bootstrap artifact တွေက
-seed-frontend scope ဖြစ်ပြီး label တပ်ထားဆဲပါ။ Rename တစ်ခုတော့
-လုပ်ခဲ့တယ် — b2 `diagnostic()` → `typecheck_diagnostic()`
-(owned C backend မှာ `diagnostic` builtin arity နဲ့ တိုက်လို့)။
+`seed_tooling.zp` က `bootstrap/b4/compiler_driver.zp` ကို import
+လုပ်တော့တယ် — b1 parser, b2 typecheck/typed-IR, b3 lower/VM နဲ့
+driver က seed subject ထဲ ဝင်လာတယ် (ရှိပြီးသား seed chain နဲ့
+function name တိုက်တာ မရှိဘူး)။ Tagged values မဝင်ခင်က ဒါ
+မဖြစ်နိုင်ခဲ့ဘူး — owned C runtime က bare long သုံးခဲ့တယ်
+(false/none/0 က 0 တစ်ခုတည်း)၊ native-compiled parser က trivial
+source ကိုတောင် မှားပြောခဲ့တယ်။ Tagged values နဲ့ဆို core တွေက
+native-compiled run ပြီး reference delegation နဲ့ အတိအကျ ကိုက်တယ်
+— `driver_command` module တူတူပဲ ဖြစ်လို့ပါ။
+
+Chain ကြီးလာတာနဲ့ seed subject က source line ~12.7k တိုးလာပြီး
+(emitted C 237,392 → 395,226 line) seed က ကိုယ့်ကိုယ်ကို compile
+လုပ်တာ အရင် OOM ဖြစ်ခဲ့တယ် (peak >5.5 GiB, no-GC runtime က
+intermediate တိုင်းကို ထိန်းထားတယ်)။ Memory fix သုံးခု rewire နဲ့
+အတူ ဝင်တယ်၊ semantics မပြောင်းဘူး — `seed_lowering_concat` က
+in-place append လုပ်တယ် (left list ပြန်သုံးတဲ့နေရာမှာ copy variant
+ထိန်းထား၊ concat နောက် length ပြန်ဖတ်တဲ့ jump target တွေကို
+ကြိုတွက်ထား)၊ string literal tokenize/masking/formatting က
+char-by-char concat အစား chunked slice + `join` တစ်ခါ၊ owned C
+runtime က string တွေကို hash-cons လုပ်တယ် (Python host runtime
+အတိုင်း၊ equality က value အတိုင်းပဲ ဖြစ်ပြီးသား)။ Seed self-emit
+peak က အခု 2.74 GiB ပဲ။ Parser line တစ်ခုလည်း ပြောင်းတယ် —
+`bootstrap/b1/parser.zp` ထဲက တစ်ခုတည်းသော
+`return if … then … else …` ကို if/return ပြောင်းတယ်၊ Python seed
+compiler က if-expression ကို lower မလုပ်နိုင်လို့ seed1 က parser ကို
+compile လုပ်ရတော့မှာမို့ပါ။
 
 ## ကြေညာထားတဲ့ divergence တွေ
 
-- LSP: အပေါ်က capability trim၊ diagnostics က seed syntax/style
-  ပဲ (type diagnostic မပါ)၊ publishDiagnostics မှာ document
+- LSP: အပေါ်က capability trim၊ diagnostics က b1 parser + b2
+  typecheck + style၊ publishDiagnostics မှာ document
   version 0 ကို absent လို့ သဘောထားတယ်၊ symbol က top-level
-  declaration ပဲ (nested
-  children မပါ)။
-- `bootstrap ast` statement shape နဲ့ `typed-ir` node တွေက
-  canonical B0/Rust-reference artifact မဟုတ်ပါ။
-- `driver check` က syntax-only၊ build/run/test artifact မှာ
-  typed-IR artifact မပါ၊ envelope မှာ `scope: seed_frontend`
-  ပါတယ်။
+  declaration ပဲ (nested children မပါ၊ line-classified ပဲ၊
+  AST-derived မဟုတ်)။
+- `bootstrap typed-ir` က b2 candidate schema 4 artifact ပါ၊
+  reference-only schema 1 inference မဟုတ်ပါ၊ `bootstrap ast` က
+  b1 parser artifact (canonical shape) ပါ။
+- `driver run/test` က driver pipeline (lower + owned VM) နဲ့
+  execute လုပ်တယ်၊ တခြား file import လုပ်တဲ့ source ကို resolve
+  မလုပ်ဘူး — reference driver command နဲ့ boundary တူတူပဲ။
 - `conformance`: Rust မှာ မရှိတဲ့ `process_run` capture cap နဲ့
   per-case deadline (`ZEPA_PROCESS_TIMEOUT_MS`, default 120 s)
   ပါတယ်။
@@ -113,9 +134,12 @@ seed-frontend scope ဖြစ်ပြီး label တပ်ထားဆဲပ�
 ## သက်သေ
 
 Gate `scripts/bootstrap/verify_b4_seed_tooling.sh` (black-box,
-seed binary ကို subject အဖြစ်)၊ batch3/4 project/registry gate
-တွေနဲ့ seed fixpoint — ရလဒ်ကို batch README မှာ မှတ်ထားတယ်။
-Windows branch တွေ (binary-mode stdio, `.exe` candidate) ကို
-local မစမ်းရသေးပါ — current master ပေါ် apply-check ပြီးရင် CI
-Linux+Windows, push တစ်ခု၊ gate တွေကို fixpoint gate ဘေးမှာ
-wire လုပ်ရမယ်။
+seed binary ကို subject အဖြစ်၊ rewire နောက် seed2 မှာ 83/83 —
+native AST/typed-IR shape, driver typed-IR+bytecode artifact,
+driver check/build type-error reject, LSP type diagnostic အပါ)၊
+seed fixpoint (seed2.c == seed3.c byte-identical, 395,226 line)။
+Windows branch တွေ (binary-mode stdio, `.exe` candidate, seed C
+ကြီးလာတာကို MSVC/MinGW link) ကို local မစမ်းရသေးပါ — current
+master ပေါ် apply-check ပြီးရင် CI Linux+Windows, push တစ်ခု၊
+gate တွေကို fixpoint gate ဘေးမှာ wire လုပ်ရမယ်။
+`self_hosted` က `false` ပဲ။

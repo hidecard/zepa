@@ -17,46 +17,53 @@
 #   explain route <path> [dir] [--json]
 #   lsp            (stdio JSON-RPC; see tool_lsp_serve below)
 #
-# Why not import bootstrap/b4/compiler_driver.zp / b1 parser / b2
-# typecheck into the seed subject? They compile through the seed
-# frontend slice, but they are written for the Rust host value
-# model, where none / false / 0 are distinct. The owned C runtime
-# used bare longs (false/none/0 shared 0), so the native-compiled
-# parser misdiagnosed trivial source ("inconsistent dedent at
-# line 1" for `say 1`) and json() rendered false/none as 0.
-# Tagged values have since landed in the owned runtime
-# (c_backend.zp) and the native-compiled parser/typecheck/driver
-# match the seed VM semantically on the tagged-values gate
-# harness; rewiring this surface to them is separate work, so
-# driver/bootstrap artifacts here are still produced by the seed
-# frontend slice and labelled seed scope;
-# tokens use the owned b1 lexer (manual JSON strings, byte-exact
-# schema), diagnostics use seed_diagnose_source.
+# Native cores rewired (2027-01-01, on master 5c10f01): this
+# module imports bootstrap/b4/compiler_driver.zp, which pulls the
+# b1 parser, b2 typecheck/typed-IR, b3 lower/VM and the driver
+# itself into the seed subject. That was impossible before tagged
+# values landed in the owned C runtime (bare longs conflated
+# none/false/0 and the native-compiled parser misdiagnosed
+# trivial source); with tagged values the native-compiled cores
+# match the seed VM semantically (tagged-values gate harness), so
+# bootstrap ast/typed-ir/diagnostics and driver check/build/run/
+# test now run the same owned cores the reference CLI delegates
+# to, and LSP diagnostics carry parser + typecheck items. No
+# seed_frontend scope label remains on those surfaces.
 #
-# Declared divergences from Rust, never silent:
-# - bootstrap ast: statement-level seed AST (kind/scope labelled),
-#   not the canonical B0 AST node shapes.
-# - bootstrap typed-ir: candidate schema_version 4 seed nodes,
-#   not the Rust reference-only schema_version 1 inference.
-# - driver check: seed frontend syntax check, not parse+typecheck;
-#   artifacts carry bytecode bytes only (no typed_ir artifact).
-#   Envelope shape, status and exit codes mirror Rust.
+# Declared divergences from the reference CLI, never silent:
+# - bootstrap typed-ir: b2 candidate schema_version 4 artifact
+#   (candidate_only true, coverage owned_ast_with_checker_
+#   inferred_types, type diagnostics inside the artifact, exit 0
+#   unless parsing fails), not the reference-only schema_version
+#   1 inference. bootstrap ast is the b1 parser artifact
+#   (schema_version 1, canonical statement shapes).
+# - driver check/build/run/test: exact driver_command envelope
+#   (typed_ir + bytecode artifacts, native_independent false, no
+#   scope field); status != ok also prints ZEPA-DRIVER-004 to
+#   stderr with exit 1, mirroring the reference runner. Guest
+#   execution is the driver pipeline (lower + owned VM), so a
+#   source importing other files is not resolved here either --
+#   same boundary as the reference driver command.
 # - lsp: lifecycle/framing/incremental sync from lsp_core.zp plus
-#   diagnostic/formatting/documentSymbol/workspaceSymbol providers
-#   here; completion/hover/definition/rename/codeAction/
-#   signatureHelp/references/documentHighlight/prepareRename are
-#   NOT advertised and answer -32601. Capabilities are trimmed to
-#   what is implemented, unlike the Rust server's full set.
+#   diagnostic (b1 parser + b2 typecheck + style)/formatting/
+#   documentSymbol/workspaceSymbol providers here; completion/
+#   hover/definition/rename/codeAction/signatureHelp/references/
+#   documentHighlight/prepareRename are NOT advertised and answer
+#   -32601. Capabilities are trimmed to what is implemented,
+#   unlike the reference server's full set. Symbols stay
+#   top-level declarations only (no nested children).
 # - conformance: process_run capture caps (1 MiB/stream in the
 #   owned runtime) and a per-case deadline (ZEPA_PROCESS_TIMEOUT_MS
-#   or 600s) where Rust has neither; output normalization and
-#   policy decisions mirror Rust exactly.
+#   or 600s) where the reference has neither; output normalization
+#   and policy decisions mirror it exactly.
 # - explain route: routes() runs on the seed VM slice; a routes
 #   module outside the slice fails closed with the seed error.
-# self_hosted stays false; dev/web/db land in batch 6 (seed_web.zp
-# + seed_db.zp, http_* primitives, VM web_serve).
+# self_hosted stays false; the shipped binary is still the
+# reference build until the flip, and driver_status still reports
+# the candidate boundary (delegation_ready false).
 
 import "bootstrap/b1/lexer.zp"
+import "bootstrap/b4/compiler_driver.zp"
 import "bootstrap/b4/lsp_core.zp"
 
 export fn tool_result(lines, exit_code):
@@ -246,59 +253,55 @@ export fn tool_bootstrap_tokens(path):
             return tool_error("Zepa bootstrap token error: ", message)
     return tool_result([artifact], 0)
 
+export fn tool_native_diag_error(prefix, diagnostics):
+    # First native diagnostic as "<prefix><message>[ at L:C]".
+    let message = "native frontend rejected the source"
+    if len(diagnostics) > 0:
+        message = diagnostics[0]["message"]
+        if diagnostics[0]["line"] != none:
+            message = message + " at " + str(diagnostics[0]["line"])
+            if diagnostics[0]["column"] != none:
+                message = message + ":" + str(diagnostics[0]["column"])
+    return tool_error(prefix, message)
+
 export fn tool_bootstrap_diagnostics(path):
-    # Rust diagnostics_json never fails: read/parse problems become
-    # a diagnostic item and the exit code stays 0.
+    # Reference diagnostics_json never fails: read/parse problems
+    # become a diagnostic item and the exit code stays 0. Parse
+    # diagnostics are the b1 parser's own artifact, unchanged.
     let read = tool_read_source(path, "bootstrap source read")
-    let items = []
     if not read["ok"]:
-        items = tool_diagnostics_json_items([{"code": "ZEPA-LEX-001", "column": 0, "line": 0, "message": read["error"]}], path)
-    else:
-        let diagnostics = seed_diagnose_source(read["text"])
-        if len(diagnostics) > 0:
-            items = tool_diagnostics_json_items([diagnostics[0]], path)
-    let artifact = reg_jobj([["diagnostics", reg_jarr(items)], ["kind", reg_jstr("zepa.diagnostics")], ["schema_version", reg_jnum("1")], ["source_name", reg_jstr(path)]])
+        let items = tool_diagnostics_json_items([{"code": "ZEPA-LEX-001", "column": 0, "line": 0, "message": read["error"]}], path)
+        let artifact = reg_jobj([["diagnostics", reg_jarr(items)], ["kind", reg_jstr("zepa.diagnostics")], ["schema_version", reg_jnum("1")], ["source_name", reg_jstr(path)]])
+        return tool_result([reg_json_compact(artifact)], 0)
+    let parsed = from_json(parse_general(read["text"], path))
+    if parsed["kind"] == "zepa.diagnostics":
+        return tool_result([json(parsed)], 0)
+    let artifact = reg_jobj([["diagnostics", reg_jarr([])], ["kind", reg_jstr("zepa.diagnostics")], ["schema_version", reg_jnum("1")], ["source_name", reg_jstr(path)]])
     return tool_result([reg_json_compact(artifact)], 0)
 
 export fn tool_bootstrap_ast(path):
+    # b1 parser artifact verbatim: {ast:{statements}, kind:
+    # zepa.ast, schema_version:1, source_name} with canonical
+    # statement/expression node shapes and spans.
     let read = tool_read_source(path, "bootstrap source read")
     if not read["ok"]:
         return tool_error("Zepa bootstrap AST error: ", read["error"])
-    let diagnostics = seed_diagnose_source(read["text"])
-    if len(diagnostics) > 0:
-        return tool_error("Zepa bootstrap AST error: ", diagnostics[0]["message"] + " at " + str(diagnostics[0]["line"]) + ":" + str(diagnostics[0]["column"]))
-    let statements = []
-    for statement in tool_top_level_statements(read["text"]):
-        let kind = statement["kind"]
-        if kind == "":
-            kind = "expression"
-        let fields = [["kind", reg_jstr(kind)], ["span", reg_jobj([["column", reg_jnum(str(statement["column"]))], ["length", reg_jnum(str(statement["length"]))], ["line", reg_jnum(str(statement["line"]))]])]]
-        if statement["name"] != "":
-            fields = append(fields, ["name", reg_jstr(statement["name"])])
-        if statement["kind"] == "declaration" or statement["kind"] == "function" or statement["kind"] == "class":
-            fields = append(fields, ["exported", reg_jbool(statement["exported"])])
-        statements = append(statements, reg_jobj(fields))
-    let artifact = reg_jobj([["ast", reg_jobj([["statements", reg_jarr(statements)]])], ["kind", reg_jstr("zepa.ast")], ["schema_version", reg_jnum("1")], ["scope", reg_jstr("seed_frontend")], ["source_name", reg_jstr(path)]])
-    return tool_result([reg_json_compact(artifact)], 0)
+    let parsed = from_json(parse_general(read["text"], path))
+    if parsed["kind"] != "zepa.ast":
+        return tool_native_diag_error("Zepa bootstrap AST error: ", parsed["diagnostics"])
+    return tool_result([json(parsed)], 0)
 
 export fn tool_bootstrap_typed_ir(path):
+    # b2 typed-IR artifact verbatim (candidate schema_version 4,
+    # candidate_only true). A parse rejection is an error like
+    # the reference; type diagnostics ride inside the artifact.
     let read = tool_read_source(path, "bootstrap source read")
     if not read["ok"]:
         return tool_error("Zepa bootstrap typed IR error: ", read["error"])
-    let diagnostics = seed_diagnose_source(read["text"])
-    if len(diagnostics) > 0:
-        return tool_error("Zepa bootstrap typed IR error: ", diagnostics[0]["message"] + " at " + str(diagnostics[0]["line"]) + ":" + str(diagnostics[0]["column"]))
-    let nodes = []
-    for statement in tool_top_level_statements(read["text"]):
-        if statement["kind"] != "":
-            let inferred = "unknown"
-            if statement["kind"] == "declaration":
-                let eq = proj_index_of(statement["text"], "=")
-                if eq >= 0:
-                    inferred = proj_literal_type(substring(statement["text"], eq + 1, len(statement["text"])))
-            nodes = append(nodes, reg_jobj([["inferred_type", reg_jstr(inferred)], ["kind", reg_jstr(statement["kind"])], ["name", reg_jstr(statement["name"])], ["span", reg_jobj([["column", reg_jnum(str(statement["column"]))], ["length", reg_jnum(str(statement["length"]))], ["line", reg_jnum(str(statement["line"]))]])]]))
-    let artifact = reg_jobj([["candidate_only", reg_jbool(true)], ["coverage", reg_jstr("seed_frontend_statements")], ["diagnostics", reg_jarr([])], ["ir", reg_jobj([["nodes", reg_jarr(nodes)]])], ["kind", reg_jstr("zepa.typed_ir")], ["schema_version", reg_jnum("4")], ["scope", reg_jstr("seed_frontend")], ["source_name", reg_jstr(path)]])
-    return tool_result([reg_json_compact(artifact)], 0)
+    let emitted = from_json(emit_inferred_program_typed_ir(read["text"], path))
+    if emitted["coverage"] == "parser_ast_rejected":
+        return tool_native_diag_error("Zepa bootstrap typed IR error: ", emitted["diagnostics"])
+    return tool_result([json(emitted)], 0)
 
 export fn tool_bootstrap_command(args):
     if len(args) == 2 and args[1] == "status":
@@ -317,8 +320,9 @@ export fn tool_bootstrap_command(args):
     return tool_result(["Zepa bootstrap usage error: expected status, tokens, ast, typed-ir, or diagnostics"], 2)
 
 # ---- driver ----------------------------------------------------------
-# Envelope mirrors compiler_driver.zp driver_result via the Rust
-# run_driver_command: JSON on stdout, status != ok also raises, so
+# compiler_driver.zp driver_command runs native-compiled in this
+# seed (the reference CLI runs the same module on its evaluator):
+# JSON envelope on stdout, status != ok also raises there, so
 # ZEPA-DRIVER-004 goes to stderr and the exit code is 1.
 
 export fn tool_driver_status():
@@ -328,28 +332,6 @@ export fn tool_driver_status():
         seed_value = reg_jstr(replace(seed, "\\", "/"))
     let artifact = reg_jobj([["contract_id", reg_jstr("ZEPA-COMPILER-DRIVER")], ["contract_schema_version", reg_jnum("1")], ["contract_status", reg_jstr("candidate")], ["delegation_ready", reg_jbool(false)], ["driver_source", reg_jstr("bootstrap/b4/compiler_driver.zp")], ["full_language_owner", reg_jstr("native Rust implementation")], ["seed", seed_value], ["seed_required", reg_jbool(true)], ["self_hosted", reg_jbool(false)], ["status", reg_jstr("candidate_driver_boundary")], ["supported_commands", reg_jarr([reg_jstr("check"), reg_jstr("build"), reg_jstr("run"), reg_jstr("test")])]])
     return tool_result([reg_json_compact(artifact)], 0)
-
-export fn tool_driver_envelope(command, source_name, status, diagnostics, artifacts, execution_error, output):
-    let error_value = reg_jnull()
-    if execution_error != none:
-        error_value = reg_jstr(execution_error)
-    let output_items = []
-    for value in output:
-        output_items = append(output_items, reg_jstr(vm_to_text(value)))
-    let fields = [["artifacts", reg_jarr(artifacts)], ["command", reg_jstr(command)], ["diagnostics", reg_jarr(diagnostics)], ["execution", reg_jobj([["error", error_value], ["output", reg_jarr(output_items)]])], ["native_independent", reg_jbool(false)], ["schema_version", reg_jnum("1")], ["scope", reg_jstr("seed_frontend")], ["source_name", reg_jstr(source_name)], ["status", reg_jstr(status)]]
-    if command == "test" and status == "ok":
-        fields = append(fields, ["passed", reg_jnum("1")])
-        fields = append(fields, ["tests", reg_jnum("1")])
-    return reg_json_compact(reg_jobj(fields))
-
-export fn tool_driver_bytecode_artifact(source):
-    let resolved = runner_resolve_imports(source, [])
-    if resolved["error"] != none:
-        return {"bytes": "", "error": resolved["error"], "ok": false}
-    let checked = seed_compile_program_checked(resolved["source"])
-    if not checked["ok"]:
-        return {"bytes": "", "error": "syntax_error:" + str(checked["diagnostics"][0]["line"]) + ":" + checked["diagnostics"][0]["message"], "ok": false}
-    return {"bytes": json(checked["program"]), "error": none, "ok": true}
 
 export fn tool_driver_command(args):
     if len(args) == 2 and args[1] == "status":
@@ -361,28 +343,14 @@ export fn tool_driver_command(args):
         if not read["ok"]:
             return tool_result(["ZEPA-DRIVER-003: " + read["error"]], 1)
         let source_name = replace(path, "\\", "/")
-        let diagnostics = seed_diagnose_source(read["text"])
-        if len(diagnostics) > 0:
-            let items = tool_diagnostics_json_items(diagnostics, source_name)
-            let envelope = tool_driver_envelope(command, source_name, "error", items, [], "parse_error", [])
-            return tool_result([envelope, "ZEPA-DRIVER-004: driver command failed"], 1)
-        if command == "check":
-            return tool_result([tool_driver_envelope(command, source_name, "ok", [], [], none, [])], 0)
-        let bytecode = tool_driver_bytecode_artifact(read["text"])
-        if not bytecode["ok"]:
-            let envelope = tool_driver_envelope(command, source_name, "error", [], [], bytecode["error"], [])
-            return tool_result([envelope, "ZEPA-DRIVER-004: driver command failed"], 1)
-        let artifacts = [reg_jobj([["bytes", reg_jstr(bytecode["bytes"])], ["kind", reg_jstr("bytecode")]])]
-        if command == "build":
-            return tool_result([tool_driver_envelope(command, source_name, "ok", [], artifacts, none, [])], 0)
-        let result = runner_run_file(path)
-        if result["exit_code"] != 0:
-            let detail = result["error"]
-            if detail == none:
-                detail = "exit:" + str(result["exit_code"])
-            let envelope = tool_driver_envelope(command, source_name, "error", [], artifacts, detail, result["output"])
-            return tool_result([envelope, "ZEPA-DRIVER-004: driver command failed"], 1)
-        return tool_result([tool_driver_envelope(command, source_name, "ok", [], artifacts, none, result["output"])], 0)
+        # The owned compiler driver itself, native-compiled in
+        # this seed: parse + typecheck + typed-IR promotion +
+        # lowering + VM execution, exact envelope the reference
+        # CLI prints for the same command.
+        let result = driver_command(command, read["text"], source_name)
+        if result["status"] != "ok":
+            return tool_result([json(result), "ZEPA-DRIVER-004: driver command failed"], 1)
+        return tool_result([json(result)], 0)
     let requested = "<missing-command>"
     if len(args) > 1:
         requested = join(seed_tail(args, 1, []), " ")
@@ -613,7 +581,10 @@ export fn tool_load_web_routes(dir):
     let routes_read = tool_read_source(routes_path, "Web routes source read")
     if not routes_read["ok"]:
         return {"error": routes_read["error"], "info": "", "ok": false, "routes": [], "routes_path": ""}
-    let diagnostics = seed_diagnose_source(routes_read["text"])
+    let routes_parsed = from_json(parse_general(routes_read["text"], routes_path))
+    let diagnostics = []
+    if routes_parsed["kind"] == "zepa.diagnostics":
+        diagnostics = routes_parsed["diagnostics"]
     if len(diagnostics) > 0:
         return {"error": routes_path + ": syntax error: " + diagnostics[0]["message"], "info": "", "ok": false, "routes": [], "routes_path": ""}
     if not contains(routes_read["text"], "fn routes("):
@@ -744,16 +715,32 @@ export fn tool_lsp_line_text(text, line_index):
         return substring(line, 0, len(line) - 1)
     return line
 
+export fn tool_lsp_native_diagnostics(text):
+    # b1 parser diagnostics, or b2 typecheck diagnostics when the
+    # source parses. Items carry code/message/help and line/column
+    # (either may be none); type items also carry kind TypeError.
+    let parsed = from_json(parse_general(text, "<lsp>"))
+    if parsed["kind"] == "zepa.diagnostics":
+        return parsed["diagnostics"]
+    let emitted = from_json(emit_inferred_program_typed_ir(text, "<lsp>"))
+    return emitted["diagnostics"]
+
 export fn tool_lsp_diagnostic_items(text, encoding):
     let items = []
     if text == "":
         return items
-    for diag in seed_diagnose_source(text):
-        let line_index = diag["line"] - 1
+    for diag in tool_lsp_native_diagnostics(text):
+        let diag_line = diag["line"]
+        if diag_line == none:
+            diag_line = 1
+        let diag_column = diag["column"]
+        if diag_column == none:
+            diag_column = 1
+        let line_index = diag_line - 1
         if line_index < 0:
             line_index = 0
         let line_text = tool_lsp_line_text(text, line_index)
-        let start_char = diag["column"] - 1
+        let start_char = diag_column - 1
         if start_char < 0:
             start_char = 0
         if start_char > len(line_text):
@@ -762,7 +749,13 @@ export fn tool_lsp_diagnostic_items(text, encoding):
         let end = tool_lsp_encoded_column(line_text, start_char + 1, encoding)
         if end <= start:
             end = start + 1
-        items = append(items, {"code": diag["code"], "data": {"code": diag["code"], "fixIds": [], "help": "check the surrounding syntax and delimiters", "kind": "SyntaxError", "notes": [], "severity": "error"}, "message": diag["message"], "range": {"end": {"character": end, "line": line_index}, "start": {"character": start, "line": line_index}}, "severity": 1, "source": "zepa"})
+        let kind = "SyntaxError"
+        if contains(json(diag), "\"kind\":"):
+            kind = diag["kind"]
+        let help = "check the surrounding syntax and delimiters"
+        if contains(json(diag), "\"help\":"):
+            help = diag["help"]
+        items = append(items, {"code": diag["code"], "data": {"code": diag["code"], "fixIds": [], "help": help, "kind": kind, "notes": [], "severity": "error"}, "message": diag["message"], "range": {"end": {"character": end, "line": line_index}, "start": {"character": start, "line": line_index}}, "severity": 1, "source": "zepa"})
     for issue in runner_lint_source(text):
         let line_index = issue["line"] - 1
         let line_text = tool_lsp_line_text(text, line_index)

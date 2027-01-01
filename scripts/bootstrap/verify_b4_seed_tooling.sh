@@ -7,10 +7,14 @@
 # Drives a seed binary (ZEPA_BIN, else $1) as a black box;
 # expectations mirror the Rust reference CLI (cli.rs/bootstrap.rs/
 # lsp.rs/project.rs run_conformance) at the audited base, with the
-# declared seed-scope divergences pinned where they exist
-# (bootstrap ast/typed-ir scope, driver artifacts, LSP capability
-# trim). Not CI-wired yet (ci.yml is Browser-direct); wire next to
-# the fixpoint + seed2 repo gates when landed, Linux+Windows.
+# declared divergences pinned where they exist (bootstrap typed-ir
+# candidate schema 4, LSP capability trim/symbols). Bootstrap
+# ast/typed-ir/diagnostics and driver check/build/run/test run the
+# native b1 parser / b2 typecheck / compiler_driver cores inside
+# the seed (no seed_frontend scope label); LSP diagnostics carry
+# parser + typecheck items. Not CI-wired yet (ci.yml is
+# Browser-direct); wire next to the fixpoint + seed2 repo gates
+# when landed, Linux+Windows.
 set -euo pipefail
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 ZEPA_BIN="${ZEPA_BIN:-${1:-}}"
@@ -127,9 +131,13 @@ with tempfile.TemporaryDirectory() as tmp:
                                       str(source)], 0)
     ast = json.loads(out)
     names = [s.get("name") for s in ast["ast"]["statements"]]
-    check("bootstrap ast seed scope",
-          ast["kind"] == "zepa.ast" and ast["scope"] == "seed_frontend"
-          and "answer" in names and "greet" in names, out[:300])
+    check("bootstrap ast native parser",
+          ast["kind"] == "zepa.ast" and "scope" not in ast
+          and ast["schema_version"] == 1
+          and "answer" in names and "greet" in names
+          and ast["ast"]["statements"][0]["value"]["value"] == 42
+          and ast["ast"]["statements"][1]["kind"] == "function",
+          out[:300])
     syntax_bad = root / "syntax_bad.zp"
     syntax_bad.write_text("fn broken(:\n")
     expect("bootstrap ast syntax error",
@@ -142,9 +150,23 @@ with tempfile.TemporaryDirectory() as tmp:
           typed["kind"] == "zepa.typed_ir"
           and typed["schema_version"] == 4
           and typed["candidate_only"] is True
-          and any(n["name"] == "answer"
+          and typed["coverage"]
+          == "owned_ast_with_checker_inferred_types"
+          and typed["diagnostics"] == [] and "scope" not in typed
+          and any(n.get("name") == "answer"
                   and n["inferred_type"] == "number"
                   for n in typed["ir"]["nodes"]), out[:300])
+    type_bad = root / "type_bad.zp"
+    type_bad.write_text('let x: number = "text"\nsay x\n')
+    out, _ = expect("bootstrap typed-ir type diagnostic",
+                    ["bootstrap", "typed-ir", str(type_bad)], 0)
+    typed_bad = json.loads(out)
+    check("bootstrap typed-ir carries type diagnostic",
+          typed_bad["diagnostics"]
+          and typed_bad["diagnostics"][0]["code"] == "ZEPA-TYPE-001",
+          out[:300])
+    expect("bootstrap ast type error still parses",
+           ["bootstrap", "ast", str(type_bad)], 0, '"zepa.ast"')
     out, _ = expect("bootstrap diagnostics valid",
                     ["bootstrap", "diagnostics", str(source)], 0)
     check("bootstrap diagnostics empty",
@@ -153,8 +175,11 @@ with tempfile.TemporaryDirectory() as tmp:
     broken.write_text("fn broken(:\n")
     out, _ = expect("bootstrap diagnostics invalid",
                     ["bootstrap", "diagnostics", str(broken)], 0)
+    diag_items = json.loads(out)["diagnostics"]
     check("bootstrap diagnostics item",
-          len(json.loads(out)["diagnostics"]) == 1, out)
+          len(diag_items) == 1
+          and diag_items[0]["code"] == "ZEPA-SYNTAX-001"
+          and "expected" in diag_items[0]["message"], out)
     out, _ = expect("bootstrap diagnostics missing file",
                     ["bootstrap", "diagnostics",
                      str(root / "nope.zp")], 0)
@@ -183,7 +208,17 @@ with tempfile.TemporaryDirectory() as tmp:
           envelope["command"] == "check"
           and envelope["status"] == "ok"
           and envelope["native_independent"] is False
-          and envelope["scope"] == "seed_frontend", out[:300])
+          and "scope" not in envelope
+          and [a["kind"] for a in envelope["artifacts"]]
+          == ["typed_ir"], out[:300])
+    out, err = expect("driver check type error",
+                      ["driver", "check", str(type_bad)], 1,
+                      "ZEPA-DRIVER-004")
+    check("driver check type diagnostic",
+          json.loads(out)["status"] == "error"
+          and "ZEPA-TYPE-001" in out, out[:300])
+    expect("driver build type error",
+           ["driver", "build", str(type_bad)], 1, "ZEPA-DRIVER-004")
     out, err = expect("driver check error",
                       ["driver", "check", str(broken)], 1,
                       "ZEPA-DRIVER-004")
@@ -193,10 +228,12 @@ with tempfile.TemporaryDirectory() as tmp:
     out, _ = expect("driver build", ["driver", "build",
                                      str(source)], 0)
     envelope = json.loads(out)
-    check("driver build bytecode artifact",
+    check("driver build artifacts",
           envelope["status"] == "ok"
-          and envelope["artifacts"][0]["kind"] == "bytecode"
-          and len(envelope["artifacts"][0]["bytes"]) > 10, out[:200])
+          and [a["kind"] for a in envelope["artifacts"]]
+          == ["typed_ir", "bytecode"]
+          and all(len(a["bytes"]) > 10
+                  for a in envelope["artifacts"]), out[:200])
     hello = root / "hello.zp"
     hello.write_text('say "hello driver"\n')
     out, _ = expect("driver run", ["driver", "run", str(hello)], 0)
@@ -399,6 +436,31 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, out, err = run_lsp("")
     check("lsp clean eof rc0", rc == 0, f"rc={rc}")
     expect("lsp extra arg", ["lsp", "x"], 2)
+
+    type_session = "".join([
+        frame({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+               "params": {"capabilities": {}}}),
+        frame({"jsonrpc": "2.0", "method": "initialized",
+               "params": {}}),
+        frame({"jsonrpc": "2.0", "method": "textDocument/didOpen",
+               "params": {"textDocument": {
+                   "uri": "file:///type.zp", "version": 1,
+                   "text": 'let x: number = "text"\nsay x\n'}}}),
+        frame({"jsonrpc": "2.0", "id": 2, "method": "shutdown"}),
+        frame({"jsonrpc": "2.0", "method": "exit"}),
+    ])
+    rc, out, err = run_lsp(type_session)
+    type_messages = parse_frames(out)
+    type_published = [m for m in type_messages
+                      if m.get("method")
+                      == "textDocument/publishDiagnostics"]
+    check("lsp type diagnostics native",
+          rc == 0 and len(type_published) == 1
+          and any(d["code"] == "ZEPA-TYPE-001"
+                  and d["data"]["kind"] == "TypeError"
+                  for d in type_published[0]["params"]
+                  ["diagnostics"]),
+          json.dumps(type_published)[:300])
 
     # ---- primitives through the guest VM ------------------------------
     guest = root / "guest.zp"

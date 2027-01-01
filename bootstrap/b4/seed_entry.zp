@@ -659,8 +659,8 @@ export fn seed_doctor_command(args):
     if parsed["error"] != none:
         return seed_result(["error: " + parsed["error"], seed_usage()], 2)
     if parsed["json"]:
-        return seed_result(["{\"ok\":true,\"schema\":\"zepa.doctor\",\"schema_version\":1,\"scope\":\"seed_frontend\",\"runtime\":\"" + seed_version() + "\",\"self_hosted\":false,\"checks\":[{\"name\":\"runtime\",\"status\":\"ok\",\"detail\":\"" + seed_version() + "\"},{\"name\":\"scope\",\"status\":\"warn\",\"detail\":\"seed frontend+project+registry+tooling+web+db (local index/file sources; registry HTTP(S) fails closed; lsp providers diagnostic/formatting/symbols only; dev/web/db on seed VM + http_*/db_* primitives)\"}]}"], 0)
-    return seed_result([seed_version(), "scope: seed_frontend+project+registry+tooling+web+db (local index/file sources; registry HTTP(S) fails closed; lsp providers diagnostic/formatting/symbols only; dev/web/db on seed VM + http_*/db_* primitives)", "self_hosted: false"], 0)
+        return seed_result(["{\"ok\":true,\"schema\":\"zepa.doctor\",\"schema_version\":1,\"scope\":\"seed_frontend\",\"runtime\":\"" + seed_version() + "\",\"self_hosted\":false,\"checks\":[{\"name\":\"runtime\",\"status\":\"ok\",\"detail\":\"" + seed_version() + "\"},{\"name\":\"scope\",\"status\":\"warn\",\"detail\":\"seed frontend+project+registry+tooling+web+db (local index/file sources; registry HTTP(S) fails closed; bootstrap/driver on native parser/typecheck/driver cores; lsp providers diagnostic(parser+typecheck)/formatting/symbols only; dev/web/db on seed VM + http_*/db_* primitives)\"}]}"], 0)
+    return seed_result([seed_version(), "scope: seed_frontend+project+registry+tooling+web+db (local index/file sources; registry HTTP(S) fails closed; bootstrap/driver on native parser/typecheck/driver cores; lsp providers diagnostic(parser+typecheck)/formatting/symbols only; dev/web/db on seed VM + http_*/db_* primitives)", "self_hosted: false"], 0)
 
 export fn seed_dispatch(args):
     if len(args) == 0:

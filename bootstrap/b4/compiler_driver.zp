@@ -62,6 +62,13 @@ export fn driver_typecheck_source(source, source_name):
     let emitted = from_json(emit_inferred_program_typed_ir(normalized, source_name))
     if emitted["kind"] != "zepa.typed_ir":
         return {"diagnostics": [emitted], "kind": "zepa.typecheck_result", "status": "error", "source_name": source_name}
+    # Type diagnostics ride inside the typed-IR artifact; a check
+    # that ignores them is syntax-only. Fail closed with the same
+    # diagnostics wrapper driver_promote_typed_ir uses, so driver
+    # check and driver build agree on ill-typed source.
+    if len(emitted["diagnostics"]) > 0:
+        let diagnostic = {"diagnostics": emitted["diagnostics"], "kind": "zepa.diagnostics", "schema_version": 1, "source_name": source_name}
+        return {"diagnostics": [diagnostic], "kind": "zepa.typecheck_result", "status": "error", "source_name": source_name, "typed_ir": emitted}
     return {"diagnostics": [], "kind": "zepa.typecheck_result", "status": "ok", "source_name": source_name, "typed_ir": emitted}
 
 export fn driver_normalize_module_name(source_name):
