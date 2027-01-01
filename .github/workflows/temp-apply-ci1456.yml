@@ -11,28 +11,16 @@ jobs:
         with:
           ref: master
           fetch-depth: 0
-      - name: Apply patch and push to master
+      - name: Diagnose rejects
         run: |
-          set -euo pipefail
-          test -f ci1456-windows-cc-timeout-vm-usage.patch
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          set -uo pipefail
           git apply --stat ci1456-windows-cc-timeout-vm-usage.patch
-          if ! git apply --3way ci1456-windows-cc-timeout-vm-usage.patch; then
-            echo "3way conflicts:"
-            git status --short
-            git diff --name-only --diff-filter=U
-            for f in $(git diff --name-only --diff-filter=U); do echo "=== $f"; grep -n -C 25 '<<<<<<<' "$f" || true; done
-            exit 1
-          fi
-          rm ci1456-windows-cc-timeout-vm-usage.patch .github/workflows/temp-apply-ci1456.yml
-          git add -A
-          git status --short
-          git diff --cached --stat
-          git diff --cached -- . ':(exclude)ci1456-windows-cc-timeout-vm-usage.patch' ':(exclude).github/workflows/temp-apply-ci1456.yml' > /tmp/applied.diff
-          cat /tmp/applied.diff
-          grep -q '600000' /tmp/applied.diff
-          grep -qi 'usage' /tmp/applied.diff
-          test -z "$(git diff --cached --name-only --diff-filter=U)"
-          git commit -m "ci: raise windows cc timeout to 600s and report vm usage [skip ci]"
-          git push origin HEAD:master
+          git apply --reject ci1456-windows-cc-timeout-vm-usage.patch || true
+          echo "=== status"; git status --short
+          echo "=== diff stat"; git diff --stat
+          for f in $(find . -name '*.rej' -print); do echo "=== REJ $f"; cat "$f"; done
+          echo "=== seed_entry context"
+          grep -n -C 6 -E '120000|600000|cc_timeout|cc_args|usage|process_run' bootstrap/b4/seed_entry.zp || true
+          echo "=== opcode coverage context"
+          grep -n -C 6 -E '120000|600000|cc_timeout|usage|seed_entry|process_run' scripts/bootstrap/verify_b4_vm_opcode_coverage.sh || true
+          exit 1
