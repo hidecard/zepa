@@ -1,0 +1,23 @@
+name: Temp predo jan2 apply
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+      - name: Apply patch, remove patch and this workflow, push
+        run: |
+          set -eux
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git apply --check --whitespace=nowarn zepa-predo-jan2.patch
+          git apply --whitespace=nowarn zepa-predo-jan2.patch
+          git rm zepa-predo-jan2.patch .github/workflows/temp-predo-jan2.yml
+          git add -A
+          git status --short
+          git commit -m "Apply zepa-predo-jan2.patch"
+          git push origin HEAD:master
