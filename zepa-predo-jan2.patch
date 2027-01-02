@@ -1,0 +1,1994 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index b9bf883..2e850e3 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,13 +6,16 @@ Zepa ၏ version အလိုက် ပြောင်းလဲမှုမျ
+ 
+ ## [Unreleased]
+ 
+-## [2.15.0] - 2027-01-01
++- Seed default parameter value များ: seed lowering (နှင့် Python bootstrap mirror) တွင် parameter spec ၏ name/annotation/default ကို parse လုပ်ပြီး၊ ချန်ထားသော trailing argument များအတွက် missing-argument sentinel bind လုပ်ကာ function prologue က default expression ဖြင့် အစားထိုးသည် (callee အတွင်း evaluate လုပ်သဖြင့် default က earlier parameter ကို ရည်ညွှန်းနိုင်သည်)။ Seed VM နှင့် C backend နှစ်ခုလုံးတွင် function/method/constructor/closure အတွက် arity သည် range (`min_argc`) ဖြစ်သည်။ Annotated parameter များလည်း seed binary တွင် မှန်ကန်စွာ bind ဖြစ်သည်။ `examples/default_parameters.zp` seed binary တွင် run နိုင်ပြီး parity row `run-greet` ဖျက်လိုက်ပြီ။
++- Seed VM နှင့် C backend နှစ်ခုလုံးတွင် `url_parse`/`config_dir`/`config_path` guest builtin များ (builtin manifest 86 → 89) — reference contract နှင့် error text များအတိုင်း (bounded absolute URL map၊ `port` က `some(n)`/`none`၊ platform config directory၊ single-file-name config path)။ `scripts/p3_smoke.zp` seed binary တွင် pass ဖြစ်ပြီး parity row `run-builtins` ဖျက်လိုက်ပြီ (declared divergence 32 ခု ကျန်သည်)။
++
++## [2.15.0] - 2027-01-02
+ 
+ ### Release အကျဉ်းချုပ်
+ - `http_serve`/`http_serve_options` ပါဝင်လာပြီ (handler-form, network capability, dev server — sequential, TLS မပါ); argon2id `password_hash`/`password_verify`/`password_needs_rehash` + `random_bytes` (crypto capability + `crypto` publish permission); `tcp_exchange`/`tcp_exchange_b64` + TCP connection handle များ; binary SCRAM crypto helper များ — `docs/RELEASE_2.15.0_MM.md` ကြည့်ပါ။
+ - Self-host batch 2–6 (project/registry/tooling/web-db seed ထဲတွင်, manifest 86, seed CLI surface gap 0 row) + tagged values (4-bit tag + 60-bit payload) + native parser/typecheck/driver rewire; local fixpoint seed2.c == seed3.c byte-identical။ Shipped CLI သည် Rust reference ပင်; `self_hosted=false` (flip audit: မရသေး)။
+ - Registry: **package 79 ခု live** (signing ကျန်, checksum-only; `web` 0.2.0)။
+-- B4 အထောက်အထား **partial (Linux+Windows, master `56d4ad1` တွင် CI #1459 green); macOS ကျန်သေး** — full 3-platform B4 မဟုတ်, full green မဟုတ်။ macOS arm64 release asset ကျန်သေးပြီး download လုပ်၍ မရသေးပါ; code signature/release manifest မရသေးပါ။
++- B4 အထောက်အထား **partial (Linux+Windows, tag `f38ffa2` တွင် CI #1466 green 22/22, 2027-01-02); macOS ကျန်သေး** — full 3-platform B4 မဟုတ်, full green မဟုတ်။ Linux+Windows archive များဖြင့်သာ ထုတ်ပြီး macOS arm64 release asset ကျန်သေးကာ download လုပ်၍ မရသေးပါ; code signature/release manifest မရသေးပါ။
+ - VS Code extension သည် version သီးခြား (Marketplace **v0.3.1** live); Zepa Studio WASM သည် v2.14.0 တွင် pin ဆက်ရှိ။
+ 
+ - Binary auth crypto helper များ `sha256_b64`/`hmac_sha256_b64`/`pbkdf2_hmac_sha256_b64` (dkLen 32 fixed, iterations 1..=1000000)/`xor_bytes_b64` + legacy-only `sha1_b64` (MySQL `mysql_native_password`; MongoDB SCRAM-SHA-1 မထောက်ပံ့ပါ, SCRAM-SHA-256 ပဲ တောင်းရပါမယ်), canonical base64 in/out, crypto-access capability, RFC 3174/4231/7914/7677 vector များ။ Crate အသစ် မပါပါ။ Driver တွေ မရသေးပါ: package + real-server CI + DB TLS လိုသေးပါတယ်။
+diff --git a/CHANGELOG_EN.md b/CHANGELOG_EN.md
+index bd39ae5..7e7cbd6 100644
+--- a/CHANGELOG_EN.md
++++ b/CHANGELOG_EN.md
+@@ -4,13 +4,16 @@
+ 
+ ## [Unreleased]
+ 
+-## [2.15.0] - 2027-01-01
++- Seed default parameter values: parameter specs parse name/annotation/default in seed lowering (and the Python bootstrap mirror), omitted trailing arguments bind a missing-argument sentinel that the function prologue replaces with the default expression (evaluated in the callee, so defaults may reference earlier parameters); arity is a range (`min_argc`) in the seed VM and both C backends for functions, methods, constructors, and closures. Annotated parameters also bind correctly on the seed binary now. `examples/default_parameters.zp` runs on the seed binary; parity row `run-greet` deleted.
++- Seed `url_parse`/`config_dir`/`config_path` guest builtins in the seed VM and both C backends (builtin manifest 86 → 89), mirroring the reference contract and error texts (bounded absolute URL map with `port` as `some(n)`/`none`; platform config directory; single-file-name config path). `scripts/p3_smoke.zp` passes on the seed binary; parity row `run-builtins` deleted (32 declared divergences remain).
++
++## [2.15.0] - 2027-01-02
+ 
+ ### Release summary
+ - `http_serve`/`http_serve_options` ship (handler-form, network capability, dev server — sequential, no TLS); argon2id `password_hash`/`password_verify`/`password_needs_rehash` + `random_bytes` (crypto capability + `crypto` publish permission); `tcp_exchange`/`tcp_exchange_b64` + TCP connection handles; binary SCRAM crypto helpers — see `docs/RELEASE_2.15.0_EN.md`.
+ - Self-host batches 2–6 (project/registry/tooling/web-db in seed, manifest 86, seed CLI surface gaps 0 rows) + tagged values (4-bit tag + 60-bit payload) + native parser/typecheck/driver rewire; local fixpoint seed2.c == seed3.c byte-identical. Shipped CLI remains the Rust reference; `self_hosted=false` (flip audit: not ready).
+ - Registry: **79 packages live** (signing pending, checksum-only; `web` 0.2.0).
+-- B4 evidence is **partial (Linux+Windows, CI #1459 green on master `56d4ad1`); macOS pending** — not full 3-platform B4, not full green. The macOS arm64 release asset is pending and not yet downloadable; no code signatures/release manifest yet.
++- B4 evidence is **partial (Linux+Windows, CI #1466 green 22/22 on tag `f38ffa2`, 2027-01-02); macOS pending** — not full 3-platform B4, not full green. Released with Linux+Windows archives only; the macOS arm64 release asset is pending and not yet downloadable; no code signatures/release manifest yet.
+ - VS Code extension versions separately (Marketplace **v0.3.1** live); Zepa Studio WASM remains pinned to v2.14.0.
+ 
+ - Binary auth crypto helpers `sha256_b64`/`hmac_sha256_b64`/`pbkdf2_hmac_sha256_b64` (dkLen fixed 32, iterations 1..=1000000)/`xor_bytes_b64` + legacy-only `sha1_b64` (MySQL `mysql_native_password`; MongoDB SCRAM-SHA-1 not supported, require SCRAM-SHA-256), canonical base64 in/out, crypto-access capability, RFC 3174/4231/7914/7677 vectors. Zero new crates. Drivers still not live: packages + real-server CI + DB TLS owed.
+diff --git a/CHANGELOG_MM.md b/CHANGELOG_MM.md
+index 8930449..41f6d9c 100644
+--- a/CHANGELOG_MM.md
++++ b/CHANGELOG_MM.md
+@@ -10,13 +10,16 @@
+ 
+ ## [Unreleased]
+ 
+-## [2.15.0] - 2027-01-01
++- Seed default parameter value များ: seed lowering (နှင့် Python bootstrap mirror) တွင် parameter spec ၏ name/annotation/default ကို parse လုပ်ပြီး၊ ချန်ထားသော trailing argument များအတွက် missing-argument sentinel bind လုပ်ကာ function prologue က default expression ဖြင့် အစားထိုးသည် (callee အတွင်း evaluate လုပ်သဖြင့် default က earlier parameter ကို ရည်ညွှန်းနိုင်သည်)။ Seed VM နှင့် C backend နှစ်ခုလုံးတွင် function/method/constructor/closure အတွက် arity သည် range (`min_argc`) ဖြစ်သည်။ Annotated parameter များလည်း seed binary တွင် မှန်ကန်စွာ bind ဖြစ်သည်။ `examples/default_parameters.zp` seed binary တွင် run နိုင်ပြီး parity row `run-greet` ဖျက်လိုက်ပြီ။
++- Seed VM နှင့် C backend နှစ်ခုလုံးတွင် `url_parse`/`config_dir`/`config_path` guest builtin များ (builtin manifest 86 → 89) — reference contract နှင့် error text များအတိုင်း (bounded absolute URL map၊ `port` က `some(n)`/`none`၊ platform config directory၊ single-file-name config path)။ `scripts/p3_smoke.zp` seed binary တွင် pass ဖြစ်ပြီး parity row `run-builtins` ဖျက်လိုက်ပြီ (declared divergence 32 ခု ကျန်သည်)။
++
++## [2.15.0] - 2027-01-02
+ 
+ ### Release အကျဉ်းချုပ်
+ - `http_serve`/`http_serve_options` ပါဝင်လာပြီ (handler-form, network capability, dev server — sequential, TLS မပါ); argon2id `password_hash`/`password_verify`/`password_needs_rehash` + `random_bytes` (crypto capability + `crypto` publish permission); `tcp_exchange`/`tcp_exchange_b64` + TCP connection handle များ; binary SCRAM crypto helper များ — `docs/RELEASE_2.15.0_MM.md` ကြည့်ပါ။
+ - Self-host batch 2–6 (project/registry/tooling/web-db seed ထဲတွင်, manifest 86, seed CLI surface gap 0 row) + tagged values (4-bit tag + 60-bit payload) + native parser/typecheck/driver rewire; local fixpoint seed2.c == seed3.c byte-identical။ Shipped CLI သည် Rust reference ပင်; `self_hosted=false` (flip audit: မရသေး)။
+ - Registry: **package 79 ခု live** (signing ကျန်, checksum-only; `web` 0.2.0)။
+-- B4 အထောက်အထား **partial (Linux+Windows, master `56d4ad1` တွင် CI #1459 green); macOS ကျန်သေး** — full 3-platform B4 မဟုတ်, full green မဟုတ်။ macOS arm64 release asset ကျန်သေးပြီး download လုပ်၍ မရသေးပါ; code signature/release manifest မရသေးပါ။
++- B4 အထောက်အထား **partial (Linux+Windows, tag `f38ffa2` တွင် CI #1466 green 22/22, 2027-01-02); macOS ကျန်သေး** — full 3-platform B4 မဟုတ်, full green မဟုတ်။ Linux+Windows archive များဖြင့်သာ ထုတ်ပြီး macOS arm64 release asset ကျန်သေးကာ download လုပ်၍ မရသေးပါ; code signature/release manifest မရသေးပါ။
+ - VS Code extension သည် version သီးခြား (Marketplace **v0.3.1** live); Zepa Studio WASM သည် v2.14.0 တွင် pin ဆက်ရှိ။
+ 
+ - Binary auth crypto helper များ `sha256_b64`/`hmac_sha256_b64`/`pbkdf2_hmac_sha256_b64` (dkLen 32 fixed, iterations 1..=1000000)/`xor_bytes_b64` + legacy-only `sha1_b64` (MySQL `mysql_native_password`; MongoDB SCRAM-SHA-1 မထောက်ပံ့ပါ, SCRAM-SHA-256 ပဲ တောင်းရပါမယ်), canonical base64 in/out, crypto-access capability, RFC 3174/4231/7914/7677 vector များ။ Crate အသစ် မပါပါ။ Driver တွေ မရသေးပါ: package + real-server CI + DB TLS လိုသေးပါတယ်။
+diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
+index 0672bbb..bbda845 100644
+--- a/CONTRIBUTING.md
++++ b/CONTRIBUTING.md
+@@ -6,7 +6,7 @@ applications, built and deployed as native binaries.
+ 
+ ## Current status (read this first)
+ 
+-- Latest release: **v2.15.0** (prepared 2027-01-01, master `56d4ad1`; tag/assets pending, v2.14.0 still Latest downloadable; `zepa`
++- Latest release: **v2.15.0** (released 2027-01-02, tag `f38ffa2`; Linux+Windows archives only, macOS archive/signatures/manifest pending; `zepa`
+   binary; legacy `zap.toml`/`ZAP_*` fallbacks). B4 acceptance-contract
+   certification was earned under the former Zap name (v2.11.19,
+   Zap-named assets/binary); genuine seed evidence passed on Linux,
+@@ -16,7 +16,7 @@ applications, built and deployed as native binaries.
+   or 0-failed with cancelled/skipped jobs, is still not B4 proof —
+   after mega-9/mega-10 changes, B4 must be re-run before it is
+   claimed for the new master. Current evidence is partial:
+-  Linux+Windows CI #1459 green, macOS pending — not full
++  Linux+Windows CI #1466 green 22/22 (2027-01-02), macOS pending — not full
+   3-platform B4, not full green; last full 3-platform evidence
+   CI #1303 on `6a471fa`.
+ - Honesty boundary: the **shipped CLI is still the Rust reference**
+diff --git a/README.md b/README.md
+index e8c7e3f..bf26576 100644
+--- a/README.md
++++ b/README.md
+@@ -36,11 +36,11 @@ Zepa was formerly named **Zap**. Source files still use the `.zp` extension, and
+ | Project files | `zepa.toml`, `zepa.lock` (legacy `zap.toml` / `zap.lock` still readable) |
+ | Runtime | Standalone native CLI/runtime; no Python, Node.js, or Rust runtime is required to run Zepa programs |
+ | Release platforms | Linux x86_64, Windows x86_64 (macOS ARM64 asset pending) |
+-| Bootstrap stage | B4 partial (Linux+Windows, CI #1459 green on master `56d4ad1`), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false` |
++| Bootstrap stage | B4 partial (Linux+Windows, CI #1466 green 22/22 on tag `f38ffa2` (2027-01-02)), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false` |
+ | Reference implementation | Rust native CLI/runtime remains the owner of complete semantics (`self_hosted=false`) |
+ | License | MIT |
+ 
+-**Honest boundary:** B4 evidence for this tree is partial (Linux+Windows, CI #1459 green on master `56d4ad1`; macOS pending; last full 3-platform evidence CI #1303 on `6a471fa`) and covers the acceptance contract only. It does not mean the Zepa-written implementation owns all language semantics yet; the Rust reference implementation still does (`self_hosted=false`).
++**Honest boundary:** B4 evidence for this tree is partial (Linux+Windows, CI #1466 green 22/22 on tag `f38ffa2` (2027-01-02); macOS pending; last full 3-platform evidence CI #1303 on `6a471fa`) and covers the acceptance contract only. It does not mean the Zepa-written implementation owns all language semantics yet; the Rust reference implementation still does (`self_hosted=false`).
+ 
+ Canonical status, kept in sync in English and Burmese: [docs/CURRENT_STATUS_EN.md](docs/CURRENT_STATUS_EN.md) · [docs/CURRENT_STATUS_MM.md](docs/CURRENT_STATUS_MM.md). Release history: [CHANGELOG.md](CHANGELOG.md).
+ 
+diff --git a/README_MM.md b/README_MM.md
+index 5df711e..5467d96 100644
+--- a/README_MM.md
++++ b/README_MM.md
+@@ -36,11 +36,11 @@ Zepa ကို ယခင်က **Zap** ဟု ခေါ်ခဲ့သည်။
+ | Project files | `zepa.toml`, `zepa.lock` (legacy `zap.toml` / `zap.lock` ဆက်ဖတ်နိုင်သည်) |
+ | Runtime | Standalone native CLI/runtime; Zepa programs များ run ရန် Python, Node.js, Rust runtime မလိုပါ |
+ | Release platforms | Linux x86_64, Windows x86_64 (macOS ARM64 asset pending — ကျန်သေး) |
+-| Bootstrap အတင့် | B4 partial (Linux+Windows, CI #1459 green on master `56d4ad1`), macOS ကျန်သေး — full 3-platform B4 မဟုတ် / full green မဟုတ်; နောက်ဆုံး full 3-platform အထောက်အထား CI #1303 (`6a471fa`); `self_hosted=false` |
++| Bootstrap အတင့် | B4 partial (Linux+Windows, CI #1466 green 22/22 on tag `f38ffa2` (2027-01-02)), macOS ကျန်သေး — full 3-platform B4 မဟုတ် / full green မဟုတ်; နောက်ဆုံး full 3-platform အထောက်အထား CI #1303 (`6a471fa`); `self_hosted=false` |
+ | Reference implementation | Rust native CLI/runtime သည် complete semantics ၏ owner အဖြစ် ဆက်ရှိနေသည် (`self_hosted=false`) |
+ | License | MIT |
+ 
+-**ရိုးသားသော ကန့်သတ်ချက်:** ဒီ tree အတွက် B4 အထောက်အထားက partial ပါ (Linux+Windows, CI #1459 green on master `56d4ad1`; macOS ကျန်သေး; နောက်ဆုံး full 3-platform အထောက်အထား CI #1303, `6a471fa`) နှင့် acceptance contract ကိုသာ လွှမ်းခြုံသည်။ Zepa ဖြင့် ရေးထားသော implementation က language semantics အားလုံးကို ပိုင်ဆိုင်ပြီဟု မဆိုလိုသေးပါ။ Rust reference implementation ကပင် ဆက်ပိုင်ဆိုင်နေသည် (`self_hosted=false`)။
++**ရိုးသားသော ကန့်သတ်ချက်:** ဒီ tree အတွက် B4 အထောက်အထားက partial ပါ (Linux+Windows, CI #1466 green 22/22 on tag `f38ffa2` (2027-01-02); macOS ကျန်သေး; နောက်ဆုံး full 3-platform အထောက်အထား CI #1303, `6a471fa`) နှင့် acceptance contract ကိုသာ လွှမ်းခြုံသည်။ Zepa ဖြင့် ရေးထားသော implementation က language semantics အားလုံးကို ပိုင်ဆိုင်ပြီဟု မဆိုလိုသေးပါ။ Rust reference implementation ကပင် ဆက်ပိုင်ဆိုင်နေသည် (`self_hosted=false`)။
+ 
+ English နှင့် မြန်မာ နှစ်ဘာသာလုံး sync လုပ်ထားသော canonical status: [docs/CURRENT_STATUS_EN.md](docs/CURRENT_STATUS_EN.md) · [docs/CURRENT_STATUS_MM.md](docs/CURRENT_STATUS_MM.md)။ Release history: [CHANGELOG.md](CHANGELOG.md)။
+ 
+diff --git a/SUPPORT.md b/SUPPORT.md
+index d746827..85467e9 100644
+--- a/SUPPORT.md
++++ b/SUPPORT.md
+@@ -12,13 +12,13 @@
+ - **Docs:** [Zepa Docs](https://zepalang-dev.github.io/Zepa-Docs/) and
+   the [documentation hub](docs/DOCUMENTATION_NAVIGATION_EN.md).
+ - **VS Code:** [ZepaLang for VS Code](https://marketplace.visualstudio.com/items?itemName=ArkarYan.zaplang-support)
+-  (0.1.1; extension ID unchanged from the Zap era).
++  (v0.3.1; extension ID unchanged from the Zap era).
+ 
+ Please note the current boundary: the shipped CLI is the Rust
+ reference (`self_hosted=false`). B4 certification covers the
+ acceptance contract only — earned under the former Zap name and
+ re-earned under the Zepa name in full-evidence CI #1231 (20/20,
+ 2026-12-25) and #1303 (20/20, pre-mega-9 master); it is not a claim
+-that Zepa already builds itself. Latest release: v2.15.0 prepared (2027-01-01, master `56d4ad1`; tag/assets pending, v2.14.0 still Latest downloadable); B4 partial (Linux+Windows, CI #1459 green), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`. Package
++that Zepa already builds itself. Latest release: v2.15.0 released (2027-01-02, tag `f38ffa2`; Linux+Windows archives only, macOS archive/signatures/manifest pending); B4 partial (Linux+Windows, CI #1466 green 22/22), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`. Package
+ registry: 79 official packages live, index signing still pending (checksum-only)
+ (checksum-verified only, signature not yet claimed).
+diff --git a/TODO.md b/TODO.md
+index 1dde3e4..eb12d47 100644
+--- a/TODO.md
++++ b/TODO.md
+@@ -2,9 +2,9 @@
+ 
+ **စစ်ဆေး/Update သည့်နေ့:** 2026-12-23
+ **Repository:** [hidecard/zepa](https://github.com/hidecard/zepa)
+-**Latest release:** [v2.15.0](https://github.com/hidecard/zepa/releases/tag/v2.15.0) (prepared 2027-01-01, master `56d4ad1`; tag/assets pending, v2.14.0 still Latest downloadable); registry **79 packages live** (signing pending, checksum-only); B4 **partial (Linux+Windows, CI #1459 green), macOS pending** — not full 3-platform B4 / not full green (last full 3-platform evidence CI #1303 on `6a471fa`); macOS release asset pending; M5 integration landed on master (fixpoint local pass seed2=seed3); shipped CLI is the Rust reference (`self_hosted=false`).
++**Latest release:** [v2.15.0](https://github.com/hidecard/zepa/releases/tag/v2.15.0) (released 2027-01-02, tag `f38ffa2`; Linux+Windows archives only, macOS archive/signatures/manifest pending); registry **79 packages live** (signing pending, checksum-only; `web` 0.2.0); B4 **partial (Linux+Windows, CI #1466 green 22/22), macOS pending** — not full 3-platform B4 / not full green (last full 3-platform evidence CI #1303 on `6a471fa`); macOS release asset pending; M5 integration landed on master (fixpoint local pass seed2=seed3); shipped CLI is the Rust reference (`self_hosted=false`).
+ **Current branch:** `master`
+-**Bootstrap stage:** B4 partial (Linux+Windows, CI #1459 green), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false` (earlier acceptance-contract certification is historical; production ownership beyond contract remains open)
++**Bootstrap stage:** B4 partial (Linux+Windows, CI #1466 green 22/22), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false` (earlier acceptance-contract certification is historical; production ownership beyond contract remains open)
+ 
+ ### Status update (2026-12-20, master `0b07cce`) — CURRENT
+ 
+@@ -205,7 +205,7 @@ Zepa သည် established languages များနှင့် feature အရ
+ 
+ | အချက် | လက်ရှိအခြေအနေ | လိုအပ်ချက် |
+ |---|---|---|
+-| Public release | `v2.15.0` prepared 2027-01-01, master `56d4ad1`, CI #1459 green Linux+Windows; tag/assets pending, v2.14.0 still Latest downloadable (B4 partial, macOS pending — not full green; self_hosted=false) | နောက် release ကို clean preflight အောင်မြင်ပြီးမှ ထုတ်ရန် |
++| Public release | `v2.15.0` released 2027-01-02, tag `f38ffa2`, CI #1466 green 22/22 Linux+Windows; Linux+Windows archives only, macOS archive/signatures/manifest pending (B4 partial, macOS pending — not full green; self_hosted=false) | နောက် release ကို clean preflight အောင်မြင်ပြီးမှ ထုတ်ရန် |
+ | Native implementation | Rust reference/native owner | Zepa-owned implementation နှင့် differential parity လိုအပ် |
+ | Bootstrap B1/B2 | Provisional, corpus-limited | General parser/type-checker/typed-IR acceptance လိုအပ် |
+ | B3 package/build | Reference-only | Registry၊ resolver၊ lockfile၊ reproducible build လိုအပ် |
+diff --git a/bootstrap/b3/vm.zp b/bootstrap/b3/vm.zp
+index 2f50311..0f0d3c7 100644
+--- a/bootstrap/b3/vm.zp
++++ b/bootstrap/b3/vm.zp
+@@ -145,9 +145,23 @@ export fn vm_pop_arguments(state, remaining, values):
+ export fn vm_bind_arguments(state, params, values, index):
+     if index >= len(params):
+         return state
+-    let bound = vm_store(state, params[index], values[index])
++    let value = "__zepa_missing_arg__"
++    if index < len(values):
++        value = values[index]
++    let bound = vm_store(state, params[index], value)
+     return vm_bind_arguments(bound, params, values, index + 1)
+ 
++export fn vm_definition_min_argc(definition):
++    # function_def min_argc (seed lowering, default parameters):
++    # smallest argc binding every required parameter. Definitions
++    # without it (older bytecode, AST driver path) stay exact-arity.
++    if contains(json(definition), "\"min_argc\""):
++        return definition["min_argc"]
++    return len(definition["params"])
++
++export fn vm_definition_arity_ok(definition, argc):
++    return argc >= vm_definition_min_argc(definition) and argc <= len(definition["params"])
++
+ export fn vm_capture_values(state, names, index, result):
+     if index >= len(names):
+         return result
+@@ -555,12 +569,27 @@ export fn vm_find_function(functions, name, index):
+         return functions[index]
+     return vm_find_function(functions, name, index + 1)
+ 
+-export fn vm_find_function_arity(functions, name, argc, index):
++export fn vm_find_function_arity_exact(functions, name, argc, index):
+     if index >= len(functions):
+         return none
+     if functions[index]["op"] == "function_def" and functions[index]["name"] == name and len(functions[index]["params"]) == argc:
+         return functions[index]
+-    return vm_find_function_arity(functions, name, argc, index + 1)
++    return vm_find_function_arity_exact(functions, name, argc, index + 1)
++
++export fn vm_find_function_arity_range(functions, name, argc, index):
++    if index >= len(functions):
++        return none
++    if functions[index]["op"] == "function_def" and functions[index]["name"] == name and vm_definition_arity_ok(functions[index], argc):
++        return functions[index]
++    return vm_find_function_arity_range(functions, name, argc, index + 1)
++
++export fn vm_find_function_arity(functions, name, argc, index):
++    # Exact-arity definitions win over default-range matches so
++    # existing overloads keep resolving as before.
++    let exact = vm_find_function_arity_exact(functions, name, argc, index)
++    if exact != none:
++        return exact
++    return vm_find_function_arity_range(functions, name, argc, index)
+ 
+ export fn vm_find_class(functions, name, index):
+     if index >= len(functions):
+@@ -813,13 +842,27 @@ export fn vm_find_method_direct(functions, owner, name, index):
+             return functions[index]
+     return vm_find_method_direct(functions, owner, name, index + 1)
+ 
+-export fn vm_find_method_direct_arity(functions, owner, name, argc, index):
++export fn vm_find_method_direct_arity_exact(functions, owner, name, argc, index):
+     if index >= len(functions):
+         return none
+     if functions[index]["op"] == "function_def" and functions[index]["owner"] == owner and functions[index]["name"] == name and len(functions[index]["params"]) == argc:
+         if not contains(json(functions[index]), "\"required\":true"):
+             return functions[index]
+-    return vm_find_method_direct_arity(functions, owner, name, argc, index + 1)
++    return vm_find_method_direct_arity_exact(functions, owner, name, argc, index + 1)
++
++export fn vm_find_method_direct_arity_range(functions, owner, name, argc, index):
++    if index >= len(functions):
++        return none
++    if functions[index]["op"] == "function_def" and functions[index]["owner"] == owner and functions[index]["name"] == name and vm_definition_arity_ok(functions[index], argc):
++        if not contains(json(functions[index]), "\"required\":true"):
++            return functions[index]
++    return vm_find_method_direct_arity_range(functions, owner, name, argc, index + 1)
++
++export fn vm_find_method_direct_arity(functions, owner, name, argc, index):
++    let exact = vm_find_method_direct_arity_exact(functions, owner, name, argc, index)
++    if exact != none:
++        return exact
++    return vm_find_method_direct_arity_range(functions, owner, name, argc, index)
+ 
+ export fn vm_collect_functions(program, index, result):
+     if index >= len(program):
+@@ -857,6 +900,192 @@ export fn vm_return_value(state, value):
+         restored_locals = append(restored_locals, {"name": "self", "value": returned_value})
+     return vm_state_with(none, false, frame["handlers"], frame["return_ip"], restored_locals, state["output"], append(frame["stack"], returned_value), vm_array_without_last(state["frames"]), state["functions"], state["registries"])
+ 
++
++export fn vm_text_index_of(text, needle, start):
++    let i = start
++    let n = len(text)
++    let m = len(needle)
++    while true:
++        if i + m > n:
++            break
++        if substring(text, i, i + m) == needle:
++            return i
++        i = i + 1
++    return 0 - 1
++
++export fn vm_text_rindex_of(text, needle):
++    let found = 0 - 1
++    let i = 0
++    while true:
++        if i + len(needle) > len(text):
++            break
++        if substring(text, i, i + len(needle)) == needle:
++            found = i
++        i = i + 1
++    return found
++
++export fn vm_text_lower(text):
++    let out = ""
++    let i = 0
++    while true:
++        if i >= len(text):
++            break
++        let ch = char_at(text, i)
++        let upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
++        let pos = vm_text_index_of(upper, ch, 0)
++        if pos >= 0:
++            ch = char_at("abcdefghijklmnopqrstuvwxyz", pos)
++        out = out + ch
++        i = i + 1
++    return out
++
++export fn vm_url_scheme_valid(scheme):
++    if len(scheme) == 0:
++        return false
++    let i = 0
++    while true:
++        if i >= len(scheme):
++            break
++        let ch = char_at(scheme, i)
++        let ok = contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-.", ch)
++        if not ok:
++            return false
++        i = i + 1
++    return true
++
++export fn vm_url_port_value(text):
++    # {error, value}: digits only, 0..65535, mirroring the
++    # reference parser (overflow of a huge digit run is invalid).
++    if len(text) == 0 or len(text) > 5:
++        return {"error": "url_parse found an invalid port", "value": none}
++    let i = 0
++    while true:
++        if i >= len(text):
++            break
++        if not contains("0123456789", char_at(text, i)):
++            return {"error": "url_parse found an invalid port", "value": none}
++        i = i + 1
++    let value = int(text)
++    if value < 0 or value > 65535:
++        return {"error": "url_parse found an invalid port", "value": none}
++    return {"error": none, "value": value}
++
++export fn vm_url_parse(value):
++    # Guest url_parse, mirroring the reference evaluator exactly:
++    # bounded absolute URL -> map {scheme (lowercase), host, path
++    # ("/" when empty), query, fragment, port (some(n)|none)} with
++    # the same error texts. Pure text work, so no new host
++    # primitive is needed in the VM; both C backends implement the
++    # same contract for native-compiled guest programs.
++    if len(value) > 8192:
++        return {"error": "url_parse input exceeds the 8192 byte limit", "value": none}
++    let scheme_end = vm_text_index_of(value, "://", 0)
++    if scheme_end < 0:
++        return {"error": "url_parse expects an absolute URL with a scheme", "value": none}
++    let scheme = substring(value, 0, scheme_end)
++    if not vm_url_scheme_valid(scheme):
++        return {"error": "url_parse found an invalid scheme", "value": none}
++    let rest = substring(value, scheme_end + 3, len(value))
++    let authority_end = len(rest)
++    for mark in ["/", "?", "#"]:
++        let mark_pos = vm_text_index_of(rest, mark, 0)
++        if mark_pos >= 0 and mark_pos < authority_end:
++            authority_end = mark_pos
++    let authority = substring(rest, 0, authority_end)
++    if len(authority) == 0:
++        return {"error": "url_parse requires a host", "value": none}
++    let host = authority
++    let port = none
++    if starts_with(authority, "["):
++        let close = vm_text_index_of(authority, "]", 0)
++        if close < 0:
++            return {"error": "url_parse found an invalid IPv6 host", "value": none}
++        host = substring(authority, 0, close + 1)
++        if close + 1 < len(authority):
++            if char_at(authority, close + 1) != ":":
++                return {"error": "url_parse found an invalid port", "value": none}
++            let parsed_port = vm_url_port_value(substring(authority, close + 2, len(authority)))
++            if parsed_port["error"] != none:
++                return parsed_port
++            port = some(parsed_port["value"])
++    else:
++        let colon = vm_text_rindex_of(authority, ":")
++        if colon >= 0:
++            let parsed_port = vm_url_port_value(substring(authority, colon + 1, len(authority)))
++            if parsed_port["error"] != none:
++                return parsed_port
++            host = substring(authority, 0, colon)
++            port = some(parsed_port["value"])
++    if len(host) == 0:
++        return {"error": "url_parse requires a host", "value": none}
++    let suffix = substring(rest, authority_end, len(rest))
++    let fragment = ""
++    let hash_pos = vm_text_index_of(suffix, "#", 0)
++    if hash_pos >= 0:
++        fragment = substring(suffix, hash_pos + 1, len(suffix))
++        suffix = substring(suffix, 0, hash_pos)
++    let path = suffix
++    let query = ""
++    let query_pos = vm_text_index_of(suffix, "?", 0)
++    if query_pos >= 0:
++        path = substring(suffix, 0, query_pos)
++        query = substring(suffix, query_pos + 1, len(suffix))
++    if len(path) == 0:
++        path = "/"
++    let result = {"entries": [], "vm_map": true}
++    result = vm_map_set(result, "scheme", vm_text_lower(scheme))
++    result = vm_map_set(result, "host", host)
++    result = vm_map_set(result, "path", path)
++    result = vm_map_set(result, "query", query)
++    result = vm_map_set(result, "fragment", fragment)
++    result = vm_map_set(result, "port", port)
++    return {"error": none, "value": result}
++
++export fn vm_config_dir():
++    # Mirrors the reference configuration_directory(): Windows
++    # APPDATA then LOCALAPPDATA, macOS ~/Library/Application
++    # Support, otherwise XDG_CONFIG_HOME then ~/.config, else ".".
++    # env_get with an empty fallback doubles as the presence probe;
++    # an empty value falls through like an unset one here (the
++    # reference would return the empty string; declared edge).
++    let platform_name = ""
++    try:
++        platform_name = platform()
++    catch host_error:
++        platform_name = ""
++    if platform_name == "windows":
++        let appdata = env_get("APPDATA", "")
++        if appdata != "":
++            return appdata
++        let local_appdata = env_get("LOCALAPPDATA", "")
++        if local_appdata != "":
++            return local_appdata
++        return "."
++    if platform_name == "macos":
++        let mac_home = env_get("HOME", "")
++        if mac_home != "":
++            return mac_home + "/Library/Application Support"
++        return "."
++    let xdg = env_get("XDG_CONFIG_HOME", "")
++    if xdg != "":
++        return xdg
++    let home = env_get("HOME", "")
++    if home != "":
++        return home + "/.config"
++    return "."
++
++export fn vm_config_path(name):
++    if len(name) == 0 or contains(name, "/") or contains(name, "\\") or name == "." or name == "..":
++        return {"error": "config_path expects a single relative file name", "value": none}
++    let platform_name = ""
++    try:
++        platform_name = platform()
++    catch host_error:
++        platform_name = ""
++    if platform_name == "windows":
++        return {"error": none, "value": vm_config_dir() + "\\" + name}
++    return {"error": none, "value": vm_config_dir() + "/" + name}
++
+ export fn vm_step(state, instruction):
+     let op = instruction["op"]
+     let advanced = vm_state_with(state["error"], state["halted"], state["handlers"], state["ip"] + 1, state["locals"], state["output"], state["stack"], state["frames"], state["functions"], state["registries"])
+@@ -1830,6 +2059,28 @@ export fn vm_step(state, instruction):
+             catch host_error:
+                 return vm_fail(arguments["state"], host_error)
+             return vm_push(arguments["state"], env_get_value)
++        if name == "url_parse":
++            if instruction["argc"] != 1:
++                return vm_fail(arguments["state"], "arity_error:url_parse")
++            if type(arguments["values"][0]) != "text":
++                return vm_fail(arguments["state"], "url_parse expects a text URL")
++            let url_result = vm_url_parse(arguments["values"][0])
++            if url_result["error"] != none:
++                return vm_fail(arguments["state"], url_result["error"])
++            return vm_push(arguments["state"], url_result["value"])
++        if name == "config_dir":
++            if instruction["argc"] != 0:
++                return vm_fail(arguments["state"], "arity_error:config_dir")
++            return vm_push(arguments["state"], vm_config_dir())
++        if name == "config_path":
++            if instruction["argc"] != 1:
++                return vm_fail(arguments["state"], "arity_error:config_path")
++            if type(arguments["values"][0]) != "text":
++                return vm_fail(arguments["state"], "config_path expects a text file name")
++            let config_result = vm_config_path(arguments["values"][0])
++            if config_result["error"] != none:
++                return vm_fail(arguments["state"], config_result["error"])
++            return vm_push(arguments["state"], config_result["value"])
+         if name == "stderr_write":
+             if instruction["argc"] != 1:
+                 return vm_fail(arguments["state"], "arity_error:stderr_write")
+@@ -2145,7 +2396,7 @@ export fn vm_step(state, instruction):
+                 let with_instance = vm_push_values(vm_push(constructor_state, instance), arguments["values"], 0)
+                 return vm_step(with_instance, {"argc": instruction["argc"] + 1, "name": "__init__", "op": "call", "owner": definition_name, "constructor": true, "instance": instance})
+             return vm_fail(advanced, "unknown_call:" + name)
+-        if len(definition["params"]) != instruction["argc"]:
++        if not vm_definition_arity_ok(definition, instruction["argc"]):
+             return vm_fail(advanced, "arity_error:" + name)
+         let closure_name = none
+         let capture_names = []
+diff --git a/bootstrap/b4/c_backend.zp b/bootstrap/b4/c_backend.zp
+index 20a34a4..93adfa9 100644
+--- a/bootstrap/b4/c_backend.zp
++++ b/bootstrap/b4/c_backend.zp
+@@ -512,6 +512,98 @@ export fn c_backend_emit_header():
+     lines = append(lines, "static zepa_value zepa_env_builtin(zepa_value name) { if (!zepa_is_string(name)) zepa_fail(\"env expects a text key\"); const char *value = getenv(zepa_string_get(name)); return zepa_string_new(value ? value : \"\"); }")
+     lines = append(lines, "static zepa_value zepa_has_env_builtin(zepa_value name) { if (!zepa_is_string(name)) zepa_fail(\"has_env expects a text key\"); return zepa_bool(getenv(zepa_string_get(name)) != NULL); }")
+     lines = append(lines, "static zepa_value zepa_env_get_builtin(zepa_value name, zepa_value fallback) { if (!zepa_is_string(name) || !zepa_is_string(fallback)) zepa_fail(\"env_get expects two text arguments\"); const char *value = getenv(zepa_string_get(name)); return zepa_string_new(value ? value : zepa_string_get(fallback)); }")
++    # url_parse/config_dir/config_path guest builtins (manifest
++    # 89): same contract and error texts as the reference
++    # evaluator and the seed VM implementation.
++    lines = append(lines, "static int zepa_url_port_parse(const char *text, size_t len, int64_t *out) { if (len == 0 || len > 5) return 0; int64_t value = 0; size_t i; for (i = 0; i < len; ++i) { if (text[i] < '0' || text[i] > '9') return 0; value = value * 10 + (text[i] - '0'); } if (value > 65535) return 0; *out = value; return 1; }")
++    lines = append(lines, "static zepa_value zepa_url_parse_builtin(zepa_value input) {")
++    lines = append(lines, "  if (!zepa_is_string(input)) zepa_fail(\"url_parse expects a text URL\");")
++    lines = append(lines, "  const char *url = zepa_string_get(input); size_t len = strlen(url);")
++    lines = append(lines, "  if (len > 8192) zepa_fail(\"url_parse input exceeds the 8192 byte limit\");")
++    lines = append(lines, "  const char *sep = strstr(url, \"://\");")
++    lines = append(lines, "  if (sep == NULL) zepa_fail(\"url_parse expects an absolute URL with a scheme\");")
++    lines = append(lines, "  size_t scheme_len = (size_t)(sep - url); size_t i;")
++    lines = append(lines, "  if (scheme_len == 0) zepa_fail(\"url_parse found an invalid scheme\");")
++    lines = append(lines, "  for (i = 0; i < scheme_len; ++i) { char c = url[i]; int ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.'; if (!ok) zepa_fail(\"url_parse found an invalid scheme\"); }")
++    lines = append(lines, "  const char *rest = sep + 3; size_t rest_len = len - scheme_len - 3;")
++    lines = append(lines, "  size_t authority_end = rest_len;")
++    lines = append(lines, "  for (i = 0; i < rest_len; ++i) { if (rest[i] == '/' || rest[i] == '?' || rest[i] == '#') { authority_end = i; break; } }")
++    lines = append(lines, "  if (authority_end == 0) zepa_fail(\"url_parse requires a host\");")
++    lines = append(lines, "  const char *host = rest; size_t host_len = authority_end;")
++    lines = append(lines, "  zepa_value port = ZEPA_NONE;")
++    lines = append(lines, "  if (rest[0] == '[') {")
++    lines = append(lines, "    const char *close = memchr(rest, ']', authority_end);")
++    lines = append(lines, "    if (close == NULL) zepa_fail(\"url_parse found an invalid IPv6 host\");")
++    lines = append(lines, "    host_len = (size_t)(close - rest) + 1;")
++    lines = append(lines, "    if (host_len < authority_end) {")
++    lines = append(lines, "      if (rest[host_len] != ':') zepa_fail(\"url_parse found an invalid port\");")
++    lines = append(lines, "      int64_t parsed = 0;")
++    lines = append(lines, "      if (!zepa_url_port_parse(rest + host_len + 1, authority_end - host_len - 1, &parsed)) zepa_fail(\"url_parse found an invalid port\");")
++    lines = append(lines, "      port = zepa_option_new(zepa_number(parsed), 1);")
++    lines = append(lines, "    }")
++    lines = append(lines, "  } else {")
++    lines = append(lines, "    size_t colon = authority_end; int found = 0;")
++    lines = append(lines, "    for (i = authority_end; i > 0; --i) { if (rest[i - 1] == ':') { colon = i - 1; found = 1; break; } }")
++    lines = append(lines, "    if (found) {")
++    lines = append(lines, "      int64_t parsed = 0;")
++    lines = append(lines, "      if (!zepa_url_port_parse(rest + colon + 1, authority_end - colon - 1, &parsed)) zepa_fail(\"url_parse found an invalid port\");")
++    lines = append(lines, "      host_len = colon;")
++    lines = append(lines, "      port = zepa_option_new(zepa_number(parsed), 1);")
++    lines = append(lines, "    }")
++    lines = append(lines, "  }")
++    lines = append(lines, "  if (host_len == 0) zepa_fail(\"url_parse requires a host\");")
++    lines = append(lines, "  const char *suffix = rest + authority_end; size_t suffix_len = rest_len - authority_end;")
++    lines = append(lines, "  const char *fragment = \"\"; size_t fragment_len = 0;")
++    lines = append(lines, "  const char *hash = memchr(suffix, '#', suffix_len);")
++    lines = append(lines, "  if (hash != NULL) { fragment = hash + 1; fragment_len = suffix_len - (size_t)(hash - suffix) - 1; suffix_len = (size_t)(hash - suffix); }")
++    lines = append(lines, "  const char *path = suffix; size_t path_len = suffix_len;")
++    lines = append(lines, "  const char *query = \"\"; size_t query_len = 0;")
++    lines = append(lines, "  const char *qmark = memchr(suffix, '?', suffix_len);")
++    lines = append(lines, "  if (qmark != NULL) { path_len = (size_t)(qmark - suffix); query = qmark + 1; query_len = suffix_len - path_len - 1; }")
++    lines = append(lines, "  if (path_len == 0) { path = \"/\"; path_len = 1; }")
++    lines = append(lines, "  zepa_buf scheme_buf = {NULL, 0, 0};")
++    lines = append(lines, "  for (i = 0; i < scheme_len; ++i) { char c = url[i]; if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a'); zepa_buf_add_len(&scheme_buf, &c, 1); }")
++    lines = append(lines, "  zepa_value out = zepa_map_new();")
++    lines = append(lines, "  zepa_map_set(out, zepa_string_new(\"scheme\"), zepa_buf_finish(&scheme_buf));")
++    lines = append(lines, "  zepa_map_set(out, zepa_string_new(\"host\"), zepa_string_new_len(host, host_len));")
++    lines = append(lines, "  zepa_map_set(out, zepa_string_new(\"path\"), zepa_string_new_len(path, path_len));")
++    lines = append(lines, "  zepa_map_set(out, zepa_string_new(\"query\"), zepa_string_new_len(query, query_len));")
++    lines = append(lines, "  zepa_map_set(out, zepa_string_new(\"fragment\"), zepa_string_new_len(fragment, fragment_len));")
++    lines = append(lines, "  zepa_map_set(out, zepa_string_new(\"port\"), port);")
++    lines = append(lines, "  return out;")
++    lines = append(lines, "}")
++    lines = append(lines, "static zepa_value zepa_config_dir_builtin(void) {")
++    lines = append(lines, "#if defined(_WIN32)")
++    lines = append(lines, "  const char *appdata = getenv(\"APPDATA\");")
++    lines = append(lines, "  if (appdata != NULL && appdata[0] != 0) return zepa_string_new(appdata);")
++    lines = append(lines, "  const char *local = getenv(\"LOCALAPPDATA\");")
++    lines = append(lines, "  if (local != NULL && local[0] != 0) return zepa_string_new(local);")
++    lines = append(lines, "  return zepa_string_new(\".\");")
++    lines = append(lines, "#elif defined(__APPLE__)")
++    lines = append(lines, "  const char *home = getenv(\"HOME\");")
++    lines = append(lines, "  if (home == NULL || home[0] == 0) return zepa_string_new(\".\");")
++    lines = append(lines, "  zepa_buf buf = {NULL, 0, 0}; zepa_buf_add(&buf, home); zepa_buf_add(&buf, \"/Library/Application Support\"); return zepa_buf_finish(&buf);")
++    lines = append(lines, "#else")
++    lines = append(lines, "  const char *xdg = getenv(\"XDG_CONFIG_HOME\");")
++    lines = append(lines, "  if (xdg != NULL && xdg[0] != 0) return zepa_string_new(xdg);")
++    lines = append(lines, "  const char *home = getenv(\"HOME\");")
++    lines = append(lines, "  if (home == NULL || home[0] == 0) return zepa_string_new(\".\");")
++    lines = append(lines, "  zepa_buf buf = {NULL, 0, 0}; zepa_buf_add(&buf, home); zepa_buf_add(&buf, \"/.config\"); return zepa_buf_finish(&buf);")
++    lines = append(lines, "#endif")
++    lines = append(lines, "}")
++    lines = append(lines, "static zepa_value zepa_config_path_builtin(zepa_value name) {")
++    lines = append(lines, "  if (!zepa_is_string(name)) zepa_fail(\"config_path expects a text file name\");")
++    lines = append(lines, "  const char *text = zepa_string_get(name);")
++    lines = append(lines, "  if (text[0] == 0 || strchr(text, '/') != NULL || strchr(text, '\\\\') != NULL || strcmp(text, \".\") == 0 || strcmp(text, \"..\") == 0) zepa_fail(\"config_path expects a single relative file name\");")
++    lines = append(lines, "  zepa_value dir = zepa_config_dir_builtin();")
++    lines = append(lines, "  zepa_buf buf = {NULL, 0, 0}; zepa_buf_add(&buf, zepa_string_get(dir));")
++    lines = append(lines, "#if defined(_WIN32)")
++    lines = append(lines, "  zepa_buf_add(&buf, \"\\\\\");")
++    lines = append(lines, "#else")
++    lines = append(lines, "  zepa_buf_add(&buf, \"/\");")
++    lines = append(lines, "#endif")
++    lines = append(lines, "  zepa_buf_add(&buf, text); return zepa_buf_finish(&buf);")
++    lines = append(lines, "}")
+     lines = append(lines, "static zepa_value zepa_stderr_write(zepa_value value) { if (!zepa_is_string(value)) zepa_fail(\"stderr_write expects text\"); const char *text = zepa_string_get(value); size_t len = strlen(text); if (len > 8388608) zepa_fail(\"stderr_write exceeds the 8388608 byte limit\"); if (len > 0 && fwrite(text, 1, len, stderr) != len) zepa_fail(\"stderr_write failed\"); fflush(stderr); return zepa_number((int64_t)len); }")
+     # Batch5 primitives (LSP/tooling): codepoints + stdio. Semantics
+     # mirror the Rust evaluator: stdin_read_line strips LF/CRLF and
+@@ -1702,11 +1794,16 @@ export fn c_backend_emit_process_header():
+     lines = append(lines, "}")
+     return lines
+ 
++export fn c_backend_definition_min_argc(definition):
++    if contains(json(definition), "\"min_argc\""):
++        return definition["min_argc"]
++    return len(definition["params"])
++
+ export fn c_backend_builtin_manifest():
+-    return ["abs", "argc", "assert", "argv", "async", "await", "char_at", "contains", "diagnostic", "ends_with", "equal", "error", "exit", "error_message", "exists", "from_json", "has_key", "identity", "is_error", "is_none", "is_some", "join", "json", "keys", "len", "len_str", "list_dir", "map_get", "map_set", "none", "option_is_none", "option_is_some", "option_unwrap_or", "push", "range", "read_file", "read_text", "replace", "reverse", "some", "sort", "split", "starts_with", "str", "int", "substring", "trim", "type", "unwrap", "values", "write_file", "write_text", "sha256", "hmac_sha256", "hmac_sha256_base64url", "base64url_encode", "base64url_decode", "constant_time_equals", "db_open", "db_exec", "db_query", "db_close", "process_run", "env", "has_env", "env_get", "stderr_write", "platform", "exe_suffix", "read_bytes", "write_bytes", "sha256_bytes", "sha256_file", "make_dir", "remove_file", "remove_dir", "rename_path", "codepoints", "stdin_read_line", "stdin_read_exact", "stdout_write", "stdout_flush", "http_listen", "http_accept_request", "http_respond", "http_close"]
++    return ["abs", "argc", "assert", "argv", "async", "await", "char_at", "contains", "diagnostic", "ends_with", "equal", "error", "exit", "error_message", "exists", "from_json", "has_key", "identity", "is_error", "is_none", "is_some", "join", "json", "keys", "len", "len_str", "list_dir", "map_get", "map_set", "none", "option_is_none", "option_is_some", "option_unwrap_or", "push", "range", "read_file", "read_text", "replace", "reverse", "some", "sort", "split", "starts_with", "str", "int", "substring", "trim", "type", "unwrap", "values", "write_file", "write_text", "sha256", "hmac_sha256", "hmac_sha256_base64url", "base64url_encode", "base64url_decode", "constant_time_equals", "db_open", "db_exec", "db_query", "db_close", "process_run", "env", "has_env", "env_get", "stderr_write", "platform", "exe_suffix", "read_bytes", "write_bytes", "sha256_bytes", "sha256_file", "make_dir", "remove_file", "remove_dir", "rename_path", "codepoints", "stdin_read_line", "stdin_read_exact", "stdout_write", "stdout_flush", "http_listen", "http_accept_request", "http_respond", "http_close", "url_parse", "config_dir", "config_path"]
+ 
+ export fn c_backend_builtin_arity(name):
+-    if name == "argc" or name == "argv" or name == "none" or name == "platform" or name == "exe_suffix" or name == "stdin_read_line" or name == "stdout_flush":
++    if name == "argc" or name == "argv" or name == "none" or name == "platform" or name == "exe_suffix" or name == "stdin_read_line" or name == "stdout_flush" or name == "config_dir":
+         return 0
+     if name == "replace" or name == "substring" or name == "map_set" or name == "db_exec" or name == "db_query":
+         return 3
+@@ -1716,7 +1813,7 @@ export fn c_backend_builtin_arity(name):
+         return 1
+     if name == "char_at" or name == "contains" or name == "ends_with" or name == "equal" or name == "has_key" or name == "join" or name == "option_unwrap_or" or name == "push" or name == "range" or name == "split" or name == "starts_with" or name == "write_file" or name == "write_text" or name == "diagnostic" or name == "map_get" or name == "process_run" or name == "env_get" or name == "write_bytes" or name == "rename_path" or name == "http_respond":
+         return 2
+-    if name == "async" or name == "await" or name == "error" or name == "error_message" or name == "is_error" or name == "is_none" or name == "is_some" or name == "keys" or name == "len_str" or name == "option_is_none" or name == "option_is_some" or name == "reverse" or name == "some" or name == "str" or name == "int" or name == "unwrap" or name == "values" or name == "json" or name == "read_file" or name == "read_text" or name == "exists" or name == "list_dir" or name == "exit" or name == "from_json" or name == "sort" or name == "trim" or name == "type" or name == "abs" or name == "identity" or name == "len" or name == "db_open" or name == "db_close" or name == "env" or name == "has_env" or name == "stderr_write" or name == "read_bytes" or name == "sha256_bytes" or name == "sha256_file" or name == "make_dir" or name == "remove_file" or name == "remove_dir" or name == "codepoints" or name == "stdin_read_exact" or name == "stdout_write" or name == "http_listen" or name == "http_accept_request" or name == "http_close":
++    if name == "async" or name == "await" or name == "error" or name == "error_message" or name == "is_error" or name == "is_none" or name == "is_some" or name == "keys" or name == "len_str" or name == "option_is_none" or name == "option_is_some" or name == "reverse" or name == "some" or name == "str" or name == "int" or name == "unwrap" or name == "values" or name == "json" or name == "read_file" or name == "read_text" or name == "exists" or name == "list_dir" or name == "exit" or name == "from_json" or name == "sort" or name == "trim" or name == "type" or name == "abs" or name == "identity" or name == "len" or name == "db_open" or name == "db_close" or name == "env" or name == "has_env" or name == "stderr_write" or name == "read_bytes" or name == "sha256_bytes" or name == "sha256_file" or name == "make_dir" or name == "remove_file" or name == "remove_dir" or name == "codepoints" or name == "stdin_read_exact" or name == "stdout_write" or name == "http_listen" or name == "http_accept_request" or name == "http_close" or name == "url_parse" or name == "config_path":
+         return 1
+     return 0 - 1
+ 
+@@ -1865,6 +1962,12 @@ export fn c_backend_emit_builtin_call(name, argc):
+         return ["zepa_push(zepa_has_env_builtin(zepa_pop()));"]
+     if name == "env_get":
+         return ["{ zepa_value fallback = zepa_pop(); zepa_value key = zepa_pop(); zepa_push(zepa_env_get_builtin(key, fallback)); }"]
++    if name == "url_parse":
++        return ["zepa_push(zepa_url_parse_builtin(zepa_pop()));"]
++    if name == "config_dir":
++        return ["zepa_push(zepa_config_dir_builtin());"]
++    if name == "config_path":
++        return ["zepa_push(zepa_config_path_builtin(zepa_pop()));"]
+     if name == "stderr_write":
+         return ["zepa_push(zepa_stderr_write(zepa_pop()));"]
+     if name == "platform":
+@@ -2256,10 +2359,10 @@ export fn c_backend_emit(bytecode):
+                         lines = append(lines, "  zepa_fail(" + json("arity_error:" + constructor_class) + ");")
+             if definition == none and constructor_class == none:
+                 return {"error": "unknown_function:" + instruction["name"], "lines": [], "ownership": "zepa", "reference_owner": "zepa", "status": "rejected"}
+-            if definition != none and constructor_class != none and argc + 1 != len(definition["params"]):
++            if definition != none and constructor_class != none and (argc + 1 < c_backend_definition_min_argc(definition) or argc + 1 > len(definition["params"])):
+                 lines = append(lines, "  zepa_fail(\"arity_error:__init__\");")
+                 definition = none
+-            if definition != none and constructor_class == none and argc != len(definition["params"]):
++            if definition != none and constructor_class == none and (argc < c_backend_definition_min_argc(definition) or argc > len(definition["params"])):
+                 return {"error": "arity_mismatch:" + instruction["name"], "lines": [], "ownership": "zepa", "reference_owner": "zepa", "status": "rejected"}
+             if definition != none:
+                 let call_args_size = argc
+@@ -2278,7 +2381,10 @@ export fn c_backend_emit(bytecode):
+                         let arg_index = parameter_index
+                         if constructor_class != none:
+                             arg_index = parameter_index - 1
+-                        lines = append(lines, "    zepa_store(" + json(parameter) + ", zepa_call_args[" + str(arg_index) + "]); ")
++                        if arg_index < argc:
++                            lines = append(lines, "    zepa_store(" + json(parameter) + ", zepa_call_args[" + str(arg_index) + "]); ")
++                        else:
++                            lines = append(lines, "    zepa_store(" + json(parameter) + ", zepa_string_new(\"__zepa_missing_arg__\")); ")
+                     parameter_index = parameter_index + 1
+                 if contains(json(definition), "\"binding\":") and contains(json(definition), "\"captures\":"):
+                     let capture_index = 0
+@@ -2314,7 +2420,7 @@ export fn c_backend_emit(bytecode):
+                 let method_def = c_backend_resolve_method(method_owners, method_names, method_defs, class_names, class_defs, dispatch_class, method_name, after_owner)
+                 if method_def != none:
+                     lines = append(lines, "    if (strcmp(zepa_object_class_name(zepa_receiver), " + json(dispatch_class) + ") == 0) {")
+-                    if method_argc + 1 != len(method_def["params"]):
++                    if method_argc + 1 < c_backend_definition_min_argc(method_def) or method_argc + 1 > len(method_def["params"]):
+                         lines = append(lines, "      zepa_fail(" + json("arity_error:" + method_name) + ");")
+                     else:
+                         lines = append(lines, "      zepa_frames_ensure(zepa_frame_depth + 2);")
+@@ -2324,7 +2430,10 @@ export fn c_backend_emit(bytecode):
+                             if method_param_index == 0:
+                                 lines = append(lines, "      zepa_store(" + json(method_parameter) + ", zepa_receiver); ")
+                             else:
+-                                lines = append(lines, "      zepa_store(" + json(method_parameter) + ", zepa_call_args[" + str(method_param_index - 1) + "]); ")
++                                if method_param_index - 1 < method_argc:
++                                    lines = append(lines, "      zepa_store(" + json(method_parameter) + ", zepa_call_args[" + str(method_param_index - 1) + "]); ")
++                                else:
++                                    lines = append(lines, "      zepa_store(" + json(method_parameter) + ", zepa_string_new(\"__zepa_missing_arg__\")); ")
+                             method_param_index = method_param_index + 1
+                         lines = append(lines, "      goto zepa_label_" + str(method_def["entry"]) + ";")
+                     lines = append(lines, "    }")
+diff --git a/bootstrap/b4/seed_lowering.zp b/bootstrap/b4/seed_lowering.zp
+index 63981ba..603a0ae 100644
+--- a/bootstrap/b4/seed_lowering.zp
++++ b/bootstrap/b4/seed_lowering.zp
+@@ -1981,18 +1981,36 @@ export fn seed_lowering_rstrip_colons(text):
+     return substring(text, 0, end)
+ 
+ export fn seed_lowering_split_params(text):
++    # Depth/string aware: a default value may itself contain commas
++    # (list/map/call defaults), brackets, or quoted commas.
+     let params = []
+     let start = 0
+     let n = len(text)
+     let i = 0
++    let depth = 0
++    let in_string = false
+     while true:
+         if i >= n:
+             break
+-        if char_at(text, i) == ",":
+-            let part = seed_lowering_strip(substring(text, start, i))
+-            if part != "":
+-                params = append(params, part)
+-            start = i + 1
++        let ch = char_at(text, i)
++        if in_string:
++            if ch == "\\":
++                i = i + 1
++            else:
++                if ch == "\"":
++                    in_string = false
++        else:
++            if ch == "\"":
++                in_string = true
++            if ch == "(" or ch == "[" or ch == "{":
++                depth = depth + 1
++            if ch == ")" or ch == "]" or ch == "}":
++                depth = depth - 1
++            if ch == "," and depth == 0:
++                let part = seed_lowering_strip(substring(text, start, i))
++                if part != "":
++                    params = append(params, part)
++                start = i + 1
+         i = i + 1
+     if start < n:
+         let tail = seed_lowering_strip(substring(text, start, n))
+@@ -2000,6 +2018,112 @@ export fn seed_lowering_split_params(text):
+             params = append(params, tail)
+     return params
+ 
++export fn seed_lowering_param_default_pos(spec):
++    # Top-level single "=" position in a parameter spec, or -1.
++    # "==", ">=", "<=", "!=" inside a default do not count, and
++    # neither does "=" nested in brackets or a string.
++    let n = len(spec)
++    let i = 0
++    let depth = 0
++    let in_string = false
++    while true:
++        if i >= n:
++            break
++        let ch = char_at(spec, i)
++        if in_string:
++            if ch == "\\":
++                i = i + 1
++            else:
++                if ch == "\"":
++                    in_string = false
++        else:
++            if ch == "\"":
++                in_string = true
++            if ch == "(" or ch == "[" or ch == "{":
++                depth = depth + 1
++            if ch == ")" or ch == "]" or ch == "}":
++                depth = depth - 1
++            if ch == "=" and depth == 0:
++                let prev_ok = true
++                if i > 0:
++                    let prev = char_at(spec, i - 1)
++                    if prev == "=" or prev == ">" or prev == "<" or prev == "!":
++                        prev_ok = false
++                let next_ok = true
++                if i + 1 < n and char_at(spec, i + 1) == "=":
++                    next_ok = false
++                if prev_ok and next_ok:
++                    return i
++        i = i + 1
++    return 0 - 1
++
++export fn seed_lowering_parse_params(text):
++    # Parameter specs -> {params: [names], defaults: [expr|none]}.
++    # Annotations ("name: text") are stripped to the bare name (the
++    # seed slice does not typecheck guest code; binding the raw spec
++    # text made every annotated parameter unknown_local). A default
++    # ("name: text = \"World\"", "height = 1") is parsed as an
++    # expression AST evaluated by the function prologue when the
++    # caller omits the argument (see seed_lowering_param_prologue).
++    let names = []
++    let defaults = []
++    for spec in seed_lowering_split_params(text):
++        let eq_pos = seed_lowering_param_default_pos(spec)
++        let head = spec
++        let default_expr = none
++        if eq_pos >= 0:
++            head = seed_lowering_strip(substring(spec, 0, eq_pos))
++            default_expr = seed_parse_expr(seed_lowering_strip(substring(spec, eq_pos + 1, len(spec))))
++        let colon_pos = seed_lowering_index_of(head, ":", 0)
++        if colon_pos >= 0:
++            head = seed_lowering_strip(substring(head, 0, colon_pos))
++        names = append(names, head)
++        defaults = append(defaults, default_expr)
++    return {"defaults": defaults, "params": names}
++
++export fn seed_lowering_min_argc(params, defaults):
++    # Smallest positional argc that binds every required parameter:
++    # one past the last parameter without a default.
++    let min_argc = 0
++    let i = 0
++    while true:
++        if i >= len(params):
++            break
++        if i >= len(defaults) or defaults[i] == none:
++            min_argc = i + 1
++        i = i + 1
++    return min_argc
++
++export fn seed_lowering_stmt_defaults(stmt):
++    if contains(json(stmt), "\"defaults\""):
++        return stmt["defaults"]
++    let defaults = []
++    for param in stmt["params"]:
++        defaults = append(defaults, none)
++    return defaults
++
++export fn seed_lowering_param_prologue(params, defaults, base):
++    # Instructions run at function entry: a parameter the caller
++    # omitted is bound to the missing-argument sentinel by the VM
++    # and both C backends; replace it with the default expression,
++    # evaluated here so it sees earlier parameters and captures,
++    # matching the reference evaluator. Passing the sentinel text
++    # explicitly also triggers the default (declared, negligible).
++    let instrs = []
++    let i = 0
++    while true:
++        if i >= len(params):
++            break
++        if i < len(defaults) and defaults[i] != none:
++            let check = [{"name": params[i], "op": "load"}, {"op": "const", "value": "__zepa_missing_arg__"}, {"op": "equal"}]
++            let assign = seed_compile_expr(defaults[i], base + len(instrs) + 4)
++            assign = append(assign, {"name": params[i], "op": "store"})
++            instrs = seed_lowering_concat(instrs, check)
++            instrs = append(instrs, {"op": "jump_if_false", "target": base + len(instrs) + 1 + len(assign)})
++            instrs = seed_lowering_concat(instrs, assign)
++        i = i + 1
++    return instrs
++
+ export fn seed_lowering_is_identifier(name):
+     if len(name) == 0:
+         return false
+@@ -2050,6 +2174,38 @@ export fn seed_lowering_strip_visibility(text):
+         return seed_lowering_strip(substring(text, 10, len(text)))
+     return text
+ 
++export fn seed_lowering_matching_close(text, open_pos):
++    # Index of the ")" matching the "(" at open_pos (string aware),
++    # so a default containing ")" or a return annotation after the
++    # parameter list cannot truncate/extend the specs. Falls back
++    # to the last ")" for malformed headers (diagnostics report
++    # those before compile).
++    let n = len(text)
++    let i = open_pos
++    let depth = 0
++    let in_string = false
++    while true:
++        if i >= n:
++            break
++        let ch = char_at(text, i)
++        if in_string:
++            if ch == "\\":
++                i = i + 1
++            else:
++                if ch == "\"":
++                    in_string = false
++        else:
++            if ch == "\"":
++                in_string = true
++            if ch == "(":
++                depth = depth + 1
++            if ch == ")":
++                depth = depth - 1
++                if depth == 0:
++                    return i
++        i = i + 1
++    return seed_lowering_rindex_of(text, ")")
++
+ export fn seed_parse_fn_header(text, prefix_len):
+     let header = text
+     if ends_with(text, ":"):
+@@ -2057,9 +2213,9 @@ export fn seed_parse_fn_header(text, prefix_len):
+     let fn_rest = seed_lowering_strip(substring(header, prefix_len, len(header)))
+     let fn_open = seed_lowering_index_of(fn_rest, "(", 0)
+     let fn_name = seed_lowering_strip(substring(fn_rest, 0, fn_open))
+-    let fn_close = seed_lowering_rindex_of(fn_rest, ")")
+-    let fn_params = seed_lowering_split_params(substring(fn_rest, fn_open + 1, fn_close))
+-    return {"name": fn_name, "params": fn_params}
++    let fn_close = seed_lowering_matching_close(fn_rest, fn_open)
++    let parsed_params = seed_lowering_parse_params(substring(fn_rest, fn_open + 1, fn_close))
++    return {"defaults": parsed_params["defaults"], "name": fn_name, "params": parsed_params["params"]}
+ 
+ export fn seed_lowering_class_header(text):
+     let header = text
+@@ -2076,13 +2232,16 @@ export fn seed_lowering_class_header(text):
+         rest = substring(rest, 0, space_pos)
+     return {"base": none, "name": rest}
+ 
+-export fn seed_lowering_method_params(params):
++export fn seed_lowering_method_params(params, defaults):
+     if len(params) > 0 and params[0] == "self":
+-        return params
++        return {"defaults": defaults, "params": params}
+     let result = ["self"]
+     for param in params:
+         result = append(result, param)
+-    return result
++    let result_defaults = [none]
++    for default_expr in defaults:
++        result_defaults = append(result_defaults, default_expr)
++    return {"defaults": result_defaults, "params": result}
+ 
+ export fn seed_lowering_name_seen(names, name):
+     for existing in names:
+@@ -2495,9 +2654,12 @@ export fn seed_lower_stmt_ctx(stmt, base, ctx):
+     if kind == "export_name":
+         return [{"op": "const", "value": stmt["name"]}, {"name": stmt["name"], "op": "load"}, {"op": "export_value"}]
+     if kind == "function":
+-        let closure_body = seed_lower_stmts_ctx(stmt["body"], base + 1, 0 - 1)
++        let closure_defaults = seed_lowering_stmt_defaults(stmt)
++        let closure_prologue = seed_lowering_param_prologue(stmt["params"], closure_defaults, base + 1)
++        let closure_body = seed_lower_stmts_ctx(stmt["body"], base + 1 + len(closure_prologue), 0 - 1)
++        closure_body = seed_lowering_concat(closure_prologue, closure_body)
+         closure_body = append(closure_body, {"op": "return_none"})
+-        let closure_def = {"binding": stmt["name"], "captures": seed_lowering_closure_captures(stmt), "end": base + 1 + len(closure_body), "entry": base + 1, "name": stmt["name"] + "__zepa_closure_" + str(base), "op": "function_def", "params": stmt["params"]}
++        let closure_def = {"binding": stmt["name"], "captures": seed_lowering_closure_captures(stmt), "end": base + 1 + len(closure_body), "entry": base + 1, "min_argc": seed_lowering_min_argc(stmt["params"], closure_defaults), "name": stmt["name"] + "__zepa_closure_" + str(base), "op": "function_def", "params": stmt["params"]}
+         return seed_lowering_concat([closure_def], closure_body)
+     if kind == "set_index":
+         let set_index_instrs = [{"name": stmt["name"], "op": "load"}]
+@@ -2662,7 +2824,8 @@ export fn seed_parse_stmt(lines, idx, indent):
+                     if class_i + 1 < len(lines) and lines[class_i + 1]["indent"] > class_body_indent:
+                         let member_body_indent = lines[class_i + 1]["indent"]
+                         member_body = seed_parse_block(lines, class_i + 1, member_body_indent)
+-                    class_methods = append(class_methods, {"body": member_body["stmts"], "kind": "method", "name": member_name, "params": seed_lowering_method_params(member_header["params"])})
++                    let member_params = seed_lowering_method_params(member_header["params"], member_header["defaults"])
++                    class_methods = append(class_methods, {"body": member_body["stmts"], "defaults": member_params["defaults"], "kind": "method", "name": member_name, "params": member_params["params"]})
+                     class_i = member_body["idx"]
+                 else:
+                     if starts_with(member_text, "let "):
+@@ -2689,12 +2852,12 @@ export fn seed_parse_stmt(lines, idx, indent):
+         let export_fn_header = seed_parse_fn_header(text, 10)
+         let export_fn_body_indent = lines[idx + 1]["indent"]
+         let export_fn_body_parsed = seed_parse_block(lines, idx + 1, export_fn_body_indent)
+-        return {"idx": export_fn_body_parsed["idx"], "stmt": {"body": export_fn_body_parsed["stmts"], "exported": true, "kind": "function", "name": export_fn_header["name"], "params": export_fn_header["params"]}}
++        return {"idx": export_fn_body_parsed["idx"], "stmt": {"body": export_fn_body_parsed["stmts"], "defaults": export_fn_header["defaults"], "exported": true, "kind": "function", "name": export_fn_header["name"], "params": export_fn_header["params"]}}
+     if starts_with(text, "fn "):
+         let fn_header = seed_parse_fn_header(text, 3)
+         let fn_body_indent = lines[idx + 1]["indent"]
+         let fn_body_parsed = seed_parse_block(lines, idx + 1, fn_body_indent)
+-        return {"idx": fn_body_parsed["idx"], "stmt": {"body": fn_body_parsed["stmts"], "kind": "function", "name": fn_header["name"], "params": fn_header["params"]}}
++        return {"idx": fn_body_parsed["idx"], "stmt": {"body": fn_body_parsed["stmts"], "defaults": fn_header["defaults"], "kind": "function", "name": fn_header["name"], "params": fn_header["params"]}}
+     if starts_with(text, "if "):
+         let if_cond_text = seed_lowering_strip(seed_lowering_rstrip_colons(substring(text, 3, len(text))))
+         let if_cond = seed_parse_expr(if_cond_text)
+@@ -2842,7 +3005,7 @@ export fn seed_compile_program(source):
+                 method_index = method_index + 1
+             let class_methods = fn["methods"]
+             if len(field_stmts) > 0 and not has_init:
+-                class_methods = seed_lowering_concat([{"body": field_stmts, "kind": "method", "name": "__init__", "params": ["self"]}], class_methods)
++                class_methods = seed_lowering_concat([{"body": field_stmts, "defaults": [none], "kind": "method", "name": "__init__", "params": ["self"]}], class_methods)
+             let class_block = []
+             let class_method_index = 0
+             while true:
+@@ -2853,12 +3016,15 @@ export fn seed_compile_program(source):
+                 if method["name"] == "__init__" and has_init:
+                     method_stmts = seed_lowering_concat_copy(field_stmts, method_stmts)
+                 let mdef_index = class_index + 1 + len(class_block)
+-                let method_body = seed_lower_stmts(method_stmts, mdef_index + 1)
++                let method_defaults = seed_lowering_stmt_defaults(method)
++                let method_prologue = seed_lowering_param_prologue(method["params"], method_defaults, mdef_index + 1)
++                let method_body = seed_lower_stmts(method_stmts, mdef_index + 1 + len(method_prologue))
++                method_body = seed_lowering_concat(method_prologue, method_body)
+                 if method["name"] == "__init__":
+                     method_body = seed_lowering_concat(method_body, [{"name": "self", "op": "load"}, {"op": "return_value"}])
+                 else:
+                     method_body = append(method_body, {"op": "return_none"})
+-                class_block = append(class_block, {"end": mdef_index + 1 + len(method_body), "entry": mdef_index + 1, "name": method["name"], "op": "function_def", "owner": fn["name"], "params": method["params"]})
++                class_block = append(class_block, {"end": mdef_index + 1 + len(method_body), "entry": mdef_index + 1, "min_argc": seed_lowering_min_argc(method["params"], method_defaults), "name": method["name"], "op": "function_def", "owner": fn["name"], "params": method["params"]})
+                 class_block = seed_lowering_concat(class_block, method_body)
+                 class_method_index = class_method_index + 1
+             let class_parents = []
+@@ -2868,7 +3034,10 @@ export fn seed_compile_program(source):
+             program = seed_lowering_concat(program, class_block)
+         else:
+             let fdef_index = len(program)
+-            let fn_body = seed_lower_stmts(fn["body"], fdef_index + 1)
++            let fn_defaults = seed_lowering_stmt_defaults(fn)
++            let fn_prologue = seed_lowering_param_prologue(fn["params"], fn_defaults, fdef_index + 1)
++            let fn_body = seed_lower_stmts(fn["body"], fdef_index + 1 + len(fn_prologue))
++            fn_body = seed_lowering_concat(fn_prologue, fn_body)
+             # Fall-off epilogue (M5 lowering-gap fix, mirrors
+             # compile.py compile_program): plain fns previously fell
+             # through into the next definition/main/call site.
+@@ -2877,7 +3046,7 @@ export fn seed_compile_program(source):
+             # goldens for return-terminated bodies.
+             if len(fn["body"]) == 0 or fn["body"][len(fn["body"]) - 1]["kind"] != "return":
+                 fn_body = append(fn_body, {"op": "return_none"})
+-            program = append(program, {"end": fdef_index + 1 + len(fn_body), "entry": fdef_index + 1, "name": fn["name"], "op": "function_def", "params": fn["params"]})
++            program = append(program, {"end": fdef_index + 1 + len(fn_body), "entry": fdef_index + 1, "min_argc": seed_lowering_min_argc(fn["params"], fn_defaults), "name": fn["name"], "op": "function_def", "params": fn["params"]})
+             program = seed_lowering_concat(program, fn_body)
+     for main_stmt in main:
+         program = seed_lowering_concat(program, seed_lower_stmt(main_stmt, len(program)))
+diff --git a/bootstrap/contracts/CLI_PARITY_DIVERGENCES.tsv b/bootstrap/contracts/CLI_PARITY_DIVERGENCES.tsv
+index 4266705..dc9d03e 100644
+--- a/bootstrap/contracts/CLI_PARITY_DIVERGENCES.tsv
++++ b/bootstrap/contracts/CLI_PARITY_DIVERGENCES.tsv
+@@ -18,8 +18,6 @@ help	help-text	seed prints one-line usage; Rust prints full multi-section help
+ help-short	help-text	seed prints one-line usage; Rust prints full multi-section help
+ unknown	help-text	same exit 2 and unknown_command line, but usage text/stream differ as in help
+ run-noarg	help-text	usage text/stream differ as in help (both exit 2)
+-run-greet	language-feature	seed VM does not apply default parameter values: greet() fails arity_error:greet; Rust prints both greetings. Also breaks examples/default_parameters.zp on the seed binary
+-run-builtins	language-feature	seed VM lacks url_parse/config_dir/config_path guest builtins (unknown_call:url_parse); scripts/p3_smoke.zp fails on the seed binary
+ run-argv	seed-superset	seed run passes trailing args to argv(); Rust run rejects extra args with usage exit 2
+ run-bad	diagnostic-wording	same exit 1; seed syntax diagnostic wording/position differ from Rust
+ run-missing	diagnostic-wording	same exit 1; seed error: file_not_found:<path> vs Rust OS error wording
+diff --git a/docs/CURRENT_STATUS_EN.md b/docs/CURRENT_STATUS_EN.md
+index 9e0dd3c..a532c10 100644
+--- a/docs/CURRENT_STATUS_EN.md
++++ b/docs/CURRENT_STATUS_EN.md
+@@ -1,10 +1,10 @@
+ # Zepa Current Status
+ 
+ **Status label:** active
+-**Latest release:** v2.15.0 prepared on master `56d4ad1` (CI #1459 green, Linux+Windows; tag/assets pending — until they publish, [v2.14.0](https://github.com/hidecard/zepa/releases/tag/v2.14.0) remains the Latest downloadable release): `http_serve`/`http_serve_options`, argon2id `password_hash`/`password_verify`/`password_needs_rehash` + `random_bytes` (crypto capability + publish permission), `tcp_exchange`/`tcp_exchange_b64` + TCP connection handles, binary SCRAM crypto helpers; self-host batches 2–6 + tagged values + native parser/typecheck/driver rewire landed (seed CLI surface gaps: 0 rows; fixpoint seed2.c == seed3.c byte-identical locally, CI fixpoint gate wired); registry **79 packages live** (signing pending, checksum-only; `web` 0.2.0); B4 **partial (Linux+Windows, CI #1459 green), macOS pending** — not full 3-platform B4, not full green; last full 3-platform evidence CI #1303 on `6a471fa`; macOS release asset pending; no code signatures/release manifest yet. Shipped CLI is the Rust reference (`self_hosted=false` — flip audit 2027-01-01: not ready, see `docs/SELF_HOSTING_FIXPOINT_EN.md`).
++**Latest release:** [v2.15.0](https://github.com/hidecard/zepa/releases/tag/v2.15.0) released 2027-01-02 (tag `f38ffa2`; CI #1466 green 22/22, Linux+Windows; Linux+Windows archives only — macOS archive, code signatures, and release manifest pending): `http_serve`/`http_serve_options`, argon2id `password_hash`/`password_verify`/`password_needs_rehash` + `random_bytes` (crypto capability + publish permission), `tcp_exchange`/`tcp_exchange_b64` + TCP connection handles, binary SCRAM crypto helpers; self-host batches 2–6 + tagged values + native parser/typecheck/driver rewire landed (seed CLI surface gaps: 0 rows; fixpoint seed2.c == seed3.c byte-identical locally, CI fixpoint gate wired); registry **79 packages live** (signing pending, checksum-only; `web` 0.2.0); B4 **partial (Linux+Windows, CI #1466 green 22/22), macOS pending** — not full 3-platform B4, not full green; last full 3-platform evidence CI #1303 on `6a471fa`; macOS release asset pending; no code signatures/release manifest yet. Shipped CLI is the Rust reference (`self_hosted=false` — flip audit 2027-01-01: not ready, see `docs/SELF_HOSTING_FIXPOINT_EN.md`).
+ **Current release line:** v2.15.0
+-**Bootstrap stage:** B4 partial for the current tree (Linux+Windows, CI #1459 green on master `56d4ad1`; macOS pending — not full 3-platform B4, not full green; last full 3-platform evidence CI #1303 on `6a471fa`); earlier B4 acceptance-contract certification (CI #1231) is historical and does not cover current master; Rust remains reference owner (`self_hosted=false`)
+-**Last updated:** 2027-01-01 (v2.15.0 prepared, master `56d4ad1`, CI #1459 green Linux+Windows; tag/assets pending, v2.14.0 still Latest downloadable; registry **79 packages live**, signing pending/checksum-only; `web` 0.2.0 live; B4 partial, macOS pending — not full green; macOS asset pending; `self_hosted=false`)
++**Bootstrap stage:** B4 partial for the current tree (Linux+Windows, CI #1466 green 22/22 on tag `f38ffa2`; macOS pending — not full 3-platform B4, not full green; last full 3-platform evidence CI #1303 on `6a471fa`); earlier B4 acceptance-contract certification (CI #1231) is historical and does not cover current master; Rust remains reference owner (`self_hosted=false`)
++**Last updated:** 2027-01-02 (v2.15.0 released, tag `f38ffa2`, CI #1466 green 22/22 Linux+Windows; Linux+Windows archives only, macOS archive/signatures/manifest pending; registry **79 packages live**, signing pending/checksum-only; `web` 0.2.0 live; SDKs v0.3.0; VS Code extension v0.3.1; Zepa Studio WASM pinned v2.14.0, 88 entries; B4 partial, macOS pending — not full green; `self_hosted=false`)
+ **Roadmap phase:** Phase 0 — self-hosting and B4 certification; later AI-native phases remain planned and are not represented as completed product capability.
+ 
+ > Zepa is a Rust reference/native implementation. The Zepa lexer, parser, type-checker, and typed-IR work under `bootstrap/` remains provisional and corpus-limited. Recent B4 work has migrated bounded Zepa-owned runtime/lowering slices for numeric and generic collections, strings, options/errors, locals, function frames, and closure captures. A new `driver_compile_c_source()` path now promotes, lowers, validates, and emits C through the Zepa-owned backend, with a dedicated CI gate. B4 was **certified within its acceptance-contract scope** (see "B4 status" below): first earned under the former Zap name in CI run [50457457324](https://github.com/hidecard/zepa/actions/runs/50457457324), re-earned under the Zepa name in full-evidence CI #1231 (20/20, master `32e80f9`, 2026-12-25) with genuine seed evidence on Linux, Windows, and macOS. Full production compiler ownership beyond that scope remains incomplete and Rust remains reference owner.
+@@ -203,3 +203,5 @@ B4 certification closes the bootstrap acceptance contract; it does not make Zepa
+ - Native parser/typecheck/driver rewire (local pre-do, 2027-01-01, on master 5c10f01, CI1457 green): `seed_tooling.zp` imports `compiler_driver.zp`, so seed `bootstrap ast|typed-ir|diagnostics` emit the b1 parser / b2 typed-IR artifacts verbatim (typed-ir candidate schema 4, type diagnostics inside the artifact), `driver check|build|run|test` run the owned `driver_command` native-compiled in the seed (typed-IR + bytecode artifacts, no `seed_frontend` scope label; `driver check` now fails on type diagnostics, check/build agree), LSP diagnostics are b1 parser + b2 typecheck + style, explain-route syntax pre-check is b1. Seed subject grows ~12.7k source lines (emitted C 237,392 → 395,226 lines); self-compile first OOMed (>5.5 GiB), fixed semantics-preservingly by in-place `seed_lowering_concat` (copy variant where left is reused, jump lengths precomputed), chunked slice+join string building in tokenizer/diagnostic-mask/formatter, and owned-runtime string hash-consing — self-emit peak 2.74 GiB. Sole if-expression in `bootstrap/b1/parser.zp` rewritten if/return (Python seed compiler cannot lower it; seed1 must compile the parser now). Gate `verify_b4_seed_tooling.sh` 83/83 PASS on seed2, fixpoint seed2.c == seed3.c byte-identical (395,226 lines, Linux, clang; cc link split from emit locally for memory, sqlite linked from system .so.0). Docs SELF_HOSTING_TOOLING_EN/MM updated. self_hosted=false; driver status still candidate/`delegation_ready: false`, shipped binary still the reference build; CI Linux+Windows (incl. Windows link of the larger seed C) required before landing.
+ 
+ - v2.15.0 preparation (2027-01-01, master `56d4ad1`, CI #1459 green Linux+Windows): version bump sweep (Cargo/lockfiles/WASM pin/seed version/docs release lines), release notes `docs/RELEASE_2.15.0_EN.md`/`_MM.md`, CURRENT_STATUS header flip. Self-host flip readiness audit: **not ready** — seed CLI surface gaps are 0 rows and batches 2–6 + tagged values + native rewire are on master with local fixpoint byte-identity, but the shipped binary is still the Rust reference, driver status is candidate/`delegation_ready: false`, Windows/macOS fixpoint + seed2 repo-gate evidence on this master and the shipped-CLI ownership scope decision are still owed, and macOS B4/asset remain pending (partial B4). `self_hosted=false` stands; see `docs/SELF_HOSTING_FIXPOINT_EN.md` flip rule. Tag/assets pending at prep time; v2.14.0 remains Latest downloadable until v2.15.0 assets publish and are smoke-verified.
++
++- v2.15.0 release (2027-01-02, tag `f38ffa2`, CI #1466 green 22/22 Linux+Windows): Linux+Windows archives only; macOS archive, code signatures, and release manifest pending; B4 partial (not full 3-platform B4); registry 79 packages live (`web` 0.2.0); SDKs v0.3.0; VS Code extension v0.3.1; Zepa Studio WASM pinned v2.14.0 (88 entries); shipped CLI is the Rust reference, `self_hosted=false`.
+diff --git a/docs/CURRENT_STATUS_MM.md b/docs/CURRENT_STATUS_MM.md
+index 6b950b6..c59b34e 100644
+--- a/docs/CURRENT_STATUS_MM.md
++++ b/docs/CURRENT_STATUS_MM.md
+@@ -1,10 +1,10 @@
+ # Zepa လက်ရှိအခြေအနေ
+ 
+ **အခြေအနေ label:** active
+-**နောက်ဆုံး release:** v2.15.0 ကို master `56d4ad1` တွင် ပြင်ဆင်ပြီး (CI #1459 green, Linux+Windows; tag/assets ကျန်သေး — publish မလုပ်မချင်း [v2.14.0](https://github.com/hidecard/zepa/releases/tag/v2.14.0) က Latest downloadable release ဖြစ်သည်): `http_serve`/`http_serve_options`, argon2id `password_hash`/`password_verify`/`password_needs_rehash` + `random_bytes` (crypto capability + publish permission), `tcp_exchange`/`tcp_exchange_b64` + TCP connection handle များ, binary SCRAM crypto helper များ; self-host batch 2–6 + tagged values + native parser/typecheck/driver rewire ရောက်ပြီး (seed CLI surface gap: 0 row; fixpoint seed2.c == seed3.c byte-identical local, CI fixpoint gate ချိတ်ပြီး); registry **package 79 ခု live** (signing ကျန်, checksum-only; `web` 0.2.0); B4 **partial (Linux+Windows, CI #1459 green), macOS ကျန်သေး** — full 3-platform B4 မဟုတ်, full green မဟုတ်; နောက်ဆုံး full 3-platform အထောက်အထား CI #1303 (`6a471fa`); macOS release asset ကျန်သေး; code signature/release manifest မရသေးပါ။ Shipped CLI သည် Rust reference (`self_hosted=false` — flip audit 2027-01-01: မရသေးပါ, `docs/SELF_HOSTING_FIXPOINT_MM.md` ကြည့်ပါ)။
++**နောက်ဆုံး release:** [v2.15.0](https://github.com/hidecard/zepa/releases/tag/v2.15.0) ကို 2027-01-02 တွင် ထုတ်ပြီး (tag `f38ffa2`; CI #1466 green 22/22, Linux+Windows; Linux+Windows archive များသာ — macOS archive, code signature, release manifest ကျန်သေး): `http_serve`/`http_serve_options`, argon2id `password_hash`/`password_verify`/`password_needs_rehash` + `random_bytes` (crypto capability + publish permission), `tcp_exchange`/`tcp_exchange_b64` + TCP connection handle များ, binary SCRAM crypto helper များ; self-host batch 2–6 + tagged values + native parser/typecheck/driver rewire ရောက်ပြီး (seed CLI surface gap: 0 row; fixpoint seed2.c == seed3.c byte-identical local, CI fixpoint gate ချိတ်ပြီး); registry **package 79 ခု live** (signing ကျန်, checksum-only; `web` 0.2.0); B4 **partial (Linux+Windows, CI #1466 green 22/22), macOS ကျန်သေး** — full 3-platform B4 မဟုတ်, full green မဟုတ်; နောက်ဆုံး full 3-platform အထောက်အထား CI #1303 (`6a471fa`); macOS release asset ကျန်သေး; code signature/release manifest မရသေးပါ။ Shipped CLI သည် Rust reference (`self_hosted=false` — flip audit 2027-01-01: မရသေးပါ, `docs/SELF_HOSTING_FIXPOINT_MM.md` ကြည့်ပါ)။
+ **လက်ရှိ release line:** v2.15.0
+-**Bootstrap stage:** လက်ရှိ tree အတွက် B4 partial (Linux+Windows, master `56d4ad1` တွင် CI #1459 green; macOS ကျန်သေး — full 3-platform B4 မဟုတ်, full green မဟုတ်; နောက်ဆုံး full 3-platform အထောက်အထား CI #1303, `6a471fa`); အရင် B4 acceptance-contract certification (CI #1231) က သမိုင်းဖြစ်ပြီး လက်ရှိ master ကို မလွှမ်းခြုံပါ; Rust က reference owner ဆက်ရှိ (`self_hosted=false`)
+-**နောက်ဆုံး update:** 2027-01-01 (v2.15.0 ပြင်ဆင်ပြီး, master `56d4ad1`, CI #1459 green Linux+Windows; tag/assets ကျန်သေး, v2.14.0 က Latest downloadable ဆက်ရှိ; registry **package 79 ခု live**, signing ကျန်/checksum-only; `web` 0.2.0 live; B4 partial, macOS ကျန် — full green မဟုတ်; macOS asset ကျန်; `self_hosted=false`)
++**Bootstrap stage:** လက်ရှိ tree အတွက် B4 partial (Linux+Windows, tag `f38ffa2` တွင် CI #1466 green 22/22; macOS ကျန်သေး — full 3-platform B4 မဟုတ်, full green မဟုတ်; နောက်ဆုံး full 3-platform အထောက်အထား CI #1303, `6a471fa`); အရင် B4 acceptance-contract certification (CI #1231) က သမိုင်းဖြစ်ပြီး လက်ရှိ master ကို မလွှမ်းခြုံပါ; Rust က reference owner ဆက်ရှိ (`self_hosted=false`)
++**နောက်ဆုံး update:** 2027-01-02 (v2.15.0 ထုတ်ပြီး, tag `f38ffa2`, CI #1466 green 22/22 Linux+Windows; Linux+Windows archive များသာ, macOS archive/signature/manifest ကျန်; registry **package 79 ခု live**, signing ကျန်/checksum-only; `web` 0.2.0 live; SDK v0.3.0; VS Code extension v0.3.1; Zepa Studio WASM v2.14.0 pin, entry 88 ခု; B4 partial, macOS ကျန် — full green မဟုတ်; `self_hosted=false`)
+ 
+ > Zepa သည် Rust reference/native implementation ဖြစ်သည်။ `bootstrap/` အောက်ရှိ Zepa lexer၊ parser၊ type-checker နှင့် typed-IR အလုပ်များသည် provisional၊ corpus-limited ဖြစ်ဆဲဖြစ်သည်။ B4 အလုပ်များတွင် numeric/generic collection၊ string၊ option/error၊ locals၊ function frame နှင့် closure capture runtime/lowering slice များကို Zepa-owned အဖြစ် တိုးချဲ့ထားပါသည်။ `driver_compile_c_source()` လမ်းကြောင်းအသစ်သည် typed-IR promote၊ lower၊ validate နှင့် C emit ကို Zepa-owned backend ဖြင့် တိုက်ရိုက်လုပ်ဆောင်ပြီး သီးသန့် CI gate ပါဝင်လာပါသည်။ B4 ကို **acceptance-contract scope အတွင်း ယခင် certified** — re-earned under the Zepa name 2026-12-25 (full-evidence CI #1231, 20/20, master `32e80f9`) ရရှိခဲ့သည် (အောက်ပါ "B4 status" ကြည့်ပါ) — genuine seed evidence သည် Linux၊ Windows၊ macOS သုံးခုလုံးတွင် CI run [50457457324](https://github.com/hidecard/zepa/actions/runs/50457457324) ၌ အောင်မြင်ခဲ့သည်။ Full production compiler ownership သည် ထို scope အပြင် ဆက်လက်မပြီးသေးဘဲ Rust က reference owner ဆက်ရှိသည်။
+ 
+@@ -196,3 +196,5 @@ B4 certification သည် bootstrap acceptance contract ကို ပိတ်
+ - Native parser/typecheck/driver rewire (local pre-do, 2027-01-01, master 5c10f01 ပေါ်, CI1457 green): `seed_tooling.zp` က `compiler_driver.zp` ကို import လုပ်တော့တယ်၊ seed `bootstrap ast|typed-ir|diagnostics` က b1 parser / b2 typed-IR artifact အတိအကျ ထုတ်တယ် (typed-ir candidate schema 4, type diagnostic က artifact ထဲမှာ), `driver check|build|run|test` က owned `driver_command` ကို seed ထဲမှာ native-compiled run တယ် (typed-IR + bytecode artifact, `seed_frontend` scope label မပါ၊ `driver check` က type diagnostic ရှိရင် fail တော့တယ်, check/build သဘောတူ), LSP diagnostics က b1 parser + b2 typecheck + style, explain-route syntax pre-check က b1။ Seed subject က source line ~12.7k တိုးလာတယ် (emitted C 237,392 → 395,226 line)၊ self-compile အရင် OOM ဖြစ်ခဲ့တယ် (>5.5 GiB), semantics မပြောင်းဘဲ ပြင်တယ် — in-place `seed_lowering_concat` (left ပြန်သုံးရင် copy variant, jump length ကြိုတွက်), tokenizer/diagnostic-mask/formatter မှာ chunked slice+join, owned-runtime string hash-consing — self-emit peak 2.74 GiB။ `bootstrap/b1/parser.zp` ထဲက တစ်ခုတည်းသော if-expression ကို if/return ပြန်ရေးတယ် (Python seed compiler က lower မလုပ်နိုင်၊ seed1 က parser ကို compile လုပ်ရတော့မယ်)။ Gate `verify_b4_seed_tooling.sh` seed2 မှာ 83/83 PASS, fixpoint seed2.c == seed3.c byte-identical (395,226 line, Linux, clang)။ Docs SELF_HOSTING_TOOLING_EN/MM update လုပ်ပြီး။ self_hosted=false၊ driver status က candidate/`delegation_ready: false` ပဲ၊ shipped binary က reference build ပဲ၊ landing မလုပ်ခင် CI Linux+Windows (seed C ကြီးလာတာကို Windows link အပါ) လိုပါတယ်။
+ 
+ - v2.15.0 ပြင်ဆင်မှု (2027-01-01, master `56d4ad1`, CI #1459 green Linux+Windows): version bump sweep (Cargo/lockfile/WASM pin/seed version/docs release line များ), release notes `docs/RELEASE_2.15.0_EN.md`/`_MM.md`, CURRENT_STATUS header flip။ Self-host flip readiness audit: **မရသေးပါ** — seed CLI surface gap 0 row ဖြစ်ပြီး batch 2–6 + tagged values + native rewire master ပေါ်ရောက်ကာ local fixpoint byte-identity ရှိသော်လည်း shipped binary သည် Rust reference ပင် ဖြစ်ပြီး driver status candidate/`delegation_ready: false`, ဤ master တွင် Windows/macOS fixpoint + seed2 repo-gate evidence နှင့် shipped-CLI ownership scope ဆုံးဖြတ်ချက် ကျန်သေးကာ macOS B4/asset ကျန်သေးသည် (partial B4)။ `self_hosted=false` ဆက်ရှိ; `docs/SELF_HOSTING_FIXPOINT_MM.md` flip rule ကြည့်ပါ။ Prep အချိန်တွင် tag/assets ကျန်သေးပြီး v2.15.0 asset များ publish + smoke verify မလုပ်မချင်း v2.14.0 က Latest downloadable ဆက်ဖြစ်သည်။
++
++- v2.15.0 release (2027-01-02, tag `f38ffa2`, CI #1466 green 22/22 Linux+Windows): Linux+Windows archive များသာ; macOS archive, code signature, release manifest ကျန်သေး; B4 partial (full 3-platform B4 မဟုတ်); registry package 79 ခု live (`web` 0.2.0); SDK v0.3.0; VS Code extension v0.3.1; Zepa Studio WASM v2.14.0 pin (entry 88 ခု); shipped CLI သည် Rust reference, `self_hosted=false`။
+diff --git a/docs/RELEASE_2.15.0_EN.md b/docs/RELEASE_2.15.0_EN.md
+index 60feaff..4ccdf7f 100644
+--- a/docs/RELEASE_2.15.0_EN.md
++++ b/docs/RELEASE_2.15.0_EN.md
+@@ -1,16 +1,10 @@
+-<!-- Preparation note (remove before publishing): prepared 2027-01-01
+-on master 56d4ad1, CI #1459 green (Linux+Windows). Before tagging,
+-re-run CI on the bump head and fill in that verdict + the exact
+-published asset count below; a release is its assets, not its tag.
+-Do not publish these notes as "Latest" until the Linux+Windows
+-archives + per-archive .sha256 are attached and smoke-verified
+-from the downloaded bytes. -->
+-
+ # Zepa v2.15.0 — release notes
+ 
+ Language, runtime, and self-hosting progress since v2.14.0.
+-Prepared 2027-01-01 on master `56d4ad1` (CI #1459 green,
+-Linux+Windows). B4 evidence is partial (Linux+Windows), macOS
++Released 2027-01-02 (tag `f38ffa2`; CI #1466 green 22/22,
++Linux+Windows; Linux+Windows archives only, no macOS archive,
++code signatures, or release manifest yet). B4 evidence is partial
++(Linux+Windows), macOS
+ pending — not full 3-platform B4, not full green; last full
+ 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false`.
+ 
+@@ -61,7 +55,7 @@ pending — not full 3-platform B4, not full green; last full
+   `docs/SELF_HOSTING_FIXPOINT_EN.md`).
+ - **Registry: 79 packages live** at
+   https://zepalang-dev.github.io/zepa-packages/index.json
+-  (`web` 0.2.0; re-verify the count live on release day), signing
++  (`web` 0.2.0), signing
+   pending, checksum-only. `zepa add <name> <version>` syntax.
+ - **Editor/docs.** VS Code grammar covers the new builtins; the
+   extension versions separately (Marketplace v0.3.1 live — there is
+@@ -71,7 +65,7 @@ pending — not full 3-platform B4, not full green; last full
+ 
+ ## B4 status — partial, read exactly
+ 
+-B4 evidence for this tree is **partial**: CI **#1459** green covers
++B4 evidence for this tree is **partial**: CI **#1466** green 22/22 covers
+ **Linux + Windows**; the **macOS leg is pending** (runner budget —
+ excluded by decision, not by a pass). This is not full 3-platform
+ B4 and not "full green". The last full 3-platform evidence is
+diff --git a/docs/RELEASE_2.15.0_MM.md b/docs/RELEASE_2.15.0_MM.md
+index 1426c43..7b17e33 100644
+--- a/docs/RELEASE_2.15.0_MM.md
++++ b/docs/RELEASE_2.15.0_MM.md
+@@ -1,16 +1,10 @@
+-<!-- Preparation note (remove before publishing): prepared 2027-01-01
+-on master 56d4ad1, CI #1459 green (Linux+Windows). Before tagging,
+-re-run CI on the bump head and fill in that verdict + the exact
+-published asset count below; a release is its assets, not its tag.
+-Do not publish these notes as "Latest" until the Linux+Windows
+-archives + per-archive .sha256 are attached and smoke-verified
+-from the downloaded bytes. -->
+-
+ # Zepa v2.15.0 — release notes
+ 
+ v2.14.0 နောက်ပိုင်း language၊ runtime နှင့် self-hosting
+-တိုးတက်မှု။ 2027-01-01 တွင် master `56d4ad1` ပေါ် ပြင်ဆင်ပြီး
+-(CI #1459 green, Linux+Windows)။ B4 အထောက်အထား partial
++တိုးတက်မှု။ 2027-01-02 တွင် ထုတ်ပြီး (tag `f38ffa2`;
++CI #1466 green 22/22, Linux+Windows; Linux+Windows archive
++များသာ, macOS archive/signature/manifest မရသေး)။
++B4 အထောက်အထား partial
+ (Linux+Windows), macOS ကျန်သေး — full 3-platform B4 မဟုတ်,
+ full green မဟုတ်; နောက်ဆုံး full 3-platform အထောက်အထား
+ CI #1303 (`6a471fa`); `self_hosted=false`။
+@@ -67,7 +61,7 @@ CI #1303 (`6a471fa`); `self_hosted=false`။
+   `docs/SELF_HOSTING_FIXPOINT_MM.md` တွင် ကြည့်ပါ)။
+ - **Registry: package 79 ခု live** —
+   https://zepalang-dev.github.io/zepa-packages/index.json
+-  (`web` 0.2.0; release နေ့တွင် count live ပြန်စစ်ပါ), signing
++  (`web` 0.2.0), signing
+   ကျန်, checksum-only။ `zepa add <name> <version>` syntax။
+ - **Editor/docs။** VS Code grammar တွင် builtin အသစ်များ
+   ပါဝင်ပြီး extension သည် version သီးခြား (Marketplace v0.3.1
+@@ -79,7 +73,7 @@ CI #1303 (`6a471fa`); `self_hosted=false`။
+ ## B4 အခြေအနေ — partial, အတိအကျဖတ်ပါ
+ 
+ ဤ tree အတွက် B4 အထောက်အထားက **partial** ဖြစ်သည်: CI
+-**#1459** green က **Linux + Windows** ကို ဖုံးအုပ်ပြီး **macOS
++**#1466** green 22/22 က **Linux + Windows** ကို ဖုံးအုပ်ပြီး **macOS
+ leg ကျန်သေးသည်** (runner budget — pass ဖြင့် မဟုတ်ဘဲ
+ ဆုံးဖြတ်ချက်ဖြင့် ချန်ထားခြင်း)။ Full 3-platform B4 မဟုတ်,
+ "full green" မဟုတ်။ နောက်ဆုံး full 3-platform အထောက်အထား
+diff --git a/docs/ROADMAP.md b/docs/ROADMAP.md
+index f363249..ec4f3b3 100644
+--- a/docs/ROADMAP.md
++++ b/docs/ROADMAP.md
+@@ -1,12 +1,13 @@
+ # Zepa Roadmap
+ 
+-Honest status: v2.15.0 is prepared (2027-01-01, tag/assets pending; v2.14.0 still Latest downloadable,
+-master `56d4ad1`); registry index has 79 packages live (signing
+-pending, checksum-only); B4 partial (Linux+Windows, CI #1459 green), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false`; macOS asset pending; shipped
++Honest status: v2.15.0 released (2027-01-02, tag `f38ffa2`;
++Linux+Windows archives only, macOS archive/signatures/manifest
++pending); registry index has 79 packages live (signing
++pending, checksum-only; `web` 0.2.0); B4 partial (Linux+Windows, CI #1466 green 22/22), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false`; macOS asset pending; shipped
+ CLI is still the Rust reference (`self_hosted=false`). Language first — compiler correctness before
+ ecosystem features.
+ 
+-B4 status (literal): B4 partial (Linux+Windows, CI #1459 green), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false`; shipped CLI is the Rust reference (`self_hosted=false`).
++B4 status (literal): B4 partial (Linux+Windows, CI #1466 green 22/22), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false`; shipped CLI is the Rust reference (`self_hosted=false`).
+ 
+ 
+ ## Now (compiler maturity)
+diff --git a/docs/ROADMAP_EN.md b/docs/ROADMAP_EN.md
+index b642a2b..4f16009 100644
+--- a/docs/ROADMAP_EN.md
++++ b/docs/ROADMAP_EN.md
+@@ -2,9 +2,9 @@
+ 
+ > **Redirect:** The full 15-step roadmap, 7 milestones, and contribution tracker lives in [TODO.md](../TODO.md). This file is a convenience entry point.
+ >
+-> B4 status (literal): B4 partial (Linux+Windows, CI #1459 green), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false`; shipped CLI is the Rust reference (`self_hosted=false`).
++> B4 status (literal): B4 partial (Linux+Windows, CI #1466 green 22/22), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false`; shipped CLI is the Rust reference (`self_hosted=false`).
+ >
+-> Current release: v2.15.0 prepared ( 2027-01-01, master `56d4ad1`; tag/assets pending). Registry index: 79 packages live (signing pending, checksum-only). B4 partial (Linux+Windows, CI #1459 green), macOS pending — not full 3-platform B4, not full green; last full 3-platform evidence CI #1303 on `6a471fa`; macOS asset pending; `self_hosted=false`. The phase table below is the 2026-11-14 plan and its "Current boundary" column is historical where it conflicts with this line and [CURRENT_STATUS_EN.md](CURRENT_STATUS_EN.md).
++> Current release: v2.15.0 released (2027-01-02, tag `f38ffa2`; Linux+Windows archives only, macOS archive/signatures/manifest pending). Registry index: 79 packages live (signing pending, checksum-only; `web` 0.2.0). B4 partial (Linux+Windows, CI #1466 green 22/22), macOS pending — not full 3-platform B4, not full green; last full 3-platform evidence CI #1303 on `6a471fa`; macOS asset pending; `self_hosted=false`. The phase table below is the 2026-11-14 plan and its "Current boundary" column is historical where it conflicts with this line and [CURRENT_STATUS_EN.md](CURRENT_STATUS_EN.md).
+ 
+ ## AI-native roadmap (2026-11-14)
+ 
+diff --git a/docs/ROADMAP_MM.md b/docs/ROADMAP_MM.md
+index 0290c28..639b8a5 100644
+--- a/docs/ROADMAP_MM.md
++++ b/docs/ROADMAP_MM.md
+@@ -2,9 +2,9 @@
+ 
+ > **ညွှန်ကြားချက်:** လုပ်ပြီးမှု ၁၅ ဆင့်، မီလိုန် ၇ ခုနဲ့ contributor tracker တို ထပ်မံဖတ်ရှုလိုပါက [TODO.md](../TODO.md) ကို ကြည့်ပါ။ ဤဖိုင်သည် အချိန်ကြာချက်အဖြစ် သုံးပါသည်။
+ 
+-> B4 status (literal): B4 partial (Linux+Windows, CI #1459 green), macOS ကျန်သေး — full 3-platform B4 မဟုတ် / full green မဟုတ်; နောက်ဆုံး full 3-platform အထောက်အထား CI #1303 (`6a471fa`); `self_hosted=false`; shipped CLI က Rust reference (`self_hosted=false`)။
++> B4 status (literal): B4 partial (Linux+Windows, CI #1466 green 22/22), macOS ကျန်သေး — full 3-platform B4 မဟုတ် / full green မဟုတ်; နောက်ဆုံး full 3-platform အထောက်အထား CI #1303 (`6a471fa`); `self_hosted=false`; shipped CLI က Rust reference (`self_hosted=false`)။
+ 
+-> လက်ရှိ release: v2.15.0 ပြင်ဆင်ပြီး ( 2027-01-01, master `56d4ad1`; tag/assets pending)။ Registry index: official package 79 ခု live (signing ကျန်သေး, checksum-only); `web` package 0.2.0 live, `http_serve` handler v2.15.0 တွင် ပါ။ B4 partial (Linux+Windows, CI #1459 green), macOS ကျန်သေး — full 3-platform B4 မဟုတ်၊ full green မဟုတ်; နောက်ဆုံး full 3-platform အထောက်အထား CI #1303 (`6a471fa`); macOS asset ကျန်သေး; `self_hosted=false`။ Zepa Studio catalog: entry 19 ခု (installable အရေအတွက် မဟုတ်ပါ၊ registry 79 နှင့် resync ကျန်သေး)။
++> လက်ရှိ release: v2.15.0 ထုတ်ပြီး (2027-01-02, tag `f38ffa2`; Linux+Windows archive များသာ, macOS archive/signature/manifest ကျန်သေး)။ Registry index: official package 79 ခု live (signing ကျန်သေး, checksum-only); `web` package 0.2.0 live, `http_serve` handler v2.15.0 တွင် ပါ။ B4 partial (Linux+Windows, CI #1466 green 22/22), macOS ကျန်သေး — full 3-platform B4 မဟုတ်၊ full green မဟုတ်; နောက်ဆုံး full 3-platform အထောက်အထား CI #1303 (`6a471fa`); macOS asset ကျန်သေး; `self_hosted=false`။ Zepa Studio: WASM v2.14.0 pin, mirror entry 88 ခု။
+ 
+ ## အလွန်အရေးကြီး Reference
+ 
+diff --git a/docs/RUST_FREE_SHIPPED_BINARY_EN.md b/docs/RUST_FREE_SHIPPED_BINARY_EN.md
+index 99aee47..1bf63c9 100644
+--- a/docs/RUST_FREE_SHIPPED_BINARY_EN.md
++++ b/docs/RUST_FREE_SHIPPED_BINARY_EN.md
+@@ -73,6 +73,13 @@ Release flow after this change:
+ 
+ Measured first run (Linux, 2027-01-02, this implementation):
+ **73 cases — 39 exact match, 34 declared divergence, 0 failed.**
++The default-parameter and `url_parse`/`config_dir`/`config_path`
++language-feature breaks below were then fixed in the seed
++lowering/VM and both C backends (builtin manifest 89), deleting
++the `run-greet` and `run-builtins` rows: **41 exact match, 32
++declared, 0 failed** is the expected gate result on that batch
++(Linux-verified in the batch evidence; Windows CI is the proof
++for the Windows leg).
+ Exact matches include version, run/check/fmt/lint basics,
+ new/init/lock/update/install/clean, project build, remove,
+ offline search/info, publish dry-run errors, async-check,
+@@ -80,12 +87,11 @@ bootstrap ast/diagnostics/status, driver status, conformance,
+ explain route, web/db check/plan/inspect. The TSV is the source
+ of truth; classes present:
+ 
+-- **language-feature** (real breaks, fix before or accept
+-  explicitly at release): default parameter values are not
+-  applied by the seed VM (`greet()` → `arity_error:greet`;
+-  `examples/default_parameters.zp` fails on the seed binary),
+-  and `url_parse`/`config_dir`/`config_path` guest builtins are
+-  missing (`scripts/p3_smoke.zp` fails).
++- **language-feature**: none declared after the fix above —
++  default parameter values apply in the seed VM and both C
++  backends (`examples/default_parameters.zp` runs on the seed
++  binary), and `url_parse`/`config_dir`/`config_path` guest
++  builtins exist (`scripts/p3_smoke.zp` passes).
+ - **typecheck-scope**: seed `check <file>` is frontend-only and
+   accepts a type error Rust rejects (seed `driver check` does
+   typecheck).
+diff --git a/docs/RUST_FREE_SHIPPED_BINARY_MM.md b/docs/RUST_FREE_SHIPPED_BINARY_MM.md
+index f8d61ec..5eb72fa 100644
+--- a/docs/RUST_FREE_SHIPPED_BINARY_MM.md
++++ b/docs/RUST_FREE_SHIPPED_BINARY_MM.md
+@@ -74,15 +74,22 @@ Release flow —
+ 
+ ပထမဆုံး တိုင်းတာမှု (Linux, 2027-01-02, ဒီ implementation) —
+ **case 73 ခု — 39 ခု exact match, 34 ခု declared divergence,
+-0 failed။** TSV က source of truth ဖြစ်သည်။ Class များ —
+-
+-- **language-feature** (အမှန်တကယ် break များ — release မတိုင်မီ
+-  fix လုပ်ရမည် သို့မဟုတ် explicit accept လုပ်ရမည်): seed VM က
+-  default parameter value များ မသုံးပါ (`greet()` →
+-  `arity_error:greet`၊ `examples/default_parameters.zp` seed
+-  binary တွင် fail ဖြစ်သည်)၊ `url_parse`/`config_dir`/
+-  `config_path` guest builtin များ မရှိပါ
+-  (`scripts/p3_smoke.zp` fail ဖြစ်သည်)။
++0 failed။** အောက်ပါ default-parameter နှင့်
++`url_parse`/`config_dir`/`config_path` language-feature break
++များကို seed lowering/VM နှင့် C backend နှစ်ခုလုံးတွင် fix
++လုပ်ပြီး (builtin manifest 89) `run-greet` နှင့် `run-builtins`
++row များ ဖျက်လိုက်သဖြင့် ထို batch တွင် **41 ခု exact match,
++32 ခု declared, 0 failed** ဖြစ်ရမည် (Linux တွင် batch
++evidence ဖြင့် verify လုပ်ပြီး၊ Windows leg အတွက် Windows CI
++က proof ဖြစ်သည်)။ TSV က source of truth ဖြစ်သည်။ Class
++များ —
++
++- **language-feature**: အထက်ပါ fix ပြီးနောက် declared မရှိတော့ပါ
++  — default parameter value များ seed VM နှင့် C backend
++  နှစ်ခုလုံးတွင် အလုပ်လုပ်သည် (`examples/default_parameters.zp`
++  seed binary တွင် run နိုင်သည်)၊ `url_parse`/`config_dir`/
++  `config_path` guest builtin များ ရှိလာပြီး
++  (`scripts/p3_smoke.zp` pass ဖြစ်သည်)။
+ - **typecheck-scope**: seed `check <file>` သည် frontend-only
+   ဖြစ်ပြီး Rust ငြင်းသော type error ကို လက်ခံသည် (seed
+   `driver check` ကတော့ typecheck လုပ်သည်)။
+diff --git a/docs/SDK_ERROR_HANDLING_EN.md b/docs/SDK_ERROR_HANDLING_EN.md
+index a608baf..6061207 100644
+--- a/docs/SDK_ERROR_HANDLING_EN.md
++++ b/docs/SDK_ERROR_HANDLING_EN.md
+@@ -1,7 +1,7 @@
+ # SDK error handling — exit codes, `--json` envelope, JS + Python
+ 
+-**Current release line:** v2.12.0 · SDKs: npm `@zepalang/sdk` 0.2.0,
+-PyPI `zepa-sdk` 0.2.0
++**Current release line:** v2.15.0 · SDKs: npm `@zepalang/sdk` 0.3.0,
++PyPI `zepa-sdk` 0.3.0
+ 
+ The SDKs wrap the `zepa` CLI binary; they do **not** bundle it. Errors
+ therefore come from two places: the CLI (exit code + JSON envelope) and
+diff --git a/docs/SDK_ERROR_HANDLING_MM.md b/docs/SDK_ERROR_HANDLING_MM.md
+index c546f8c..32ff0a4 100644
+--- a/docs/SDK_ERROR_HANDLING_MM.md
++++ b/docs/SDK_ERROR_HANDLING_MM.md
+@@ -1,7 +1,7 @@
+ # SDK error handling — exit code, `--json` envelope, JS + Python
+ 
+-**လက်ရှိ release line:** v2.12.0 · SDKs: npm `@zepalang/sdk` 0.2.0,
+-PyPI `zepa-sdk` 0.2.0
++**လက်ရှိ release line:** v2.15.0 · SDKs: npm `@zepalang/sdk` 0.3.0,
++PyPI `zepa-sdk` 0.3.0
+ 
+ SDK များသည် `zepa` CLI binary ကို wrap လုပ်ထားခြင်းသာဖြစ်ပြီး binary ကို
+ **မပါဝင်ပါ**။ ထို့ကြောင့် error များသည် နေရာနှစ်ခုမှ လာသည်: CLI (exit code +
+diff --git a/docs/SELF_HOSTING_FIXPOINT_EN.md b/docs/SELF_HOSTING_FIXPOINT_EN.md
+index 8d31b99..01ffb01 100644
+--- a/docs/SELF_HOSTING_FIXPOINT_EN.md
++++ b/docs/SELF_HOSTING_FIXPOINT_EN.md
+@@ -62,7 +62,7 @@ of what the flag means (owner decision, recorded in
+ ## Flip audit (2027-01-01, v2.15.0 prep) — not ready
+ 
+ `self_hosted=false` stands. Claim 1 evidence is strong; claim 2
+-is not met. Remaining, in order: (a) read the CI #1459 fixpoint
++is not met. Update 2027-01-02: v2.15.0 released (tag `f38ffa2`, CI #1466 green 22/22 Linux+Windows) with the Rust reference as shipped CLI; `self_hosted=false` stands. Remaining, in order: (a) read the current-master CI fixpoint
+ `evidence.json` per platform and confirm seed2==seed3 status on
+ both Linux and Windows (a green run whose fixpoint job was
+ skipped/cancelled is not evidence); (b) repo gates against seed2
+diff --git a/docs/SELF_HOSTING_FIXPOINT_MM.md b/docs/SELF_HOSTING_FIXPOINT_MM.md
+index 398e9b6..7e2388a 100644
+--- a/docs/SELF_HOSTING_FIXPOINT_MM.md
++++ b/docs/SELF_HOSTING_FIXPOINT_MM.md
+@@ -70,14 +70,13 @@ flag နှင့်အတူ မှတ်တမ်းတင်ရန်) လိ
+ ## Flip audit (2027-01-01, v2.15.0 prep) — မရသေးပါ
+ 
+ `self_hosted=false` ဆက်ရှိသည်။ ဆိုချက် ၁ သက်သေ အားကောင်း
+-သော်လည်း ဆိုချက် ၂ မပြည့်စုံပါ။ ကျန်သည်များ အစဉ်လိုက်:
+-(a) CI #1459 fixpoint `evidence.json` ကို platform အလိုက်
++သော်လည်း ဆိုချက် ၂ မပြည့်စုံပါ။ Update 2027-01-02: v2.15.0 ထုတ်ပြီး (tag `f38ffa2`, CI #1466 green 22/22 Linux+Windows), shipped CLI သည် Rust reference; `self_hosted=false` ဆက်ရှိ။ ကျန်သည်များ အစဉ်လိုက်:
++(a) current-master CI fixpoint `evidence.json` ကို platform အလိုက်
+ ဖတ်ပြီး Linux နှင့် Windows နှစ်ခုလုံးတွင် seed2==seed3 status
+ အတည်ပြုရန် (fixpoint job skipped/cancelled ဖြစ်သော green run
+ သည် သက်သေ မဟုတ်ပါ); (b) ဤ master တွင် seed2 နှင့် repo
+-gate များ; (c) shipped-artifact switch — release archive များ
+-seed chain မှ ဆောက်ရန်, သို့မဟုတ် မှတ်တမ်းတင်ထားသော scope
+-ကျဉ်းမြောင်းသတ်မှတ်ချက်; (d) budget ရှိလာသောအခါ macOS
++gate များ; (c) shipped-artifact switch — mechanism ရောက်ပြီး
++(release workflow seed build + parity gate, `docs/RUST_FREE_SHIPPED_BINARY_MM.md` ကြည့်ပါ); publish လုပ်ထားသော seed-built release + downloaded-asset smoke ကျန်သေး; (d) budget ရှိလာသောအခါ macOS
+ fixpoint/B4/asset (ထိုအချိန်အထိ partial စကားလုံး); (e) batch
+ တစ်ခုတည်းတွင် EN+MM docs flip အပြည့်အစုံ။
+ 
+diff --git a/docs/SIMPLE_EXAMPLES_EN.md b/docs/SIMPLE_EXAMPLES_EN.md
+index 9df33e1..7b7b8f4 100644
+--- a/docs/SIMPLE_EXAMPLES_EN.md
++++ b/docs/SIMPLE_EXAMPLES_EN.md
+@@ -5,12 +5,12 @@ This guide teaches one idea at a time: a short explanation, simple
+ code, and the expected output. Copy each example, run it, then change
+ one thing and run it again. That is how you learn.
+ 
+-**Honest status (read first):** latest release line is **v2.15.0**
+-(prepared 2027-01-01, master `56d4ad1`; tag/assets pending,
+-v2.14.0 still Latest downloadable). The CLI is a Rust
++**Honest status (read first):** latest release is **v2.15.0**
++(released 2027-01-02, tag `f38ffa2`; Linux+Windows archives
++only, macOS archive/signatures/manifest pending). The CLI is a Rust
+ reference implementation (`self_hosted=false` — Zepa does not
+ compile itself yet). B4 evidence is **partial: Linux + Windows
+-(CI #1459 green), macOS pending** — not full 3-platform B4, not
++(CI #1466 green 22/22), macOS pending** — not full 3-platform B4, not
+ full green; the last full 3-platform evidence is CI #1303 on
+ `6a471fa`. The package registry has **79 packages** live. Most
+ examples below were run against the real `zepa 2.13.0` binary
+diff --git a/docs/SIMPLE_EXAMPLES_MM.md b/docs/SIMPLE_EXAMPLES_MM.md
+index 7e68a96..df84711 100644
+--- a/docs/SIMPLE_EXAMPLES_MM.md
++++ b/docs/SIMPLE_EXAMPLES_MM.md
+@@ -7,10 +7,11 @@ Zepa (ဇီပါ) သည် programming language အသစ်တစ်ခု
+ ပြောင်းပြီး ထပ် run ကြည့်ပါ။ ဒါဟာ လေ့လာနည်းအမှန်ပါ။
+ 
+ **အခြေအနေမှန် (အရင်ဖတ်ပါ):** နောက်ဆုံး release က **v2.15.0** ပါ
+-(2027-01-01 ပြင်ဆင်ပြီး, master `56d4ad1`; tag/assets ကျန်သေး, v2.14.0 က Latest downloadable ဆက်ရှိ)။ CLI က Rust reference
++(2027-01-02 ထုတ်ပြီး, tag `f38ffa2`; Linux+Windows archive
++များသာ, macOS archive/signature/manifest ကျန်သေး)။ CLI က Rust reference
+ implementation ပါ (`self_hosted=false` — Zepa က သူ့ကိုယ်သူ
+ compile မလုပ်နိုင်သေးပါ)။ B4 အထောက်အထားက **partial:
+-Linux + Windows (CI #1459 green), macOS ကျန်သေး** — full
++Linux + Windows (CI #1466 green 22/22), macOS ကျန်သေး** — full
+ 3-platform B4 မဟုတ်၊ full green မဟုတ်; နောက်ဆုံး full
+ 3-platform အထောက်အထားက CI #1303 (`6a471fa`) ပါ။ Package
+ registry မှာ **package 79 ခု** live ရှိတယ်။ အောက်က
+diff --git a/host/zepa-bootstrap/c_backend.py b/host/zepa-bootstrap/c_backend.py
+index e306053..894d52b 100644
+--- a/host/zepa-bootstrap/c_backend.py
++++ b/host/zepa-bootstrap/c_backend.py
+@@ -210,6 +210,12 @@ _BUILTIN_SPECS = {
+     "http_accept_request": (1, "zepa_http_accept_request(bi_args[0])"),
+     "http_respond": (2, "zepa_http_respond(bi_args[0], bi_args[1])"),
+     "http_close": (1, "zepa_http_close(bi_args[0])"),
++    # url_parse/config_dir/config_path guest builtins; manifest
++    # parity 89. Same contract/error texts as the Rust evaluator,
++    # the seed VM (vm.zp), and the owned C backend.
++    "url_parse": (1, "url_parse_builtin(bi_args[0])"),
++    "config_dir": (0, "config_dir_builtin()"),
++    "config_path": (1, "config_path_builtin(bi_args[0])"),
+ }
+ 
+ def _is_windows_host():
+@@ -2609,6 +2615,107 @@ def emit_c(program, out_path):
+     lines.append("static value *env_builtin(value *name) { if (name->kind != VK_STR) zepa_fail(\"env expects a text key\"); const char *v = getenv(name->str ? name->str : \"\"); return vstr(v ? v : \"\"); }")
+     lines.append("static value *has_env_builtin(value *name) { if (name->kind != VK_STR) zepa_fail(\"has_env expects a text key\"); return vbool(getenv(name->str ? name->str : \"\") != NULL); }")
+     lines.append("static value *env_get_builtin(value *name, value *fallback) { if (name->kind != VK_STR || fallback->kind != VK_STR) zepa_fail(\"env_get expects two text arguments\"); const char *v = getenv(name->str ? name->str : \"\"); return vstr(v ? v : (fallback->str ? fallback->str : \"\")); }")
++    # url_parse/config_dir/config_path: see _BUILTIN_SPECS note.
++    lines.append('static value *vstr_len(const char *text, size_t len) { char *copy = (char *)malloc(len + 1); if (copy == NULL) zepa_fail("out of memory"); memcpy(copy, text, len); copy[len] = 0; value *out = vstr(copy); free(copy); return out; }')
++    lines.append("static int url_port_parse(const char *text, size_t len, int32_t *out) { if (len == 0 || len > 5) return 0; int32_t value = 0; size_t i; for (i = 0; i < len; ++i) { if (text[i] < '0' || text[i] > '9') return 0; value = value * 10 + (text[i] - '0'); } if (value > 65535) return 0; *out = value; return 1; }")
++    lines.append('static value *url_parse_builtin(value *input) {')
++    lines.append('  if (input->kind != VK_STR) zepa_fail("url_parse expects a text URL");')
++    lines.append('  const char *url = input->str ? input->str : ""; size_t len = strlen(url);')
++    lines.append('  if (len > 8192) zepa_fail("url_parse input exceeds the 8192 byte limit");')
++    lines.append('  const char *sep = strstr(url, "://");')
++    lines.append('  if (sep == NULL) zepa_fail("url_parse expects an absolute URL with a scheme");')
++    lines.append('  size_t scheme_len = (size_t)(sep - url); size_t i;')
++    lines.append('  if (scheme_len == 0) zepa_fail("url_parse found an invalid scheme");')
++    lines.append('  for (i = 0; i < scheme_len; ++i) { char c = url[i]; int ok = (c >= \'a\' && c <= \'z\') || (c >= \'A\' && c <= \'Z\') || (c >= \'0\' && c <= \'9\') || c == \'+\' || c == \'-\' || c == \'.\'; if (!ok) zepa_fail("url_parse found an invalid scheme"); }')
++    lines.append('  const char *rest = sep + 3; size_t rest_len = len - scheme_len - 3;')
++    lines.append('  size_t authority_end = rest_len;')
++    lines.append("  for (i = 0; i < rest_len; ++i) { if (rest[i] == '/' || rest[i] == '?' || rest[i] == '#') { authority_end = i; break; } }")
++    lines.append('  if (authority_end == 0) zepa_fail("url_parse requires a host");')
++    lines.append('  size_t host_len = authority_end;')
++    lines.append('  value *port = vnone();')
++    lines.append("  if (rest[0] == '[') {")
++    lines.append("    const char *close = memchr(rest, ']', authority_end);")
++    lines.append('    if (close == NULL) zepa_fail("url_parse found an invalid IPv6 host");')
++    lines.append('    host_len = (size_t)(close - rest) + 1;')
++    lines.append('    if (host_len < authority_end) {')
++    lines.append('      if (rest[host_len] != \':\') zepa_fail("url_parse found an invalid port");')
++    lines.append('      int32_t parsed = 0;')
++    lines.append('      if (!url_port_parse(rest + host_len + 1, authority_end - host_len - 1, &parsed)) zepa_fail("url_parse found an invalid port");')
++    lines.append('      port = vsome(vnum(from_int(parsed)));')
++    lines.append('    }')
++    lines.append('  } else {')
++    lines.append('    size_t colon = authority_end; int found = 0;')
++    lines.append("    for (i = authority_end; i > 0; --i) { if (rest[i - 1] == ':') { colon = i - 1; found = 1; break; } }")
++    lines.append('    if (found) {')
++    lines.append('      int32_t parsed = 0;')
++    lines.append('      if (!url_port_parse(rest + colon + 1, authority_end - colon - 1, &parsed)) zepa_fail("url_parse found an invalid port");')
++    lines.append('      host_len = colon;')
++    lines.append('      port = vsome(vnum(from_int(parsed)));')
++    lines.append('    }')
++    lines.append('  }')
++    lines.append('  if (host_len == 0) zepa_fail("url_parse requires a host");')
++    lines.append('  const char *suffix = rest + authority_end; size_t suffix_len = rest_len - authority_end;')
++    lines.append('  const char *fragment = ""; size_t fragment_len = 0;')
++    lines.append("  const char *hash = memchr(suffix, '#', suffix_len);")
++    lines.append('  if (hash != NULL) { fragment = hash + 1; fragment_len = suffix_len - (size_t)(hash - suffix) - 1; suffix_len = (size_t)(hash - suffix); }')
++    lines.append('  const char *path = suffix; size_t path_len = suffix_len;')
++    lines.append('  const char *query = ""; size_t query_len = 0;')
++    lines.append("  const char *qmark = memchr(suffix, '?', suffix_len);")
++    lines.append('  if (qmark != NULL) { path_len = (size_t)(qmark - suffix); query = qmark + 1; query_len = suffix_len - path_len - 1; }')
++    lines.append('  if (path_len == 0) { path = "/"; path_len = 1; }')
++    lines.append('  char *scheme = (char *)malloc(scheme_len + 1);')
++    lines.append('  if (scheme == NULL) zepa_fail("out of memory");')
++    lines.append("  for (i = 0; i < scheme_len; ++i) { char c = url[i]; scheme[i] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c; }")
++    lines.append('  scheme[scheme_len] = 0;')
++    lines.append('  value *out = vmap();')
++    lines.append('  map_set(out, "scheme", vstr(scheme)); free(scheme);')
++    lines.append('  map_set(out, "host", vstr_len(rest, host_len));')
++    lines.append('  map_set(out, "path", vstr_len(path, path_len));')
++    lines.append('  map_set(out, "query", vstr_len(query, query_len));')
++    lines.append('  map_set(out, "fragment", vstr_len(fragment, fragment_len));')
++    lines.append('  map_set(out, "port", port);')
++    lines.append('  return out;')
++    lines.append('}')
++    lines.append('static value *config_dir_builtin(void) {')
++    lines.append('#if defined(_WIN32)')
++    lines.append('  const char *appdata = getenv("APPDATA");')
++    lines.append('  if (appdata != NULL && appdata[0] != 0) return vstr(appdata);')
++    lines.append('  const char *local = getenv("LOCALAPPDATA");')
++    lines.append('  if (local != NULL && local[0] != 0) return vstr(local);')
++    lines.append('  return vstr(".");')
++    lines.append('#elif defined(__APPLE__)')
++    lines.append('  const char *home = getenv("HOME");')
++    lines.append('  if (home == NULL || home[0] == 0) return vstr(".");')
++    lines.append('  size_t n = strlen(home) + 32; char *buf = (char *)malloc(n);')
++    lines.append('  if (buf == NULL) zepa_fail("out of memory");')
++    lines.append('  snprintf(buf, n, "%s/Library/Application Support", home);')
++    lines.append('  value *out = vstr(buf); free(buf); return out;')
++    lines.append('#else')
++    lines.append('  const char *xdg = getenv("XDG_CONFIG_HOME");')
++    lines.append('  if (xdg != NULL && xdg[0] != 0) return vstr(xdg);')
++    lines.append('  const char *home = getenv("HOME");')
++    lines.append('  if (home == NULL || home[0] == 0) return vstr(".");')
++    lines.append('  size_t n = strlen(home) + 16; char *buf = (char *)malloc(n);')
++    lines.append('  if (buf == NULL) zepa_fail("out of memory");')
++    lines.append('  snprintf(buf, n, "%s/.config", home);')
++    lines.append('  value *out = vstr(buf); free(buf); return out;')
++    lines.append('#endif')
++    lines.append('}')
++    lines.append('static value *config_path_builtin(value *name) {')
++    lines.append('  if (name->kind != VK_STR) zepa_fail("config_path expects a text file name");')
++    lines.append('  const char *text = name->str ? name->str : "";')
++    lines.append('  if (text[0] == 0 || strchr(text, \'/\') != NULL || strchr(text, \'\\\\\') != NULL || strcmp(text, ".") == 0 || strcmp(text, "..") == 0) zepa_fail("config_path expects a single relative file name");')
++    lines.append('  value *dir = config_dir_builtin();')
++    lines.append('  const char *dir_text = dir->str ? dir->str : ".";')
++    lines.append('  size_t n = strlen(dir_text) + strlen(text) + 2; char *buf = (char *)malloc(n);')
++    lines.append('  if (buf == NULL) zepa_fail("out of memory");')
++    lines.append('#if defined(_WIN32)')
++    lines.append('  snprintf(buf, n, "%s\\\\%s", dir_text, text);')
++    lines.append('#else')
++    lines.append('  snprintf(buf, n, "%s/%s", dir_text, text);')
++    lines.append('#endif')
++    lines.append('  value *out = vstr(buf); free(buf); return out;')
++    lines.append('}')
+     lines.append("static value *stderr_write_builtin(value *v) { if (v->kind != VK_STR) zepa_fail(\"stderr_write expects text\"); const char *text = v->str ? v->str : \"\"; size_t len = strlen(text); if (len > 8388608) zepa_fail(\"stderr_write exceeds the 8388608 byte limit\"); if (len > 0 && fwrite(text, 1, len, stderr) != len) zepa_fail(\"stderr_write failed\"); fflush(stderr); return vnum(from_int((int32_t)len)); }")
+     lines.append("static value *codepoints_builtin(value *v) { if (v->kind != VK_STR) zepa_fail(\"codepoints expects text\"); const unsigned char *s = (const unsigned char *)(v->str ? v->str : \"\"); value *out = vlist(); size_t i = 0; while (s[i] != 0) { unsigned long cp; size_t n; if (s[i] < 0x80) { cp = s[i]; n = 1; } else if ((s[i] & 0xE0) == 0xC0 && (s[i + 1] & 0xC0) == 0x80) { cp = ((unsigned long)(s[i] & 0x1F) << 6) | (unsigned long)(s[i + 1] & 0x3F); n = 2; } else if ((s[i] & 0xF0) == 0xE0 && (s[i + 1] & 0xC0) == 0x80 && (s[i + 2] & 0xC0) == 0x80) { cp = ((unsigned long)(s[i] & 0x0F) << 12) | ((unsigned long)(s[i + 1] & 0x3F) << 6) | (unsigned long)(s[i + 2] & 0x3F); n = 3; } else if ((s[i] & 0xF8) == 0xF0 && (s[i + 1] & 0xC0) == 0x80 && (s[i + 2] & 0xC0) == 0x80 && (s[i + 3] & 0xC0) == 0x80) { cp = ((unsigned long)(s[i] & 0x07) << 18) | ((unsigned long)(s[i + 1] & 0x3F) << 12) | ((unsigned long)(s[i + 2] & 0x3F) << 6) | (unsigned long)(s[i + 3] & 0x3F); n = 4; } else { cp = s[i]; n = 1; } list_append_value(out, vnum(from_int((int32_t)cp))); i += n; } return out; }")
+     lines.append("static void stdio_binary(void) {")
+@@ -2946,6 +3053,7 @@ def emit_c(program, out_path):
+             info = {
+                 "entry": instr["entry"],
+                 "params": instr.get("params", []),
++                "min_argc": instr.get("min_argc", len(instr.get("params", []))),
+                 "owner": instr.get("owner"),
+                 "name": instr["name"],
+                 "end": instr.get("end", instr["entry"]),
+@@ -3478,14 +3586,20 @@ def emit_c(program, out_path):
+                 lines.append(
+                     f"  if (strcmp(a->str ? a->str : \"\", "
+                     f"{json.dumps(class_name)}) == 0) {{")
+-                if argc + 1 != len(info["params"]):
++                if argc + 1 < info["min_argc"] or argc + 1 > len(info["params"]):
+                     lines.append(
+                         f'    zepa_fail("arity_error:{method}");')
+                 else:
++                    # Default parameters: pad omitted trailing
++                    # params with the missing-argument sentinel the
++                    # lowering prologue replaces with the default.
++                    for _pad in range(len(info["params"]) - 1 - argc):
++                        lines.append(
++                            '    push(&st, vstr("__zepa_missing_arg__"));')
+                     lines.append(
+-                        f"    push_below(&st, a, {argc});")
++                        f"    push_below(&st, a, {len(info['params']) - 1});")
+                     lines.append(
+-                        f"    call_push(&st, {site}, {argc + 1});")
++                        f"    call_push(&st, {site}, {len(info['params'])});")
+                     lines.append(f"    goto label_{info['entry']};")
+                 lines.append("  }")
+             lines.append(f'  zepa_fail("unknown_call:{method}");')
+@@ -3506,12 +3620,15 @@ def emit_c(program, out_path):
+                     else:
+                         lines.append(
+                             f'  zepa_fail("arity_error:{name}");')
+-                elif argc + 1 != len(init["params"]):
++                elif argc + 1 < init["min_argc"] or argc + 1 > len(init["params"]):
+                     lines.append('  zepa_fail("arity_error:__init__");')
+                 else:
++                    for _pad in range(len(init["params"]) - 1 - argc):
++                        lines.append(
++                            '  push(&st, vstr("__zepa_missing_arg__"));')
+                     lines.append(
+-                        f"  push_below(&st, vobject({json.dumps(name)}), {argc});")
+-                    lines.append(f"  call_push(&st, {site}, {argc + 1});")
++                        f"  push_below(&st, vobject({json.dumps(name)}), {len(init['params']) - 1});")
++                    lines.append(f"  call_push(&st, {site}, {len(init['params'])});")
+                     lines.append(f"  target = {init['entry']};")
+                     lines.append(f"  goto label_{init['entry']};")
+             elif fn_info is None and builtin is None:
+@@ -3546,10 +3663,13 @@ def emit_c(program, out_path):
+                     lines.append(f"    push(&st, {body});")
+                     lines.append("  }")
+             else:
+-                if argc != len(fn_info["params"]):
++                if argc < fn_info["min_argc"] or argc > len(fn_info["params"]):
+                     lines.append(f"  fprintf(stderr, \"arity mismatch calling {name}\\n\");")
+                     lines.append("  exit(1);")
+-                lines.append(f"  call_push(&st, {site}, {argc});")
++                for _pad in range(len(fn_info["params"]) - argc):
++                    lines.append(
++                        '  push(&st, vstr("__zepa_missing_arg__"));')
++                lines.append(f"  call_push(&st, {site}, {len(fn_info['params'])});")
+                 lines.append(f"  target = {fn_info['entry']};")
+                 lines.append(f"  goto label_{fn_info['entry']};")
+         elif op == "halt":
+diff --git a/host/zepa-bootstrap/compile.py b/host/zepa-bootstrap/compile.py
+index 172ae26..1166daf 100644
+--- a/host/zepa-bootstrap/compile.py
++++ b/host/zepa-bootstrap/compile.py
+@@ -313,17 +313,134 @@ def _parse_block(lines, idx, indent):
+     return stmts, idx
+ 
+ 
++
++def _split_param_specs(text):
++    """Depth/string-aware comma split (defaults may contain commas)."""
++    parts, start, depth, in_string = [], 0, 0, False
++    i = 0
++    while i < len(text):
++        ch = text[i]
++        if in_string:
++            if ch == "\\":
++                i += 1
++            elif ch == '"':
++                in_string = False
++        else:
++            if ch == '"':
++                in_string = True
++            elif ch in "([{":
++                depth += 1
++            elif ch in ")]}":
++                depth -= 1
++            elif ch == "," and depth == 0:
++                part = text[start:i].strip()
++                if part:
++                    parts.append(part)
++                start = i + 1
++        i += 1
++    tail = text[start:].strip()
++    if tail:
++        parts.append(tail)
++    return parts
++
++
++def _param_default_pos(spec):
++    """Top-level single '=' position in a parameter spec, or -1."""
++    depth, in_string, i = 0, False, 0
++    while i < len(spec):
++        ch = spec[i]
++        if in_string:
++            if ch == "\\":
++                i += 1
++            elif ch == '"':
++                in_string = False
++        else:
++            if ch == '"':
++                in_string = True
++            elif ch in "([{":
++                depth += 1
++            elif ch in ")]}":
++                depth -= 1
++            elif ch == "=" and depth == 0:
++                prev_ok = i == 0 or spec[i - 1] not in "=><!"
++                next_ok = i + 1 >= len(spec) or spec[i + 1] != "="
++                if prev_ok and next_ok:
++                    return i
++        i += 1
++    return -1
++
++
++def _parse_params(text):
++    """Specs -> (names, defaults); annotations stripped, defaults
++    parsed as expressions (mirror of seed_lowering.zp)."""
++    names, defaults = [], []
++    for spec in _split_param_specs(text):
++        eq = _param_default_pos(spec)
++        head, default = spec, None
++        if eq >= 0:
++            head = spec[:eq].strip()
++            default = _parse_expr(spec[eq + 1:].strip())
++        if ":" in head:
++            head = head[:head.index(":")].strip()
++        names.append(head)
++        defaults.append(default)
++    return names, defaults
++
++
++def _min_argc(params, defaults):
++    min_argc = 0
++    for i, default in enumerate(defaults):
++        if default is None:
++            min_argc = i + 1
++    return min_argc
++
++
++def _param_prologue(params, defaults, base):
++    """Entry instructions replacing the missing-argument sentinel
++    with each default expression (evaluated in the callee, so it
++    sees earlier parameters)."""
++    instrs = []
++    for i, default in enumerate(defaults):
++        if default is None:
++            continue
++        assign = _compile_expr(default, base + len(instrs) + 4)
++        assign.append({"op": "store", "name": params[i]})
++        instrs += [{"op": "load", "name": params[i]},
++                   {"op": "const", "value": "__zepa_missing_arg__"},
++                   {"op": "equal"},
++                   {"op": "jump_if_false",
++                    "target": base + len(instrs) + 4 + len(assign)}]
++        instrs += assign
++    return instrs
++
++
+ def _parse_stmt(lines, idx, indent):
+     _, text = lines[idx]
+     if text.startswith("fn "):
+         header = text[:-1] if text.endswith(":") else text
+         rest = header[3:].strip()
+         name = rest[:rest.index("(")].strip()
+-        params_str = rest[rest.index("(") + 1:rest.rindex(")")]
+-        params = [p.strip() for p in params_str.split(",") if p.strip()]
++        open_pos = rest.index("(")
++        depth, in_string, close_pos = 0, False, rest.rindex(")")
++        for pos in range(open_pos, len(rest)):
++            ch = rest[pos]
++            if in_string:
++                if ch == '"':
++                    in_string = False
++            elif ch == '"':
++                in_string = True
++            elif ch == "(":
++                depth += 1
++            elif ch == ")":
++                depth -= 1
++                if depth == 0:
++                    close_pos = pos
++                    break
++        params, defaults = _parse_params(rest[open_pos + 1:close_pos])
+         body_indent = lines[idx + 1][0]
+         body, end = _parse_block(lines, idx + 1, body_indent)
+-        return {"kind": "function", "name": name, "params": params, "body": body}, end
++        return {"kind": "function", "name": name, "params": params,
++                "defaults": defaults, "body": body}, end
+ 
+     if text.startswith("if "):
+         cond = _parse_expr(text[3:].rstrip(":").strip())
+@@ -636,7 +753,11 @@ def compile_program(source):
+     for fn in functions:
+         fdef_index = len(program)
+         program.append({"op": "function_def", "name": fn["name"],
+-                        "params": fn["params"], "entry": 0, "end": 0})
++                        "params": fn["params"],
++                        "min_argc": _min_argc(fn["params"], fn["defaults"]),
++                        "entry": 0, "end": 0})
++        program += _param_prologue(fn["params"], fn["defaults"],
++                                   fdef_index + 1)
+         for s in fn["body"]:
+             program += _lower(program, s)
+         # Fall-off epilogue (M5 lowering-gap fix): a plain fn whose
+diff --git a/scripts/bootstrap/verify_b4_c_backend_list_dir.sh b/scripts/bootstrap/verify_b4_c_backend_list_dir.sh
+index f50f32c..ee7a2f4 100755
+--- a/scripts/bootstrap/verify_b4_c_backend_list_dir.sh
++++ b/scripts/bootstrap/verify_b4_c_backend_list_dir.sh
+@@ -48,7 +48,7 @@ def prog(path):
+             {"op": "load", "name": "r"}, call("json", 1), {"op": "print"},
+             {"op": "halt"}]
+ 
+-# Manifest parity: owned list == Python _BUILTIN_SPECS keys (86).
++# Manifest parity: owned list == Python _BUILTIN_SPECS keys (89).
+ zp_src = (ROOT / "bootstrap/b4/c_backend.zp").read_text(encoding="utf-8")
+ manifest = re.search(r"c_backend_builtin_manifest\(\):\s+return \[(.*?)\]",
+                      zp_src, re.S).group(1)
+@@ -56,7 +56,7 @@ owned = set(re.findall(r'"([a-z0-9_]+)"', manifest))
+ assert owned == set(c_backend._BUILTIN_SPECS), (
+     f"manifest drift owned-only={sorted(owned - set(c_backend._BUILTIN_SPECS))} "
+     f"python-only={sorted(set(c_backend._BUILTIN_SPECS) - owned)}")
+-assert "list_dir" in owned and "process_run" in owned and len(owned) == 86, len(owned)
++assert "list_dir" in owned and "process_run" in owned and len(owned) == 89, len(owned)
+ print(f"PASS manifest parity ({len(owned)} builtins, list_dir + process_run included)")
+ 
+ seed = next((c for c in (os.environ.get("ZEPA_BOOTSTRAP_BIN"),
+diff --git a/scripts/bootstrap/verify_b4_c_backend_primitives.sh b/scripts/bootstrap/verify_b4_c_backend_primitives.sh
+index f631863..b46552c 100644
+--- a/scripts/bootstrap/verify_b4_c_backend_primitives.sh
++++ b/scripts/bootstrap/verify_b4_c_backend_primitives.sh
+@@ -4,7 +4,7 @@
+ # sha256_bytes/sha256_file, make_dir/remove_file/remove_dir/
+ # rename_path in the Rust host, the seed VM, and BOTH C backends
+ # (Python reference host/zepa-bootstrap/c_backend.py and Zepa-owned
+-# bootstrap/b4/c_backend.zp). Manifest parity 86 (63 + 14 + 5 batch5 + 4 batch6 http_*).
++# bootstrap/b4/c_backend.zp). Manifest parity 89 (63 + 14 + 5 batch5 + 4 batch6 http_* + 3 url_parse/config_*).
+ #
+ # Contract: env() is "" when unset (has_env distinguishes, env_get
+ # takes a fallback); stderr_write returns bytes written; bytes are
+@@ -35,7 +35,7 @@ ROOT = Path.cwd()
+ sys.path.insert(0, str(ROOT / "host" / "zepa-bootstrap"))
+ import c_backend
+ 
+-# Manifest parity: owned list == Python _BUILTIN_SPECS keys (86).
++# Manifest parity: owned list == Python _BUILTIN_SPECS keys (89).
+ zp_src = (ROOT / "bootstrap/b4/c_backend.zp").read_text(encoding="utf-8")
+ manifest = re.search(r"c_backend_builtin_manifest\(\):\s+return \[(.*?)\]",
+                      zp_src, re.S).group(1)
+@@ -47,7 +47,7 @@ NEW = {"env", "has_env", "env_get", "stderr_write", "platform",
+        "exe_suffix", "read_bytes", "write_bytes", "sha256_bytes",
+        "sha256_file", "make_dir", "remove_file", "remove_dir",
+        "rename_path"}
+-assert NEW <= owned and len(owned) == 86, len(owned)
++assert NEW <= owned and len(owned) == 89, len(owned)
+ print(f"PASS manifest parity ({len(owned)} builtins, batch2 primitives included)")
+ 
+ FIXTURE = '''
+diff --git a/scripts/bootstrap/verify_b4_c_backend_process_run.sh b/scripts/bootstrap/verify_b4_c_backend_process_run.sh
+index 9a3b693..08ea32f 100644
+--- a/scripts/bootstrap/verify_b4_c_backend_process_run.sh
++++ b/scripts/bootstrap/verify_b4_c_backend_process_run.sh
+@@ -183,7 +183,7 @@ with tempfile.TemporaryDirectory(prefix="zepa-process-gate-") as td:
+     assert owned == set(c_backend._BUILTIN_SPECS), (
+         f"manifest drift owned-only={sorted(owned - set(c_backend._BUILTIN_SPECS))} "
+         f"python-only={sorted(set(c_backend._BUILTIN_SPECS) - owned)}")
+-    assert "process_run" in owned and len(owned) == 86, len(owned)
++    assert "process_run" in owned and len(owned) == 89, len(owned)
+     print(f"PASS manifest parity ({len(owned)} builtins, process_run included)")
+ 
+     cc = c_backend.find_c_compiler()
+diff --git a/scripts/bootstrap/verify_b4_seed_defaults_url.sh b/scripts/bootstrap/verify_b4_seed_defaults_url.sh
+new file mode 100755
+index 0000000..0ebc63b
+--- /dev/null
++++ b/scripts/bootstrap/verify_b4_seed_defaults_url.sh
+@@ -0,0 +1,172 @@
++#!/usr/bin/env bash
++# Seed default parameter values + url_parse/config_dir/config_path
++# guest builtins (parity rows run-greet/run-builtins, deleted with
++# this batch; 32 declared divergences remain).
++#
++# Contract: parameter specs parse name/annotation/default in seed
++# lowering and the Python bootstrap mirror; omitted trailing
++# arguments bind a missing-argument sentinel that the function
++# prologue replaces with the default expression, evaluated in the
++# callee (defaults may reference earlier parameters). Arity is a
++# range (min_argc..params) in the seed VM and both C backends for
++# functions, methods, constructors, and closures; exact-arity
++# overloads still win. url_parse mirrors the reference evaluator:
++# bounded absolute URL -> map {scheme (lowercase), host, path
++# ("/" when empty), query, fragment, port some(n)/none} with the
++# same error texts. config_dir is the platform configuration
++# directory; config_path joins a single relative file name onto
++# it and rejects traversal. Builtin manifest parity 89.
++#
++# Sections: manifest parity always; Python-C fixture compile+run
++# always; seed-VM + owned-C fixture when ZEPA_BIN points at a seed
++# binary built from this tree (seed2), else SKIP loudly.
++set -euo pipefail
++ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
++cd "$ROOT_DIR"
++PYTHON_BIN="${PYTHON_BIN:-python3}"
++command -v "$PYTHON_BIN" >/dev/null 2>&1 || PYTHON_BIN=python
++"$PYTHON_BIN" - <<'PYEOF'
++import os, re, subprocess, sys, tempfile
++from pathlib import Path
++ROOT = Path.cwd()
++sys.path.insert(0, str(ROOT / "host" / "zepa-bootstrap"))
++import c_backend
++from compile import compile_program
++
++zp_src = (ROOT / "bootstrap/b4/c_backend.zp").read_text(encoding="utf-8")
++manifest = re.search(r"c_backend_builtin_manifest\(\):\s+return \[(.*?)\]",
++                     zp_src, re.S).group(1)
++owned = set(re.findall(r'"([a-z0-9_]+)"', manifest))
++assert owned == set(c_backend._BUILTIN_SPECS), (
++    f"manifest drift owned-only={sorted(owned - set(c_backend._BUILTIN_SPECS))} "
++    f"python-only={sorted(set(c_backend._BUILTIN_SPECS) - owned)}")
++assert {"url_parse", "config_dir", "config_path"} <= owned
++assert len(owned) == 89, len(owned)
++print(f"PASS manifest parity ({len(owned)} builtins, url_parse/config_* included)")
++
++FIXTURE = '''
++fn greet(name: text = "World", punctuation: text = "!") -> text:
++    return "Hello, " + name + punctuation
++fn area(width: number, height: number = width + 1) -> number:
++    return width * height
++fn total(items = [1, 2], extra = 3):
++    return len(items) + extra
++say greet()
++say greet("Zepa", ".")
++say area(8)
++say area(8, 3)
++say total()
++say total([9])
++let parsed = url_parse("https://Example.com:8443/api?q=zap#top")
++say parsed["scheme"]
++say parsed["host"]
++say parsed["path"]
++say parsed["query"]
++say parsed["fragment"]
++say parsed["port"]
++let plain = url_parse("http://example.com")
++say plain["path"]
++say plain["port"]
++let v6 = url_parse("https://[::1]:443/x")
++say v6["host"]
++say v6["port"]
++say type(config_dir())
++say config_path("zap-ci-smoke.conf") == config_dir() + "/zap-ci-smoke.conf" or config_path("zap-ci-smoke.conf") == config_dir() + "\\\\zap-ci-smoke.conf"
++say "done"
++'''
++EXPECTED = """Hello, World!
++Hello, Zepa.
++72
++24
++5
++4
++https
++Example.com
++/api
++q=zap
++top
++some(8443)
++/
++none
++[::1]
++some(443)
++text
++true
++done
++"""
++
++def run(cmd, cwd, env=None):
++    return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True,
++                          text=True, timeout=300)
++
++with tempfile.TemporaryDirectory() as tmp:
++    tmp = Path(tmp)
++    (tmp / "fixture.zp").write_text(FIXTURE, encoding="utf-8")
++    # Python-host C backend (seed1 production path).
++    c_backend.emit_c(compile_program(FIXTURE), str(tmp / "fixture.c"))
++    cc = os.environ.get("ZEPA_CC") or os.environ.get("CC") or "cc"
++    exe = tmp / ("fixture.exe" if sys.platform == "win32" else "fixture")
++    built = run([cc, "-O1", "-o", str(exe), str(tmp / "fixture.c"), "-lm"], tmp)
++    assert built.returncode == 0, built.stderr[-2000:]
++    got = run([str(exe)], tmp)
++    assert got.returncode == 0 and got.stdout == EXPECTED, (
++        f"python-C fixture rc={got.returncode}\n{got.stdout}\n{got.stderr}")
++    print("PASS python-C defaults + url_parse/config fixture")
++
++    # Error texts mirror the reference evaluator.
++    for source, needle in [
++        ('say url_parse("not-a-url")\n',
++         "url_parse expects an absolute URL with a scheme"),
++        ('say url_parse("https://example.com:99999/")\n',
++         "url_parse found an invalid port"),
++        ('say url_parse("https:///path")\n', "url_parse requires a host"),
++        ('say config_path("../escape")\n',
++         "config_path expects a single relative file name"),
++        ('fn f(a, b = 1):\n    return a + b\nsay f()\n', "arity"),
++    ]:
++        (tmp / "bad.zp").write_text(source, encoding="utf-8")
++        c_backend.emit_c(compile_program(source), str(tmp / "bad.c"))
++        built = run([cc, "-O1", "-o", str(exe), str(tmp / "bad.c"), "-lm"], tmp)
++        assert built.returncode == 0, built.stderr[-2000:]
++        got = run([str(exe)], tmp)
++        assert got.returncode != 0 and needle in (got.stdout + got.stderr), (
++            f"error fixture {needle!r}: rc={got.returncode} "
++            f"out={got.stdout!r} err={got.stderr!r}")
++    print("PASS python-C error texts")
++
++    seed = os.environ.get("ZEPA_BIN", "")
++    if not seed:
++        print("SKIP seed-VM/owned-C fixture (ZEPA_BIN unset)")
++    else:
++        seed_fixture = FIXTURE + """
++class Greeter:
++    fn init(self, greeting: text = "Hi"):
++        self.greeting = greeting
++    fn greet(self, name: text = "Zepa"):
++        return self.greeting + ", " + name
++let greeter = Greeter()
++say greeter.greet()
++say greeter.greet("World")
++let loud = Greeter("Hello")
++say loud.greet()
++"""
++        seed_expected = EXPECTED + "Hi, Zepa\nHi, World\nHello, Zepa\n"
++        (tmp / "seed_fixture.zp").write_text(seed_fixture, encoding="utf-8")
++        got = run([seed, "run", str(tmp / "seed_fixture.zp")], ROOT)
++        assert got.returncode == 0 and got.stdout == seed_expected, (
++            f"seed run rc={got.returncode}\n{got.stdout}\n{got.stderr}")
++        print("PASS seed-VM defaults + url_parse/config fixture")
++        built_exe = tmp / ("built.exe" if sys.platform == "win32" else "built")
++        got = run([seed, "build", str(tmp / "seed_fixture.zp"), "-o", str(built_exe)],
++                  ROOT)
++        assert got.returncode == 0, f"seed build: {got.stdout}\n{got.stderr}"
++        got = run([str(built_exe)], tmp)
++        assert got.returncode == 0 and got.stdout == seed_expected, (
++            f"owned-C rc={got.returncode}\n{got.stdout}\n{got.stderr}")
++        print("PASS owned-C defaults + url_parse/config fixture")
++        for name in ("examples/default_parameters.zp", "scripts/p3_smoke.zp"):
++            got = run([seed, "run", name], ROOT)
++            assert got.returncode == 0, f"{name}: {got.stdout}\n{got.stderr}"
++        print("PASS seed examples/default_parameters.zp + scripts/p3_smoke.zp")
++print("verify_b4_seed_defaults_url: PASS")
++PYEOF
+diff --git a/scripts/build_seed_release_binary.sh b/scripts/build_seed_release_binary.sh
+index a971082..c29079a 100755
+--- a/scripts/build_seed_release_binary.sh
++++ b/scripts/build_seed_release_binary.sh
+@@ -128,14 +128,17 @@ run_logged shipped-run "$OUT/zepa$EXE" run "$OUT/logs/hello.zp" || fail "shipped
+ grep -Fxq "42" "$OUT/logs/shipped-run.log" || fail "shipped run output != 42"
+ run_logged shipped-check-bad "$OUT/zepa$EXE" check "$OUT/logs/bad.zp"
+ [ $? -ne 0 ] || fail "shipped check accepted bad source"
+-# NOTE: examples/default_parameters.zp is NOT the smoke example:
+-# default parameter values are a declared parity divergence
+-# (run-greet, language-feature) until the seed lowering applies
+-# them. hello.zp is the shipped-binary smoke example.
+ run_logged shipped-example "$OUT/zepa$EXE" examples/hello.zp \
+     || fail "shipped examples/hello.zp"
+ grep -Fq "Hello, Zepa" "$OUT/logs/shipped-example.log" \
+     || fail "shipped example output missing Hello, Zepa"
++# Default parameter values on the shipped bytes (parity run-greet;
++# was a declared language-feature divergence until the seed
++# lowering/VM applied defaults).
++run_logged shipped-defaults "$OUT/zepa$EXE" run examples/default_parameters.zp \
++    || fail "shipped examples/default_parameters.zp"
++grep -Fxq "Hello, World!" "$OUT/logs/shipped-defaults.log" \
++    || fail "shipped default-parameters output missing Hello, World!"
+ 
+ 
+ # ---- runtime dependency audit on the shipped bytes ----------------
