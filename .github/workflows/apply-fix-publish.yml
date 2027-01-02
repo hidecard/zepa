@@ -1,0 +1,36 @@
+name: apply-fix-publish
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/apply-fix-publish.yml']
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Exclude parity artifacts from publish download
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import pathlib
+          p = pathlib.Path('.github/workflows/release.yml')
+          t = p.read_text()
+          old = "          path: artifacts\n          merge-multiple: true\n"
+          new = "          path: artifacts\n          pattern: |\n            *-apple-darwin\n            *-pc-windows-msvc\n            *-unknown-linux-gnu\n          merge-multiple: true\n"
+          assert t.count(old) == 1, t.count(old)
+          p.write_text(t.replace(old, new))
+          print('patched')
+          PY
+          grep -A6 'path: artifacts' .github/workflows/release.yml
+          git rm -q .github/workflows/apply-fix-publish.yml
+          git add -A
+          git diff --cached
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'fix(release): exclude seed-parity artifacts from publish download'
+          git pull --rebase origin master
+          git push origin HEAD:master
