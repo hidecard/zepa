@@ -1,0 +1,20 @@
+name: Apply ci1479 patch
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+      - name: Apply patch and clean up
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git apply zepa-ci1479-fix.patch
+          rm zepa-ci1479-fix.patch .github/workflows/apply-ci1479.yml
+          git add -A
+          git commit -m "apply ci1479 fix [skip ci]"
+          git push origin HEAD:master
