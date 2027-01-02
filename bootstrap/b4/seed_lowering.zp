@@ -2094,6 +2094,20 @@ export fn seed_lowering_min_argc(params, defaults):
         i = i + 1
     return min_argc
 
+export fn seed_lowering_with_min_argc(definition, params, defaults):
+    # Emit min_argc only when it widens the accepted arity below
+    # exact (a trailing default exists). Every consumer (seed VM,
+    # owned C backend, Python C backend) already defaults a missing
+    # min_argc to len(params), and the other function_def emitters
+    # (b3/lower.zp, ast_control.zp, native_independent.zp) never
+    # emit it. Always emitting it changed every function_def in
+    # the bytecode schema and broke the 1263-fixture lowering
+    # snapshot at line 9 (CI #1479) for no semantic gain.
+    let min_argc = seed_lowering_min_argc(params, defaults)
+    if min_argc < len(params):
+        definition["min_argc"] = min_argc
+    return definition
+
 export fn seed_lowering_stmt_defaults(stmt):
     if contains(json(stmt), "\"defaults\""):
         return stmt["defaults"]
@@ -2659,7 +2673,7 @@ export fn seed_lower_stmt_ctx(stmt, base, ctx):
         let closure_body = seed_lower_stmts_ctx(stmt["body"], base + 1 + len(closure_prologue), 0 - 1)
         closure_body = seed_lowering_concat(closure_prologue, closure_body)
         closure_body = append(closure_body, {"op": "return_none"})
-        let closure_def = {"binding": stmt["name"], "captures": seed_lowering_closure_captures(stmt), "end": base + 1 + len(closure_body), "entry": base + 1, "min_argc": seed_lowering_min_argc(stmt["params"], closure_defaults), "name": stmt["name"] + "__zepa_closure_" + str(base), "op": "function_def", "params": stmt["params"]}
+        let closure_def = seed_lowering_with_min_argc({"binding": stmt["name"], "captures": seed_lowering_closure_captures(stmt), "end": base + 1 + len(closure_body), "entry": base + 1, "name": stmt["name"] + "__zepa_closure_" + str(base), "op": "function_def", "params": stmt["params"]}, stmt["params"], closure_defaults)
         return seed_lowering_concat([closure_def], closure_body)
     if kind == "set_index":
         let set_index_instrs = [{"name": stmt["name"], "op": "load"}]
@@ -3024,7 +3038,7 @@ export fn seed_compile_program(source):
                     method_body = seed_lowering_concat(method_body, [{"name": "self", "op": "load"}, {"op": "return_value"}])
                 else:
                     method_body = append(method_body, {"op": "return_none"})
-                class_block = append(class_block, {"end": mdef_index + 1 + len(method_body), "entry": mdef_index + 1, "min_argc": seed_lowering_min_argc(method["params"], method_defaults), "name": method["name"], "op": "function_def", "owner": fn["name"], "params": method["params"]})
+                class_block = append(class_block, seed_lowering_with_min_argc({"end": mdef_index + 1 + len(method_body), "entry": mdef_index + 1, "name": method["name"], "op": "function_def", "owner": fn["name"], "params": method["params"]}, method["params"], method_defaults))
                 class_block = seed_lowering_concat(class_block, method_body)
                 class_method_index = class_method_index + 1
             let class_parents = []
@@ -3046,7 +3060,7 @@ export fn seed_compile_program(source):
             # goldens for return-terminated bodies.
             if len(fn["body"]) == 0 or fn["body"][len(fn["body"]) - 1]["kind"] != "return":
                 fn_body = append(fn_body, {"op": "return_none"})
-            program = append(program, {"end": fdef_index + 1 + len(fn_body), "entry": fdef_index + 1, "min_argc": seed_lowering_min_argc(fn["params"], fn_defaults), "name": fn["name"], "op": "function_def", "params": fn["params"]})
+            program = append(program, seed_lowering_with_min_argc({"end": fdef_index + 1 + len(fn_body), "entry": fdef_index + 1, "name": fn["name"], "op": "function_def", "params": fn["params"]}, fn["params"], fn_defaults))
             program = seed_lowering_concat(program, fn_body)
     for main_stmt in main:
         program = seed_lowering_concat(program, seed_lower_stmt(main_stmt, len(program)))

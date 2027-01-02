@@ -752,10 +752,15 @@ def compile_program(source):
     program = []
     for fn in functions:
         fdef_index = len(program)
-        program.append({"op": "function_def", "name": fn["name"],
-                        "params": fn["params"],
-                        "min_argc": _min_argc(fn["params"], fn["defaults"]),
-                        "entry": 0, "end": 0})
+        # min_argc only when it widens arity below exact (trailing
+        # default); consumers default a missing key to len(params).
+        # Mirrors seed_lowering_with_min_argc (CI #1479 snapshot).
+        definition = {"op": "function_def", "name": fn["name"],
+                      "params": fn["params"], "entry": 0, "end": 0}
+        min_argc = _min_argc(fn["params"], fn["defaults"])
+        if min_argc < len(fn["params"]):
+            definition["min_argc"] = min_argc
+        program.append(definition)
         program += _param_prologue(fn["params"], fn["defaults"],
                                    fdef_index + 1)
         for s in fn["body"]:

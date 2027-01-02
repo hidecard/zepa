@@ -2881,9 +2881,15 @@ pub(crate) fn run_zepa_tests(dir: &Path, options: &TestOptions) -> Result<usize,
 pub(crate) fn run_conformance(dir: &Path) -> Result<(), String> {
     let manifest = dir.join("conformance/p0-01/matrix.tsv");
     if !manifest.exists() {
+        // Portable forward-slash spelling, like every other CLI
+        // path message (cli.rs/lsp.rs replace '\\' with "/"):
+        // PathBuf::join inserts a backslash on Windows, giving
+        // "proj\\conformance/p0-01/matrix.tsv", while the seed
+        // CLI prints the forward-slash form -- the one Windows
+        // seed-parity divergence in CI #1479 (conformance, stderr).
         return Err(format!(
             "conformance manifest not found: {}",
-            manifest.display()
+            manifest.display().to_string().replace('\\', "/")
         ));
     }
 
@@ -2895,7 +2901,10 @@ pub(crate) fn run_conformance(dir: &Path) -> Result<(), String> {
 
     let legacy_zepa = dir.join("legacy/zap.py");
     if !legacy_zepa.exists() {
-        return Err(format!("legacy Zepa not found: {}", legacy_zepa.display()));
+        return Err(format!(
+            "legacy Zepa not found: {}",
+            legacy_zepa.display().to_string().replace('\\', "/")
+        ));
     }
 
     // Parse manifest
@@ -2909,7 +2918,10 @@ pub(crate) fn run_conformance(dir: &Path) -> Result<(), String> {
     for (case_id, policy, fixture) in cases {
         let source = dir.join("conformance/p0-01").join(&fixture);
         if !source.exists() {
-            return Err(format!("missing fixture: {}", source.display()));
+            return Err(format!(
+                "missing fixture: {}",
+                source.display().to_string().replace('\\', "/")
+            ));
         }
 
         let native_out = work_dir.join(format!("{case_id}.native.out"));

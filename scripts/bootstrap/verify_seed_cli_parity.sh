@@ -336,18 +336,13 @@ case_run db-inspect -- db inspect proj --json
 # LSP: one initialize frame then EOF; framing bytes compared raw
 # after normalization (serverInfo version suffix is identity).
 LSP_IN="$OUT/lsp-in.bin"
-python3 - "$LSP_IN" <<'PYEOF' 2>/dev/null || printf '' > "$LSP_IN"
-import json, sys
-body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-                   "params": {"processId": None, "rootUri": None, "capabilities": {}}}).encode()
-with open(sys.argv[1], "wb") as fh:
-    fh.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
-PYEOF
-if [ -s "$LSP_IN" ]; then
-    case_run lsp-initialize --stdin "$LSP_IN" -- lsp
-else
-    echo "note: python3 unavailable, lsp-initialize case skipped (declared rows must not name it)"
-fi
+# Pure-bash frame generation (byte-identical to the old python3
+# json.dumps output): a python3 that is missing or shadowed by
+# the Windows Store stub in Git Bash must not silently skip this
+# declared case and surface as an unknown-declared failure.
+LSP_BODY='{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"processId": null, "rootUri": null, "capabilities": {}}}'
+printf 'Content-Length: %d\r\n\r\n%s' "${#LSP_BODY}" "$LSP_BODY" > "$LSP_IN"
+case_run lsp-initialize --stdin "$LSP_IN" -- lsp
 
 # Declared rows must name real cases (ratchet hygiene).
 while IFS= read -r row; do
