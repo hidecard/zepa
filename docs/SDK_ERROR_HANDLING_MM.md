@@ -1,6 +1,6 @@
 # SDK error handling — exit code, `--json` envelope, JS + Python
 
-**လက်ရှိ release line:** v2.15.0 · SDKs: npm `@zepalang/sdk` 0.3.0,
+**လက်ရှိ release line:** v2.16.0 · SDKs: npm `@zepalang/sdk` 0.3.0,
 PyPI `zepa-sdk` 0.3.0
 
 SDK များသည် `zepa` CLI binary ကို wrap လုပ်ထားခြင်းသာဖြစ်ပြီး binary ကို

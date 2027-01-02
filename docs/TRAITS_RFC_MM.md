@@ -1,4 +1,4 @@
-**လက်ရှိ release line:** v2.15.0
+**လက်ရှိ release line:** v2.16.0
 # Zepa Traits နှင့် Composition RFC
 
 **စစ်ဆေးထားသော baseline:** Zepa v2.11.18

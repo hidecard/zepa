@@ -19,6 +19,6 @@ reference (`self_hosted=false`). B4 certification covers the
 acceptance contract only — earned under the former Zap name and
 re-earned under the Zepa name in full-evidence CI #1231 (20/20,
 2026-12-25) and #1303 (20/20, pre-mega-9 master); it is not a claim
-that Zepa already builds itself. Latest release: v2.15.0 released (2027-01-02, tag `f38ffa2`; Linux+Windows archives only, macOS archive/signatures/manifest pending); B4 partial (Linux+Windows, CI #1466 green 22/22), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`. Package
+that Zepa already builds itself. Latest release: v2.16.0 released (2027-01-02, tag `f38ffa2`; Linux+Windows archives only, macOS archive/signatures/manifest pending); B4 partial (Linux+Windows, CI #1466 green 22/22), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`. Package
 registry: 79 official packages live, index signing still pending (checksum-only)
 (checksum-verified only, signature not yet claimed).

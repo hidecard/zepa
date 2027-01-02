@@ -10,6 +10,8 @@
 
 ## [Unreleased]
 
+## [2.16.0] - 2027-01-02
+
 - Seed default parameter value များ: seed lowering (နှင့် Python bootstrap mirror) တွင် parameter spec ၏ name/annotation/default ကို parse လုပ်ပြီး၊ ချန်ထားသော trailing argument များအတွက် missing-argument sentinel bind လုပ်ကာ function prologue က default expression ဖြင့် အစားထိုးသည် (callee အတွင်း evaluate လုပ်သဖြင့် default က earlier parameter ကို ရည်ညွှန်းနိုင်သည်)။ Seed VM နှင့် C backend နှစ်ခုလုံးတွင် function/method/constructor/closure အတွက် arity သည် range (`min_argc`) ဖြစ်သည်။ Annotated parameter များလည်း seed binary တွင် မှန်ကန်စွာ bind ဖြစ်သည်။ `examples/default_parameters.zp` seed binary တွင် run နိုင်ပြီး parity row `run-greet` ဖျက်လိုက်ပြီ။
 - Seed VM နှင့် C backend နှစ်ခုလုံးတွင် `url_parse`/`config_dir`/`config_path` guest builtin များ (builtin manifest 86 → 89) — reference contract နှင့် error text များအတိုင်း (bounded absolute URL map၊ `port` က `some(n)`/`none`၊ platform config directory၊ single-file-name config path)။ `scripts/p3_smoke.zp` seed binary တွင် pass ဖြစ်ပြီး parity row `run-builtins` ဖျက်လိုက်ပြီ (declared divergence 32 ခု ကျန်သည်)။
 

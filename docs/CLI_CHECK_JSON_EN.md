@@ -1,6 +1,6 @@
 # zepa check --json — diagnostic schema
 
-**Current release line:** v2.15.0
+**Current release line:** v2.16.0
 
 `zepa check [--json] [dir|file.zp]` validates a project directory (default
 `.`) or, with `--json` only, a single source file (non-JSON single-file

@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [2.16.0] - 2027-01-02
+
 - Seed default parameter values: parameter specs parse name/annotation/default in seed lowering (and the Python bootstrap mirror), omitted trailing arguments bind a missing-argument sentinel that the function prologue replaces with the default expression (evaluated in the callee, so defaults may reference earlier parameters); arity is a range (`min_argc`) in the seed VM and both C backends for functions, methods, constructors, and closures. Annotated parameters also bind correctly on the seed binary now. `examples/default_parameters.zp` runs on the seed binary; parity row `run-greet` deleted.
 - Seed `url_parse`/`config_dir`/`config_path` guest builtins in the seed VM and both C backends (builtin manifest 86 → 89), mirroring the reference contract and error texts (bounded absolute URL map with `port` as `some(n)`/`none`; platform config directory; single-file-name config path). `scripts/p3_smoke.zp` passes on the seed binary; parity row `run-builtins` deleted (32 declared divergences remain).
 

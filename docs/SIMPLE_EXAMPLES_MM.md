@@ -6,7 +6,7 @@ Zepa (ဇီပါ) သည် programming language အသစ်တစ်ခု�
 ဥပမာတစ်ခုချင်းစီကို copy ကူးပြီး run ကြည့်ပါ၊ ပြီးရင် တစ်ခုခု
 ပြောင်းပြီး ထပ် run ကြည့်ပါ။ ဒါဟာ လေ့လာနည်းအမှန်ပါ။
 
-**အခြေအနေမှန် (အရင်ဖတ်ပါ):** နောက်ဆုံး release က **v2.15.0** ပါ
+**အခြေအနေမှန် (အရင်ဖတ်ပါ):** နောက်ဆုံး release က **v2.16.0** ပါ
 (2027-01-02 ထုတ်ပြီး, tag `f38ffa2`; Linux+Windows archive
 များသာ, macOS archive/signature/manifest ကျန်သေး)။ CLI က Rust reference
 implementation ပါ (`self_hosted=false` — Zepa က သူ့ကိုယ်သူ
@@ -18,7 +18,7 @@ registry မှာ **package 79 ခု** live ရှိတယ်။ အောက
 ဥပမာအများစုကို တကယ့် `zepa 2.13.0` binary နဲ့ run
 စမ်းပြီးသား (အဲဒါက စမ်းထားတဲ့ provenance ဖြစ်ပြီး body ထဲက
 version မှတ်ချက်တွေက အဲဒီ binary ကို ရည်ညွှန်းတယ်; ဥပမာတိုင်းကို
-v2.15.0 ပေါ် ပြန် run စမ်းဖို့ ကျန်သေးတယ်)၊ example-shape သက်သက်ဖြစ်တဲ့
+v2.16.0 ပေါ် ပြန် run စမ်းဖို့ ကျန်သေးတယ်)၊ example-shape သက်သက်ဖြစ်တဲ့
 နေရာတွေကို ရှင်းရှင်းလင်းလင်း မှတ်ထားတယ်။ Zepa နဲ့ production
 system မဆောက်သေးပါနဲ့ — လေ့လာပါ၊ စမ်းပါ၊ contribute လုပ်ပါ။
 
@@ -44,7 +44,7 @@ zepa --version
 ထွက်လာမယ့် output:
 
 ```text
-zepa 2.15.0 (native)
+zepa 2.16.0 (native)
 ```
 
 5. Install မလုပ်ချင်ရင် အပေါ်က Studio link ဖွင့်ပါ၊ Hello ဥပမာ

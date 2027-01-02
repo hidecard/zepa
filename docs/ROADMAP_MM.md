@@ -4,7 +4,7 @@
 
 > B4 status (literal): B4 partial (Linux+Windows, CI #1466 green 22/22), macOS ကျန်သေး — full 3-platform B4 မဟုတ် / full green မဟုတ်; နောက်ဆုံး full 3-platform အထောက်အထား CI #1303 (`6a471fa`); `self_hosted=false`; shipped CLI က Rust reference (`self_hosted=false`)။
 
-> လက်ရှိ release: v2.15.0 ထုတ်ပြီး (2027-01-02, tag `f38ffa2`; Linux+Windows archive များသာ, macOS archive/signature/manifest ကျန်သေး)။ Registry index: official package 79 ခု live (signing ကျန်သေး, checksum-only); `web` package 0.2.0 live, `http_serve` handler v2.15.0 တွင် ပါ။ B4 partial (Linux+Windows, CI #1466 green 22/22), macOS ကျန်သေး — full 3-platform B4 မဟုတ်၊ full green မဟုတ်; နောက်ဆုံး full 3-platform အထောက်အထား CI #1303 (`6a471fa`); macOS asset ကျန်သေး; `self_hosted=false`။ Zepa Studio: WASM v2.14.0 pin, mirror entry 88 ခု။
+> လက်ရှိ release: v2.16.0 ထုတ်ပြီး (2027-01-02, tag `f38ffa2`; Linux+Windows archive များသာ, macOS archive/signature/manifest ကျန်သေး)။ Registry index: official package 79 ခု live (signing ကျန်သေး, checksum-only); `web` package 0.2.0 live, `http_serve` handler v2.16.0 တွင် ပါ။ B4 partial (Linux+Windows, CI #1466 green 22/22), macOS ကျန်သေး — full 3-platform B4 မဟုတ်၊ full green မဟုတ်; နောက်ဆုံး full 3-platform အထောက်အထား CI #1303 (`6a471fa`); macOS asset ကျန်သေး; `self_hosted=false`။ Zepa Studio: WASM v2.14.0 pin, mirror entry 88 ခု။
 
 ## အလွန်အရေးကြီး Reference
 

@@ -6,7 +6,7 @@
 
 [English](README.md) · **မြန်မာ** · [Documentation hub (EN)](docs/DOCUMENTATION_NAVIGATION_EN.md) · [Documentation hub (MM)](docs/DOCUMENTATION_NAVIGATION_MM.md) · [Language guide](docs/LEARN_ZEPA_MM.md) · [Roadmap](docs/ROADMAP.md) · [Roadmap board](https://github.com/users/hidecard/projects/6) · [Contributors](docs/CONTRIBUTORS.md)
 
-> **ကြေညာချက်:** [v2.15.0 release notes](https://github.com/hidecard/zepa/releases/tag/v2.15.0) · [Discussion #28](https://github.com/hidecard/zepa/discussions/28)
+> **ကြေညာချက်:** [v2.16.0 release notes](https://github.com/hidecard/zepa/releases/tag/v2.16.0) · [Discussion #28](https://github.com/hidecard/zepa/discussions/28)
 
 Zepa သည် standalone native CLI နှင့် runtime ပါဝင်သော၊ ဖတ်ရလွယ်သည့် AI-native programming language ဖြစ်သည်။ လူများနှင့် AI coding tools များက `.zp` source ကို ရှင်းလင်းသော diagnostics များဖြင့် ဖတ်၊ ရေး၊ စစ်ဆေး၊ format လုပ်၊ test လုပ်နိုင်ရန် ဒီဇိုင်းဆွဲထားသည်။
 
@@ -31,7 +31,7 @@ Zepa ကို ယခင်က **Zap** ဟု ခေါ်ခဲ့သည်။ 
 
 | Item | Current value |
 | --- | --- |
-| လက်ရှိ release line | `v2.15.0` |
+| လက်ရှိ release line | `v2.16.0` |
 | Source files | `.zp` (အများအားဖြင့် `main.zp`) |
 | Project files | `zepa.toml`, `zepa.lock` (legacy `zap.toml` / `zap.lock` ဆက်ဖတ်နိုင်သည်) |
 | Runtime | Standalone native CLI/runtime; Zepa programs များ run ရန် Python, Node.js, Rust runtime မလိုပါ |
@@ -46,28 +46,28 @@ English နှင့် မြန်မာ နှစ်ဘာသာလုံး 
 
 ## Install
 
-Linux သို့မဟုတ် Windows archive ကို [v2.15.0 release](https://github.com/hidecard/zepa/releases/tag/v2.15.0) မှ download လုပ်ပြီး per-archive `.sha256` file နှင့် တိုက်စစ်၊ extract လုပ်၊ `zepa` ကို `PATH` ပေါ်တင်ပါ။ **macOS ကျန်သေးသည်:** v2.15.0 တွင် macOS archive, code signatures, release manifest မပါသေးပါ — signature တိုက်စစ်စရာ မရှိသေးပါ။
+Linux သို့မဟုတ် Windows archive ကို [v2.16.0 release](https://github.com/hidecard/zepa/releases/tag/v2.16.0) မှ download လုပ်ပြီး per-archive `.sha256` file နှင့် တိုက်စစ်၊ extract လုပ်၊ `zepa` ကို `PATH` ပေါ်တင်ပါ။ **macOS ကျန်သေးသည်:** v2.16.0 တွင် macOS archive, code signatures, release manifest မပါသေးပါ — signature တိုက်စစ်စရာ မရှိသေးပါ။
 
 | Platform | Archive |
 | --- | --- |
-| Linux x86_64 | `zepa-2.15.0-linux-x86_64.tar.gz` |
-| macOS ARM64 | `zepa-2.15.0-macos-arm64.tar.gz` (pending — download လုပ်၍ မရသေးပါ; macOS asset ကျန်သေး) |
-| Windows x86_64 | `zepa-2.15.0-windows-x86_64.zip` |
+| Linux x86_64 | `zepa-2.16.0-linux-x86_64.tar.gz` |
+| macOS ARM64 | `zepa-2.16.0-macos-arm64.tar.gz` (pending — download လုပ်၍ မရသေးပါ; macOS asset ကျန်သေး) |
+| Windows x86_64 | `zepa-2.16.0-windows-x86_64.zip` |
 
 ဤ release တွင် macOS x86_64 (Intel) archive မပါပါ။ Intel Mac အသုံးပြုသူများ source မှ build လုပ်နိုင်သည်။ Install ကို user-owned directory တွင်ထားပါ — administrator rights မလိုပါ။
 
 ```bash
 # Linux
-tar -xzf zepa-2.15.0-linux-x86_64.tar.gz
+tar -xzf zepa-2.16.0-linux-x86_64.tar.gz
 cd zepa
 bash install.sh
 zepa --version
 
-# macOS (ARM64) — pending, v2.15.0 archive မရသေးပါ; source မှ build လုပ်ပါ။
+# macOS (ARM64) — pending, v2.16.0 archive မရသေးပါ; source မှ build လုပ်ပါ။
 ```
 
 ```bat
-:: Windows (x86_64), zepa-2.15.0-windows-x86_64.zip ကို extract လုပ်ပြီးနောက်
+:: Windows (x86_64), zepa-2.16.0-windows-x86_64.zip ကို extract လုပ်ပြီးနောက်
 cd C:\Zepa
 install_windows.bat
 zepa.exe --version
@@ -104,7 +104,7 @@ Projects များသည် ရိုးရှင်းပြီး user-mana
 
 - **ဖတ်ရလွယ်သော syntax** — functions, classes, modules နှင့် control flow (`if` / `elif` / `else`, loops, `try` / `except`)။
 - **Static checking** — `zepa check` မှ type inference နှင့် ရှင်းလင်းသော diagnostics များ။
-- **Web-native** — `.zp` files များဖြင့် web apps ဆောက်ရန် routes, middleware, UI support။ `http_serve` / `http_serve_options` (handler-form HTTP serving, network capability, dev server — sequential, TLS မပါ) v2.15.0 တွင် ပါဝင်သည်။
+- **Web-native** — `.zp` files များဖြင့် web apps ဆောက်ရန် routes, middleware, UI support။ `http_serve` / `http_serve_options` (handler-form HTTP serving, network capability, dev server — sequential, TLS မပါ) v2.16.0 တွင် ပါဝင်သည်။
 - **Data builtins** — capability-gated, workspace-confined SQLite builtins (`db_open` / `db_exec` / `db_query` / `db_close`) နှင့် `constant_time_equals`။
 - **AI-friendly tooling** — deterministic formatting (`zepa fmt`), tests (`zepa test`) နှင့် AI coding tools အတွက် machine-readable output။
 

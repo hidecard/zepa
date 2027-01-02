@@ -2,7 +2,7 @@
 
 **စစ်ဆေး/Update သည့်နေ့:** 2026-12-23
 **Repository:** [hidecard/zepa](https://github.com/hidecard/zepa)
-**Latest release:** [v2.15.0](https://github.com/hidecard/zepa/releases/tag/v2.15.0) (released 2027-01-02, tag `f38ffa2`; Linux+Windows archives only, macOS archive/signatures/manifest pending); registry **79 packages live** (signing pending, checksum-only; `web` 0.2.0); B4 **partial (Linux+Windows, CI #1466 green 22/22), macOS pending** — not full 3-platform B4 / not full green (last full 3-platform evidence CI #1303 on `6a471fa`); macOS release asset pending; M5 integration landed on master (fixpoint local pass seed2=seed3); shipped CLI is the Rust reference (`self_hosted=false`).
+**Latest release:** [v2.16.0](https://github.com/hidecard/zepa/releases/tag/v2.16.0) (released 2027-01-02, tag `f38ffa2`; Linux+Windows archives only, macOS archive/signatures/manifest pending); registry **79 packages live** (signing pending, checksum-only; `web` 0.2.0); B4 **partial (Linux+Windows, CI #1466 green 22/22), macOS pending** — not full 3-platform B4 / not full green (last full 3-platform evidence CI #1303 on `6a471fa`); macOS release asset pending; M5 integration landed on master (fixpoint local pass seed2=seed3); shipped CLI is the Rust reference (`self_hosted=false`).
 **Current branch:** `master`
 **Bootstrap stage:** B4 partial (Linux+Windows, CI #1466 green 22/22), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false` (earlier acceptance-contract certification is historical; production ownership beyond contract remains open)
 
@@ -205,7 +205,7 @@ Zepa သည် established languages များနှင့် feature အရ 
 
 | အချက် | လက်ရှိအခြေအနေ | လိုအပ်ချက် |
 |---|---|---|
-| Public release | `v2.15.0` released 2027-01-02, tag `f38ffa2`, CI #1466 green 22/22 Linux+Windows; Linux+Windows archives only, macOS archive/signatures/manifest pending (B4 partial, macOS pending — not full green; self_hosted=false) | နောက် release ကို clean preflight အောင်မြင်ပြီးမှ ထုတ်ရန် |
+| Public release | `v2.16.0` released 2027-01-02, tag `f38ffa2`, CI #1466 green 22/22 Linux+Windows; Linux+Windows archives only, macOS archive/signatures/manifest pending (B4 partial, macOS pending — not full green; self_hosted=false) | နောက် release ကို clean preflight အောင်မြင်ပြီးမှ ထုတ်ရန် |
 | Native implementation | Rust reference/native owner | Zepa-owned implementation နှင့် differential parity လိုအပ် |
 | Bootstrap B1/B2 | Provisional, corpus-limited | General parser/type-checker/typed-IR acceptance လိုအပ် |
 | B3 package/build | Reference-only | Registry၊ resolver၊ lockfile၊ reproducible build လိုအပ် |

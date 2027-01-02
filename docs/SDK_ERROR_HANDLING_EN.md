@@ -1,6 +1,6 @@
 # SDK error handling — exit codes, `--json` envelope, JS + Python
 
-**Current release line:** v2.15.0 · SDKs: npm `@zepalang/sdk` 0.3.0,
+**Current release line:** v2.16.0 · SDKs: npm `@zepalang/sdk` 0.3.0,
 PyPI `zepa-sdk` 0.3.0
 
 The SDKs wrap the `zepa` CLI binary; they do **not** bundle it. Errors

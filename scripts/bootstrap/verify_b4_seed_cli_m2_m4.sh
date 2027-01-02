@@ -135,7 +135,7 @@ expect 'test_filter:{"exit_code":0,"lines":["test result: 1 passed; 0 failed; 1 
 expect 'test_fail_fast:{"exit_code":1,"lines":["FAIL .zepa-m2m4-fail_test.zp: boom: expected true, got false","test result: 0 passed; 1 failed; 1 skipped"]}'
 expect 'test_no_files:{"exit_code":2'
 expect 'test requires *_test.zp files or a directory containing them'
-expect 'doctor:{"exit_code":0,"lines":["zepa 2.15.0 (seed)"'
+expect 'doctor:{"exit_code":0,"lines":["zepa 2.16.0 (seed)"'
 expect 'self_hosted: false'
-expect 'version_still:{"exit_code":0,"lines":["zepa 2.15.0 (seed)"]}'
+expect 'version_still:{"exit_code":0,"lines":["zepa 2.16.0 (seed)"]}'
 echo "PASS: seed CLI M2-M4 (diagnostics fail-closed, check/fmt/lint/test/doctor seed scope)"

@@ -37,5 +37,5 @@ If you discover a security vulnerability in Zepa, please report it responsibly:
 
 ## Supported Release Lines
 
-- Latest `v2.15.x`
-- See [releases/tag/v2.15.0](https://github.com/hidecard/zepa/releases/tag/v2.15.0) for details.
+- Latest `v2.16.x`
+- See [releases/tag/v2.16.0](https://github.com/hidecard/zepa/releases/tag/v2.16.0) for details.

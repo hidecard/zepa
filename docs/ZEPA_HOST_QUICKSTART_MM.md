@@ -1,4 +1,4 @@
-**လက်ရှိ release line:** v2.15.0
+**လက်ရှိ release line:** v2.16.0
 # zepa-host စတင်အသုံးပြုခြင်းနှင့် Integration လမ်းညွှန်
 
 **အတည်ပြုထားသော baseline:** Zepa v2.11.18

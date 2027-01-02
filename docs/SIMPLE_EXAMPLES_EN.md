@@ -5,7 +5,7 @@ This guide teaches one idea at a time: a short explanation, simple
 code, and the expected output. Copy each example, run it, then change
 one thing and run it again. That is how you learn.
 
-**Honest status (read first):** latest release is **v2.15.0**
+**Honest status (read first):** latest release is **v2.16.0**
 (released 2027-01-02, tag `f38ffa2`; Linux+Windows archives
 only, macOS archive/signatures/manifest pending). The CLI is a Rust
 reference implementation (`self_hosted=false` — Zepa does not
@@ -15,7 +15,7 @@ full green; the last full 3-platform evidence is CI #1303 on
 `6a471fa`. The package registry has **79 packages** live. Most
 examples below were run against the real `zepa 2.13.0` binary
 (that is the tested provenance; version notes in the body refer
-to that binary, and re-running every example on v2.15.0 is still
+to that binary, and re-running every example on v2.16.0 is still
 owed); the few that are only example-shape are marked clearly. Do not build production systems on
 Zepa yet — learn, experiment, and contribute.
 
@@ -29,7 +29,7 @@ Step by step:
 
 1. Open https://github.com/hidecard/zepa/releases and download the
    asset for your system (Windows `.zip` or Linux; the macOS
-   ARM64 asset for v2.15.0 is pending — not yet downloadable).
+   ARM64 asset for v2.16.0 is pending — not yet downloadable).
 2. Unzip it. You get one program: `zepa.exe` (Windows) or `zepa`
    (macOS/Linux).
 3. On macOS/Linux make it runnable: `chmod +x zepa`
@@ -42,7 +42,7 @@ zepa --version
 Expected output:
 
 ```text
-zepa 2.15.0 (native)
+zepa 2.16.0 (native)
 ```
 
 5. Or skip installing: open the Studio link above, pick the Hello

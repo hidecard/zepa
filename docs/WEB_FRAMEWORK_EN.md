@@ -1,4 +1,4 @@
-**Current release line:** v2.15.0
+**Current release line:** v2.16.0
 # Zepa Web Framework Foundation
 
 **Verified baseline:** Zepa v2.11.18

@@ -6,7 +6,7 @@ applications, built and deployed as native binaries.
 
 ## Current status (read this first)
 
-- Latest release: **v2.15.0** (released 2027-01-02, tag `f38ffa2`; Linux+Windows archives only, macOS archive/signatures/manifest pending; `zepa`
+- Latest release: **v2.16.0** (released 2027-01-02, tag `f38ffa2`; Linux+Windows archives only, macOS archive/signatures/manifest pending; `zepa`
   binary; legacy `zap.toml`/`ZAP_*` fallbacks). B4 acceptance-contract
   certification was earned under the former Zap name (v2.11.19,
   Zap-named assets/binary); genuine seed evidence passed on Linux,

@@ -1,6 +1,6 @@
 # Zepa P2 Progress — Ecosystem Foundation
 
-**လက်ရှိ release line:** v2.15.0
+**လက်ရှိ release line:** v2.16.0
 
 ## လက်ရှိအခြေအနေ
 

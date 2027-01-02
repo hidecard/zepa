@@ -67,10 +67,10 @@ flag နှင့်အတူ မှတ်တမ်းတင်ရန်) လိ
   ချိတ်ထားပြီး (Linux+Windows matrix, target အလိုက်
   evidence.json artifact)။
 
-## Flip audit (2027-01-01, v2.15.0 prep) — မရသေးပါ
+## Flip audit (2027-01-01, v2.16.0 prep) — မရသေးပါ
 
 `self_hosted=false` ဆက်ရှိသည်။ ဆိုချက် ၁ သက်သေ အားကောင်း
-သော်လည်း ဆိုချက် ၂ မပြည့်စုံပါ။ Update 2027-01-02: v2.15.0 ထုတ်ပြီး (tag `f38ffa2`, CI #1466 green 22/22 Linux+Windows), shipped CLI သည် Rust reference; `self_hosted=false` ဆက်ရှိ။ ကျန်သည်များ အစဉ်လိုက်:
+သော်လည်း ဆိုချက် ၂ မပြည့်စုံပါ။ Update 2027-01-02: v2.16.0 ထုတ်ပြီး (tag `f38ffa2`, CI #1466 green 22/22 Linux+Windows), shipped CLI သည် Rust reference; `self_hosted=false` ဆက်ရှိ။ ကျန်သည်များ အစဉ်လိုက်:
 (a) current-master CI fixpoint `evidence.json` ကို platform အလိုက်
 ဖတ်ပြီး Linux နှင့် Windows နှစ်ခုလုံးတွင် seed2==seed3 status
 အတည်ပြုရန် (fixpoint job skipped/cancelled ဖြစ်သော green run
