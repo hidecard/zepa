@@ -1638,7 +1638,7 @@ jobs:
           # is absent from the checkout (CI #1469: gate ran with
           # 0 declared); the gate also guards this itself.
           test -f bootstrap/contracts/CLI_PARITY_DIVERGENCES.tsv
-          echo "declared divergence rows: $(grep -vc '^#' bootstrap/contracts/CLI_PARITY_DIVERGENCES.tsv)"
+          echo "declared divergence rows: $(grep -cvE '^(#|$)' bootstrap/contracts/CLI_PARITY_DIVERGENCES.tsv)"
           ZEPA_REF_BIN="$PWD/$ref" ZEPA_SEED_BIN="$PWD/$seed" \
             bash scripts/bootstrap/verify_seed_cli_parity.sh
 
