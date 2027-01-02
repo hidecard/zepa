@@ -3148,9 +3148,37 @@ pub fn run_cli(args: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_add_args, parse_clean_args, parse_publish_args, parse_registry_query_args,
-        parse_remove_args, parse_tool_args, parse_web_explain_args, CLI_HELP,
+        create_web_project, parse_add_args, parse_clean_args, parse_publish_args,
+        parse_registry_query_args, parse_remove_args, parse_tool_args, parse_web_explain_args,
+        resolve_module, run_checked, validate_project, CLI_HELP,
     };
+    use std::fs;
+
+    #[test]
+    fn web_scaffold_leaves_the_web_package_importable() {
+        let root = std::env::temp_dir().join(format!("zepa-web-scaffold-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        create_web_project(&root).expect("scaffold");
+        validate_project(&root).expect("generated project");
+
+        let package = root.join(".zepa/packages/web-0.2.0/src");
+        fs::create_dir_all(&package).expect("package dir");
+        let package_main = package.join("main.zp");
+        fs::write(
+            &package_main,
+            "export fn package_text(body):\n    return {\"status\": 200, \"body\": body}\n",
+        )
+        .expect("package source");
+        assert_eq!(resolve_module(&root, "web"), Some(package_main));
+        let source =
+            "import \"web\"\nassert(package_text(\"ok\")[\"status\"] == 200, \"package symbol\")\n";
+        run_checked(source, &root).expect("package symbols resolve beside the scaffold");
+
+        // The generated entrypoint still finds its own helpers.
+        let main = fs::read_to_string(root.join("main.zp")).expect("generated main");
+        run_checked(&main, &root).expect("generated entrypoint");
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn web_route_explanation_arguments_are_bounded() {
