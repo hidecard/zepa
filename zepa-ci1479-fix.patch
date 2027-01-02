@@ -1,0 +1,151 @@
+diff --git a/bootstrap/b4/seed_lowering.zp b/bootstrap/b4/seed_lowering.zp
+index 603a0ae..907561b 100644
+--- a/bootstrap/b4/seed_lowering.zp
++++ b/bootstrap/b4/seed_lowering.zp
+@@ -2094,6 +2094,20 @@ export fn seed_lowering_min_argc(params, defaults):
+         i = i + 1
+     return min_argc
+ 
++export fn seed_lowering_with_min_argc(definition, params, defaults):
++    # Emit min_argc only when it widens the accepted arity below
++    # exact (a trailing default exists). Every consumer (seed VM,
++    # owned C backend, Python C backend) already defaults a missing
++    # min_argc to len(params), and the other function_def emitters
++    # (b3/lower.zp, ast_control.zp, native_independent.zp) never
++    # emit it. Always emitting it changed every function_def in
++    # the bytecode schema and broke the 1263-fixture lowering
++    # snapshot at line 9 (CI #1479) for no semantic gain.
++    let min_argc = seed_lowering_min_argc(params, defaults)
++    if min_argc < len(params):
++        definition["min_argc"] = min_argc
++    return definition
++
+ export fn seed_lowering_stmt_defaults(stmt):
+     if contains(json(stmt), "\"defaults\""):
+         return stmt["defaults"]
+@@ -2659,7 +2673,7 @@ export fn seed_lower_stmt_ctx(stmt, base, ctx):
+         let closure_body = seed_lower_stmts_ctx(stmt["body"], base + 1 + len(closure_prologue), 0 - 1)
+         closure_body = seed_lowering_concat(closure_prologue, closure_body)
+         closure_body = append(closure_body, {"op": "return_none"})
+-        let closure_def = {"binding": stmt["name"], "captures": seed_lowering_closure_captures(stmt), "end": base + 1 + len(closure_body), "entry": base + 1, "min_argc": seed_lowering_min_argc(stmt["params"], closure_defaults), "name": stmt["name"] + "__zepa_closure_" + str(base), "op": "function_def", "params": stmt["params"]}
++        let closure_def = seed_lowering_with_min_argc({"binding": stmt["name"], "captures": seed_lowering_closure_captures(stmt), "end": base + 1 + len(closure_body), "entry": base + 1, "name": stmt["name"] + "__zepa_closure_" + str(base), "op": "function_def", "params": stmt["params"]}, stmt["params"], closure_defaults)
+         return seed_lowering_concat([closure_def], closure_body)
+     if kind == "set_index":
+         let set_index_instrs = [{"name": stmt["name"], "op": "load"}]
+@@ -3024,7 +3038,7 @@ export fn seed_compile_program(source):
+                     method_body = seed_lowering_concat(method_body, [{"name": "self", "op": "load"}, {"op": "return_value"}])
+                 else:
+                     method_body = append(method_body, {"op": "return_none"})
+-                class_block = append(class_block, {"end": mdef_index + 1 + len(method_body), "entry": mdef_index + 1, "min_argc": seed_lowering_min_argc(method["params"], method_defaults), "name": method["name"], "op": "function_def", "owner": fn["name"], "params": method["params"]})
++                class_block = append(class_block, seed_lowering_with_min_argc({"end": mdef_index + 1 + len(method_body), "entry": mdef_index + 1, "name": method["name"], "op": "function_def", "owner": fn["name"], "params": method["params"]}, method["params"], method_defaults))
+                 class_block = seed_lowering_concat(class_block, method_body)
+                 class_method_index = class_method_index + 1
+             let class_parents = []
+@@ -3046,7 +3060,7 @@ export fn seed_compile_program(source):
+             # goldens for return-terminated bodies.
+             if len(fn["body"]) == 0 or fn["body"][len(fn["body"]) - 1]["kind"] != "return":
+                 fn_body = append(fn_body, {"op": "return_none"})
+-            program = append(program, {"end": fdef_index + 1 + len(fn_body), "entry": fdef_index + 1, "min_argc": seed_lowering_min_argc(fn["params"], fn_defaults), "name": fn["name"], "op": "function_def", "params": fn["params"]})
++            program = append(program, seed_lowering_with_min_argc({"end": fdef_index + 1 + len(fn_body), "entry": fdef_index + 1, "name": fn["name"], "op": "function_def", "params": fn["params"]}, fn["params"], fn_defaults))
+             program = seed_lowering_concat(program, fn_body)
+     for main_stmt in main:
+         program = seed_lowering_concat(program, seed_lower_stmt(main_stmt, len(program)))
+diff --git a/host/zepa-bootstrap/compile.py b/host/zepa-bootstrap/compile.py
+index 1166daf..8d058a1 100644
+--- a/host/zepa-bootstrap/compile.py
++++ b/host/zepa-bootstrap/compile.py
+@@ -752,10 +752,15 @@ def compile_program(source):
+     program = []
+     for fn in functions:
+         fdef_index = len(program)
+-        program.append({"op": "function_def", "name": fn["name"],
+-                        "params": fn["params"],
+-                        "min_argc": _min_argc(fn["params"], fn["defaults"]),
+-                        "entry": 0, "end": 0})
++        # min_argc only when it widens arity below exact (trailing
++        # default); consumers default a missing key to len(params).
++        # Mirrors seed_lowering_with_min_argc (CI #1479 snapshot).
++        definition = {"op": "function_def", "name": fn["name"],
++                      "params": fn["params"], "entry": 0, "end": 0}
++        min_argc = _min_argc(fn["params"], fn["defaults"])
++        if min_argc < len(fn["params"]):
++            definition["min_argc"] = min_argc
++        program.append(definition)
+         program += _param_prologue(fn["params"], fn["defaults"],
+                                    fdef_index + 1)
+         for s in fn["body"]:
+diff --git a/native/src/project.rs b/native/src/project.rs
+index bf8ca99..f991f7d 100644
+--- a/native/src/project.rs
++++ b/native/src/project.rs
+@@ -2878,9 +2878,15 @@ pub(crate) fn run_zepa_tests(dir: &Path, options: &TestOptions) -> Result<usize,
+ pub(crate) fn run_conformance(dir: &Path) -> Result<(), String> {
+     let manifest = dir.join("conformance/p0-01/matrix.tsv");
+     if !manifest.exists() {
++        // Portable forward-slash spelling, like every other CLI
++        // path message (cli.rs/lsp.rs replace '\\' with "/"):
++        // PathBuf::join inserts a backslash on Windows, giving
++        // "proj\\conformance/p0-01/matrix.tsv", while the seed
++        // CLI prints the forward-slash form -- the one Windows
++        // seed-parity divergence in CI #1479 (conformance, stderr).
+         return Err(format!(
+             "conformance manifest not found: {}",
+-            manifest.display()
++            manifest.display().to_string().replace('\\', "/")
+         ));
+     }
+ 
+@@ -2892,7 +2898,10 @@ pub(crate) fn run_conformance(dir: &Path) -> Result<(), String> {
+ 
+     let legacy_zepa = dir.join("legacy/zap.py");
+     if !legacy_zepa.exists() {
+-        return Err(format!("legacy Zepa not found: {}", legacy_zepa.display()));
++        return Err(format!(
++            "legacy Zepa not found: {}",
++            legacy_zepa.display().to_string().replace('\\', "/")
++        ));
+     }
+ 
+     // Parse manifest
+@@ -2906,7 +2915,10 @@ pub(crate) fn run_conformance(dir: &Path) -> Result<(), String> {
+     for (case_id, policy, fixture) in cases {
+         let source = dir.join("conformance/p0-01").join(&fixture);
+         if !source.exists() {
+-            return Err(format!("missing fixture: {}", source.display()));
++            return Err(format!(
++                "missing fixture: {}",
++                source.display().to_string().replace('\\', "/")
++            ));
+         }
+ 
+         let native_out = work_dir.join(format!("{case_id}.native.out"));
+diff --git a/scripts/bootstrap/verify_seed_cli_parity.sh b/scripts/bootstrap/verify_seed_cli_parity.sh
+index 37f01d6..edf5ab6 100755
+--- a/scripts/bootstrap/verify_seed_cli_parity.sh
++++ b/scripts/bootstrap/verify_seed_cli_parity.sh
+@@ -336,18 +336,13 @@ case_run db-inspect -- db inspect proj --json
+ # LSP: one initialize frame then EOF; framing bytes compared raw
+ # after normalization (serverInfo version suffix is identity).
+ LSP_IN="$OUT/lsp-in.bin"
+-python3 - "$LSP_IN" <<'PYEOF' 2>/dev/null || printf '' > "$LSP_IN"
+-import json, sys
+-body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+-                   "params": {"processId": None, "rootUri": None, "capabilities": {}}}).encode()
+-with open(sys.argv[1], "wb") as fh:
+-    fh.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+-PYEOF
+-if [ -s "$LSP_IN" ]; then
+-    case_run lsp-initialize --stdin "$LSP_IN" -- lsp
+-else
+-    echo "note: python3 unavailable, lsp-initialize case skipped (declared rows must not name it)"
+-fi
++# Pure-bash frame generation (byte-identical to the old python3
++# json.dumps output): a python3 that is missing or shadowed by
++# the Windows Store stub in Git Bash must not silently skip this
++# declared case and surface as an unknown-declared failure.
++LSP_BODY='{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"processId": null, "rootUri": null, "capabilities": {}}}'
++printf 'Content-Length: %d\r\n\r\n%s' "${#LSP_BODY}" "$LSP_BODY" > "$LSP_IN"
++case_run lsp-initialize --stdin "$LSP_IN" -- lsp
+ 
+ # Declared rows must name real cases (ratchet hygiene).
+ while IFS= read -r row; do
