@@ -1,4 +1,4 @@
-# Zepa 2.16.0 Release Notes
+# Zepa v2.16.0 Release Notes
 
 Released: 2027-01-02
 
