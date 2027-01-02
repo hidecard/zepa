@@ -34,7 +34,7 @@ zepa run main.zp
 zepa dev
 ```
 
-`zepa new <directory>` is the single canonical project generator. It creates a complete user-managed project with `zepa.toml`, `zepa.lock`, `main.zp`, `web.zp`, `models/`, `functions/`, `ui/`, `routes/`, `middleware/`, `migrations/`, `admin/`, `public/`, `server.zp`, and `tests/`. There is deliberately no Django-style `startapp` command: after generation, users own and manage the files and may add, remove, or reorganize modules according to their application needs. The generated `public/` directory contains a plain HTML entrypoint, CSS, and a browser ES module that consumes `/api/tasks`; it does not require Node.js to run. The generated `ui/ui.zp` is the explicit UI boundary: it describes the browser entrypoint, asset root, selected frontend mode, and the fact that Node is not required at runtime. The generated entrypoint prints a deterministic application description, route table, model metadata, UI metadata, middleware order, and admin registry. The generated `server.zp` is a bounded native development server entrypoint and can be started with `zepa dev`; it is not yet a complete production Web platform.
+`zepa new <directory>` is the single canonical project generator. It creates a complete user-managed project with `zepa.toml`, `zepa.lock`, `main.zp`, `web_app.zp`, `models/`, `functions/`, `ui/`, `routes/`, `middleware/`, `migrations/`, `admin/`, `public/`, `server.zp`, and `tests/`. There is deliberately no Django-style `startapp` command: after generation, users own and manage the files and may add, remove, or reorganize modules according to their application needs. The generated `public/` directory contains a plain HTML entrypoint, CSS, and a browser ES module that consumes `/api/tasks`; it does not require Node.js to run. The generated `ui/ui.zp` is the explicit UI boundary: it describes the browser entrypoint, asset root, selected frontend mode, and the fact that Node is not required at runtime. The generated entrypoint prints a deterministic application description, route table, model metadata, UI metadata, middleware order, and admin registry. The generated `server.zp` is a bounded native development server entrypoint and can be started with `zepa dev`; it is not yet a complete production Web platform.
 
 The native CLI now understands a constrained `[web]` section and an optional `[database]` section. It verifies that the declared routes, model directory, middleware, migration directory, admin registry, and server entrypoint exist, that paths are relative and safe, and that the first Web profile uses JSON-by-default serialization. Generic non-Web `zepa.toml` projects remain valid. `zepa web check` validates project structure, `zepa web routes` executes the exported `routes()` factory and prints the route table without opening a listener, `zepa db check` validates structured migration declarations and their deterministic SQL plan, and `zepa dev` runs the manifest-declared `server.zp` after Web validation.
 
@@ -49,7 +49,7 @@ my_app/
 ├── zepa.toml
 ├── zepa.lock
 ├── main.zp
-├── web.zp
+├── web_app.zp
 ├── server.zp
 ├── models/
 │   └── user.zp

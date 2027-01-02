@@ -118,7 +118,7 @@ my_app/
 ├── zepa.toml
 ├── zepa.lock
 ├── main.zp
-├── web.zp
+├── web_app.zp
 ├── server.zp
 ├── models/
 │   └── user.zp

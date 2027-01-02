@@ -190,7 +190,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # new: legacy web scaffold + check/build/lock lifecycle
     expect("new web", ["new", "site"], root, 0, "Created Zepa Web project: site")
     site = root / "site"
-    for rel in ["zepa.toml", "zepa.lock", "main.zp", "server.zp", "web.zp",
+    for rel in ["zepa.toml", "zepa.lock", "main.zp", "server.zp", "web_app.zp",
                 "routes/routes.zp", "models/user.zp", "functions/user_functions.zp",
                 "middleware/middleware.zp", "admin/admin.zp",
                 "migrations/0001_initial.zp", "ui/ui.zp", "public/index.html",
