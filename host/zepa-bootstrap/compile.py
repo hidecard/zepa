@@ -313,17 +313,134 @@ def _parse_block(lines, idx, indent):
     return stmts, idx
 
 
+
+def _split_param_specs(text):
+    """Depth/string-aware comma split (defaults may contain commas)."""
+    parts, start, depth, in_string = [], 0, 0, False
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if in_string:
+            if ch == "\\":
+                i += 1
+            elif ch == '"':
+                in_string = False
+        else:
+            if ch == '"':
+                in_string = True
+            elif ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+            elif ch == "," and depth == 0:
+                part = text[start:i].strip()
+                if part:
+                    parts.append(part)
+                start = i + 1
+        i += 1
+    tail = text[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _param_default_pos(spec):
+    """Top-level single '=' position in a parameter spec, or -1."""
+    depth, in_string, i = 0, False, 0
+    while i < len(spec):
+        ch = spec[i]
+        if in_string:
+            if ch == "\\":
+                i += 1
+            elif ch == '"':
+                in_string = False
+        else:
+            if ch == '"':
+                in_string = True
+            elif ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+            elif ch == "=" and depth == 0:
+                prev_ok = i == 0 or spec[i - 1] not in "=><!"
+                next_ok = i + 1 >= len(spec) or spec[i + 1] != "="
+                if prev_ok and next_ok:
+                    return i
+        i += 1
+    return -1
+
+
+def _parse_params(text):
+    """Specs -> (names, defaults); annotations stripped, defaults
+    parsed as expressions (mirror of seed_lowering.zp)."""
+    names, defaults = [], []
+    for spec in _split_param_specs(text):
+        eq = _param_default_pos(spec)
+        head, default = spec, None
+        if eq >= 0:
+            head = spec[:eq].strip()
+            default = _parse_expr(spec[eq + 1:].strip())
+        if ":" in head:
+            head = head[:head.index(":")].strip()
+        names.append(head)
+        defaults.append(default)
+    return names, defaults
+
+
+def _min_argc(params, defaults):
+    min_argc = 0
+    for i, default in enumerate(defaults):
+        if default is None:
+            min_argc = i + 1
+    return min_argc
+
+
+def _param_prologue(params, defaults, base):
+    """Entry instructions replacing the missing-argument sentinel
+    with each default expression (evaluated in the callee, so it
+    sees earlier parameters)."""
+    instrs = []
+    for i, default in enumerate(defaults):
+        if default is None:
+            continue
+        assign = _compile_expr(default, base + len(instrs) + 4)
+        assign.append({"op": "store", "name": params[i]})
+        instrs += [{"op": "load", "name": params[i]},
+                   {"op": "const", "value": "__zepa_missing_arg__"},
+                   {"op": "equal"},
+                   {"op": "jump_if_false",
+                    "target": base + len(instrs) + 4 + len(assign)}]
+        instrs += assign
+    return instrs
+
+
 def _parse_stmt(lines, idx, indent):
     _, text = lines[idx]
     if text.startswith("fn "):
         header = text[:-1] if text.endswith(":") else text
         rest = header[3:].strip()
         name = rest[:rest.index("(")].strip()
-        params_str = rest[rest.index("(") + 1:rest.rindex(")")]
-        params = [p.strip() for p in params_str.split(",") if p.strip()]
+        open_pos = rest.index("(")
+        depth, in_string, close_pos = 0, False, rest.rindex(")")
+        for pos in range(open_pos, len(rest)):
+            ch = rest[pos]
+            if in_string:
+                if ch == '"':
+                    in_string = False
+            elif ch == '"':
+                in_string = True
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    close_pos = pos
+                    break
+        params, defaults = _parse_params(rest[open_pos + 1:close_pos])
         body_indent = lines[idx + 1][0]
         body, end = _parse_block(lines, idx + 1, body_indent)
-        return {"kind": "function", "name": name, "params": params, "body": body}, end
+        return {"kind": "function", "name": name, "params": params,
+                "defaults": defaults, "body": body}, end
 
     if text.startswith("if "):
         cond = _parse_expr(text[3:].rstrip(":").strip())
@@ -636,7 +753,11 @@ def compile_program(source):
     for fn in functions:
         fdef_index = len(program)
         program.append({"op": "function_def", "name": fn["name"],
-                        "params": fn["params"], "entry": 0, "end": 0})
+                        "params": fn["params"],
+                        "min_argc": _min_argc(fn["params"], fn["defaults"]),
+                        "entry": 0, "end": 0})
+        program += _param_prologue(fn["params"], fn["defaults"],
+                                   fdef_index + 1)
         for s in fn["body"]:
             program += _lower(program, s)
         # Fall-off epilogue (M5 lowering-gap fix): a plain fn whose

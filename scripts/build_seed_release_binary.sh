@@ -128,14 +128,17 @@ run_logged shipped-run "$OUT/zepa$EXE" run "$OUT/logs/hello.zp" || fail "shipped
 grep -Fxq "42" "$OUT/logs/shipped-run.log" || fail "shipped run output != 42"
 run_logged shipped-check-bad "$OUT/zepa$EXE" check "$OUT/logs/bad.zp"
 [ $? -ne 0 ] || fail "shipped check accepted bad source"
-# NOTE: examples/default_parameters.zp is NOT the smoke example:
-# default parameter values are a declared parity divergence
-# (run-greet, language-feature) until the seed lowering applies
-# them. hello.zp is the shipped-binary smoke example.
 run_logged shipped-example "$OUT/zepa$EXE" examples/hello.zp \
     || fail "shipped examples/hello.zp"
 grep -Fq "Hello, Zepa" "$OUT/logs/shipped-example.log" \
     || fail "shipped example output missing Hello, Zepa"
+# Default parameter values on the shipped bytes (parity run-greet;
+# was a declared language-feature divergence until the seed
+# lowering/VM applied defaults).
+run_logged shipped-defaults "$OUT/zepa$EXE" run examples/default_parameters.zp \
+    || fail "shipped examples/default_parameters.zp"
+grep -Fxq "Hello, World!" "$OUT/logs/shipped-defaults.log" \
+    || fail "shipped default-parameters output missing Hello, World!"
 
 
 # ---- runtime dependency audit on the shipped bytes ----------------

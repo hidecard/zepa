@@ -1,16 +1,10 @@
-<!-- Preparation note (remove before publishing): prepared 2027-01-01
-on master 56d4ad1, CI #1459 green (Linux+Windows). Before tagging,
-re-run CI on the bump head and fill in that verdict + the exact
-published asset count below; a release is its assets, not its tag.
-Do not publish these notes as "Latest" until the Linux+Windows
-archives + per-archive .sha256 are attached and smoke-verified
-from the downloaded bytes. -->
-
 # Zepa v2.15.0 — release notes
 
 Language, runtime, and self-hosting progress since v2.14.0.
-Prepared 2027-01-01 on master `56d4ad1` (CI #1459 green,
-Linux+Windows). B4 evidence is partial (Linux+Windows), macOS
+Released 2027-01-02 (tag `f38ffa2`; CI #1466 green 22/22,
+Linux+Windows; Linux+Windows archives only, no macOS archive,
+code signatures, or release manifest yet). B4 evidence is partial
+(Linux+Windows), macOS
 pending — not full 3-platform B4, not full green; last full
 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false`.
 
@@ -61,7 +55,7 @@ pending — not full 3-platform B4, not full green; last full
   `docs/SELF_HOSTING_FIXPOINT_EN.md`).
 - **Registry: 79 packages live** at
   https://zepalang-dev.github.io/zepa-packages/index.json
-  (`web` 0.2.0; re-verify the count live on release day), signing
+  (`web` 0.2.0), signing
   pending, checksum-only. `zepa add <name> <version>` syntax.
 - **Editor/docs.** VS Code grammar covers the new builtins; the
   extension versions separately (Marketplace v0.3.1 live — there is
@@ -71,7 +65,7 @@ pending — not full 3-platform B4, not full green; last full
 
 ## B4 status — partial, read exactly
 
-B4 evidence for this tree is **partial**: CI **#1459** green covers
+B4 evidence for this tree is **partial**: CI **#1466** green 22/22 covers
 **Linux + Windows**; the **macOS leg is pending** (runner budget —
 excluded by decision, not by a pass). This is not full 3-platform
 B4 and not "full green". The last full 3-platform evidence is

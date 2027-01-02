@@ -70,14 +70,13 @@ flag နှင့်အတူ မှတ်တမ်းတင်ရန်) လိ
 ## Flip audit (2027-01-01, v2.15.0 prep) — မရသေးပါ
 
 `self_hosted=false` ဆက်ရှိသည်။ ဆိုချက် ၁ သက်သေ အားကောင်း
-သော်လည်း ဆိုချက် ၂ မပြည့်စုံပါ။ ကျန်သည်များ အစဉ်လိုက်:
-(a) CI #1459 fixpoint `evidence.json` ကို platform အလိုက်
+သော်လည်း ဆိုချက် ၂ မပြည့်စုံပါ။ Update 2027-01-02: v2.15.0 ထုတ်ပြီး (tag `f38ffa2`, CI #1466 green 22/22 Linux+Windows), shipped CLI သည် Rust reference; `self_hosted=false` ဆက်ရှိ။ ကျန်သည်များ အစဉ်လိုက်:
+(a) current-master CI fixpoint `evidence.json` ကို platform အလိုက်
 ဖတ်ပြီး Linux နှင့် Windows နှစ်ခုလုံးတွင် seed2==seed3 status
 အတည်ပြုရန် (fixpoint job skipped/cancelled ဖြစ်သော green run
 သည် သက်သေ မဟုတ်ပါ); (b) ဤ master တွင် seed2 နှင့် repo
-gate များ; (c) shipped-artifact switch — release archive များ
-seed chain မှ ဆောက်ရန်, သို့မဟုတ် မှတ်တမ်းတင်ထားသော scope
-ကျဉ်းမြောင်းသတ်မှတ်ချက်; (d) budget ရှိလာသောအခါ macOS
+gate များ; (c) shipped-artifact switch — mechanism ရောက်ပြီး
+(release workflow seed build + parity gate, `docs/RUST_FREE_SHIPPED_BINARY_MM.md` ကြည့်ပါ); publish လုပ်ထားသော seed-built release + downloaded-asset smoke ကျန်သေး; (d) budget ရှိလာသောအခါ macOS
 fixpoint/B4/asset (ထိုအချိန်အထိ partial စကားလုံး); (e) batch
 တစ်ခုတည်းတွင် EN+MM docs flip အပြည့်အစုံ။
 

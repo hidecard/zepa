@@ -18,8 +18,6 @@ help	help-text	seed prints one-line usage; Rust prints full multi-section help
 help-short	help-text	seed prints one-line usage; Rust prints full multi-section help
 unknown	help-text	same exit 2 and unknown_command line, but usage text/stream differ as in help
 run-noarg	help-text	usage text/stream differ as in help (both exit 2)
-run-greet	language-feature	seed VM does not apply default parameter values: greet() fails arity_error:greet; Rust prints both greetings. Also breaks examples/default_parameters.zp on the seed binary
-run-builtins	language-feature	seed VM lacks url_parse/config_dir/config_path guest builtins (unknown_call:url_parse); scripts/p3_smoke.zp fails on the seed binary
 run-argv	seed-superset	seed run passes trailing args to argv(); Rust run rejects extra args with usage exit 2
 run-bad	diagnostic-wording	same exit 1; seed syntax diagnostic wording/position differ from Rust
 run-missing	diagnostic-wording	same exit 1; seed error: file_not_found:<path> vs Rust OS error wording

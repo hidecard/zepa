@@ -1,16 +1,10 @@
-<!-- Preparation note (remove before publishing): prepared 2027-01-01
-on master 56d4ad1, CI #1459 green (Linux+Windows). Before tagging,
-re-run CI on the bump head and fill in that verdict + the exact
-published asset count below; a release is its assets, not its tag.
-Do not publish these notes as "Latest" until the Linux+Windows
-archives + per-archive .sha256 are attached and smoke-verified
-from the downloaded bytes. -->
-
 # Zepa v2.15.0 — release notes
 
 v2.14.0 နောက်ပိုင်း language၊ runtime နှင့် self-hosting
-တိုးတက်မှု။ 2027-01-01 တွင် master `56d4ad1` ပေါ် ပြင်ဆင်ပြီး
-(CI #1459 green, Linux+Windows)။ B4 အထောက်အထား partial
+တိုးတက်မှု။ 2027-01-02 တွင် ထုတ်ပြီး (tag `f38ffa2`;
+CI #1466 green 22/22, Linux+Windows; Linux+Windows archive
+များသာ, macOS archive/signature/manifest မရသေး)။
+B4 အထောက်အထား partial
 (Linux+Windows), macOS ကျန်သေး — full 3-platform B4 မဟုတ်,
 full green မဟုတ်; နောက်ဆုံး full 3-platform အထောက်အထား
 CI #1303 (`6a471fa`); `self_hosted=false`။
@@ -67,7 +61,7 @@ CI #1303 (`6a471fa`); `self_hosted=false`။
   `docs/SELF_HOSTING_FIXPOINT_MM.md` တွင် ကြည့်ပါ)။
 - **Registry: package 79 ခု live** —
   https://zepalang-dev.github.io/zepa-packages/index.json
-  (`web` 0.2.0; release နေ့တွင် count live ပြန်စစ်ပါ), signing
+  (`web` 0.2.0), signing
   ကျန်, checksum-only။ `zepa add <name> <version>` syntax။
 - **Editor/docs။** VS Code grammar တွင် builtin အသစ်များ
   ပါဝင်ပြီး extension သည် version သီးခြား (Marketplace v0.3.1
@@ -79,7 +73,7 @@ CI #1303 (`6a471fa`); `self_hosted=false`။
 ## B4 အခြေအနေ — partial, အတိအကျဖတ်ပါ
 
 ဤ tree အတွက် B4 အထောက်အထားက **partial** ဖြစ်သည်: CI
-**#1459** green က **Linux + Windows** ကို ဖုံးအုပ်ပြီး **macOS
+**#1466** green 22/22 က **Linux + Windows** ကို ဖုံးအုပ်ပြီး **macOS
 leg ကျန်သေးသည်** (runner budget — pass ဖြင့် မဟုတ်ဘဲ
 ဆုံးဖြတ်ချက်ဖြင့် ချန်ထားခြင်း)။ Full 3-platform B4 မဟုတ်,
 "full green" မဟုတ်။ နောက်ဆုံး full 3-platform အထောက်အထား

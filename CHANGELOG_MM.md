@@ -10,13 +10,16 @@
 
 ## [Unreleased]
 
-## [2.15.0] - 2027-01-01
+- Seed default parameter value များ: seed lowering (နှင့် Python bootstrap mirror) တွင် parameter spec ၏ name/annotation/default ကို parse လုပ်ပြီး၊ ချန်ထားသော trailing argument များအတွက် missing-argument sentinel bind လုပ်ကာ function prologue က default expression ဖြင့် အစားထိုးသည် (callee အတွင်း evaluate လုပ်သဖြင့် default က earlier parameter ကို ရည်ညွှန်းနိုင်သည်)။ Seed VM နှင့် C backend နှစ်ခုလုံးတွင် function/method/constructor/closure အတွက် arity သည် range (`min_argc`) ဖြစ်သည်။ Annotated parameter များလည်း seed binary တွင် မှန်ကန်စွာ bind ဖြစ်သည်။ `examples/default_parameters.zp` seed binary တွင် run နိုင်ပြီး parity row `run-greet` ဖျက်လိုက်ပြီ။
+- Seed VM နှင့် C backend နှစ်ခုလုံးတွင် `url_parse`/`config_dir`/`config_path` guest builtin များ (builtin manifest 86 → 89) — reference contract နှင့် error text များအတိုင်း (bounded absolute URL map၊ `port` က `some(n)`/`none`၊ platform config directory၊ single-file-name config path)။ `scripts/p3_smoke.zp` seed binary တွင် pass ဖြစ်ပြီး parity row `run-builtins` ဖျက်လိုက်ပြီ (declared divergence 32 ခု ကျန်သည်)။
+
+## [2.15.0] - 2027-01-02
 
 ### Release အကျဉ်းချုပ်
 - `http_serve`/`http_serve_options` ပါဝင်လာပြီ (handler-form, network capability, dev server — sequential, TLS မပါ); argon2id `password_hash`/`password_verify`/`password_needs_rehash` + `random_bytes` (crypto capability + `crypto` publish permission); `tcp_exchange`/`tcp_exchange_b64` + TCP connection handle များ; binary SCRAM crypto helper များ — `docs/RELEASE_2.15.0_MM.md` ကြည့်ပါ။
 - Self-host batch 2–6 (project/registry/tooling/web-db seed ထဲတွင်, manifest 86, seed CLI surface gap 0 row) + tagged values (4-bit tag + 60-bit payload) + native parser/typecheck/driver rewire; local fixpoint seed2.c == seed3.c byte-identical။ Shipped CLI သည် Rust reference ပင်; `self_hosted=false` (flip audit: မရသေး)။
 - Registry: **package 79 ခု live** (signing ကျန်, checksum-only; `web` 0.2.0)။
-- B4 အထောက်အထား **partial (Linux+Windows, master `56d4ad1` တွင် CI #1459 green); macOS ကျန်သေး** — full 3-platform B4 မဟုတ်, full green မဟုတ်။ macOS arm64 release asset ကျန်သေးပြီး download လုပ်၍ မရသေးပါ; code signature/release manifest မရသေးပါ။
+- B4 အထောက်အထား **partial (Linux+Windows, tag `f38ffa2` တွင် CI #1466 green 22/22, 2027-01-02); macOS ကျန်သေး** — full 3-platform B4 မဟုတ်, full green မဟုတ်။ Linux+Windows archive များဖြင့်သာ ထုတ်ပြီး macOS arm64 release asset ကျန်သေးကာ download လုပ်၍ မရသေးပါ; code signature/release manifest မရသေးပါ။
 - VS Code extension သည် version သီးခြား (Marketplace **v0.3.1** live); Zepa Studio WASM သည် v2.14.0 တွင် pin ဆက်ရှိ။
 
 - Binary auth crypto helper များ `sha256_b64`/`hmac_sha256_b64`/`pbkdf2_hmac_sha256_b64` (dkLen 32 fixed, iterations 1..=1000000)/`xor_bytes_b64` + legacy-only `sha1_b64` (MySQL `mysql_native_password`; MongoDB SCRAM-SHA-1 မထောက်ပံ့ပါ, SCRAM-SHA-256 ပဲ တောင်းရပါမယ်), canonical base64 in/out, crypto-access capability, RFC 3174/4231/7914/7677 vector များ။ Crate အသစ် မပါပါ။ Driver တွေ မရသေးပါ: package + real-server CI + DB TLS လိုသေးပါတယ်။

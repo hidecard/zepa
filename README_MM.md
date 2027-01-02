@@ -36,11 +36,11 @@ Zepa ကို ယခင်က **Zap** ဟု ခေါ်ခဲ့သည်။ 
 | Project files | `zepa.toml`, `zepa.lock` (legacy `zap.toml` / `zap.lock` ဆက်ဖတ်နိုင်သည်) |
 | Runtime | Standalone native CLI/runtime; Zepa programs များ run ရန် Python, Node.js, Rust runtime မလိုပါ |
 | Release platforms | Linux x86_64, Windows x86_64 (macOS ARM64 asset pending — ကျန်သေး) |
-| Bootstrap အတင့် | B4 partial (Linux+Windows, CI #1459 green on master `56d4ad1`), macOS ကျန်သေး — full 3-platform B4 မဟုတ် / full green မဟုတ်; နောက်ဆုံး full 3-platform အထောက်အထား CI #1303 (`6a471fa`); `self_hosted=false` |
+| Bootstrap အတင့် | B4 partial (Linux+Windows, CI #1466 green 22/22 on tag `f38ffa2` (2027-01-02)), macOS ကျန်သေး — full 3-platform B4 မဟုတ် / full green မဟုတ်; နောက်ဆုံး full 3-platform အထောက်အထား CI #1303 (`6a471fa`); `self_hosted=false` |
 | Reference implementation | Rust native CLI/runtime သည် complete semantics ၏ owner အဖြစ် ဆက်ရှိနေသည် (`self_hosted=false`) |
 | License | MIT |
 
-**ရိုးသားသော ကန့်သတ်ချက်:** ဒီ tree အတွက် B4 အထောက်အထားက partial ပါ (Linux+Windows, CI #1459 green on master `56d4ad1`; macOS ကျန်သေး; နောက်ဆုံး full 3-platform အထောက်အထား CI #1303, `6a471fa`) နှင့် acceptance contract ကိုသာ လွှမ်းခြုံသည်။ Zepa ဖြင့် ရေးထားသော implementation က language semantics အားလုံးကို ပိုင်ဆိုင်ပြီဟု မဆိုလိုသေးပါ။ Rust reference implementation ကပင် ဆက်ပိုင်ဆိုင်နေသည် (`self_hosted=false`)။
+**ရိုးသားသော ကန့်သတ်ချက်:** ဒီ tree အတွက် B4 အထောက်အထားက partial ပါ (Linux+Windows, CI #1466 green 22/22 on tag `f38ffa2` (2027-01-02); macOS ကျန်သေး; နောက်ဆုံး full 3-platform အထောက်အထား CI #1303, `6a471fa`) နှင့် acceptance contract ကိုသာ လွှမ်းခြုံသည်။ Zepa ဖြင့် ရေးထားသော implementation က language semantics အားလုံးကို ပိုင်ဆိုင်ပြီဟု မဆိုလိုသေးပါ။ Rust reference implementation ကပင် ဆက်ပိုင်ဆိုင်နေသည် (`self_hosted=false`)။
 
 English နှင့် မြန်မာ နှစ်ဘာသာလုံး sync လုပ်ထားသော canonical status: [docs/CURRENT_STATUS_EN.md](docs/CURRENT_STATUS_EN.md) · [docs/CURRENT_STATUS_MM.md](docs/CURRENT_STATUS_MM.md)။ Release history: [CHANGELOG.md](CHANGELOG.md)။
 

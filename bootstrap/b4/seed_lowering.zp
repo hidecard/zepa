@@ -1981,24 +1981,148 @@ export fn seed_lowering_rstrip_colons(text):
     return substring(text, 0, end)
 
 export fn seed_lowering_split_params(text):
+    # Depth/string aware: a default value may itself contain commas
+    # (list/map/call defaults), brackets, or quoted commas.
     let params = []
     let start = 0
     let n = len(text)
     let i = 0
+    let depth = 0
+    let in_string = false
     while true:
         if i >= n:
             break
-        if char_at(text, i) == ",":
-            let part = seed_lowering_strip(substring(text, start, i))
-            if part != "":
-                params = append(params, part)
-            start = i + 1
+        let ch = char_at(text, i)
+        if in_string:
+            if ch == "\\":
+                i = i + 1
+            else:
+                if ch == "\"":
+                    in_string = false
+        else:
+            if ch == "\"":
+                in_string = true
+            if ch == "(" or ch == "[" or ch == "{":
+                depth = depth + 1
+            if ch == ")" or ch == "]" or ch == "}":
+                depth = depth - 1
+            if ch == "," and depth == 0:
+                let part = seed_lowering_strip(substring(text, start, i))
+                if part != "":
+                    params = append(params, part)
+                start = i + 1
         i = i + 1
     if start < n:
         let tail = seed_lowering_strip(substring(text, start, n))
         if tail != "":
             params = append(params, tail)
     return params
+
+export fn seed_lowering_param_default_pos(spec):
+    # Top-level single "=" position in a parameter spec, or -1.
+    # "==", ">=", "<=", "!=" inside a default do not count, and
+    # neither does "=" nested in brackets or a string.
+    let n = len(spec)
+    let i = 0
+    let depth = 0
+    let in_string = false
+    while true:
+        if i >= n:
+            break
+        let ch = char_at(spec, i)
+        if in_string:
+            if ch == "\\":
+                i = i + 1
+            else:
+                if ch == "\"":
+                    in_string = false
+        else:
+            if ch == "\"":
+                in_string = true
+            if ch == "(" or ch == "[" or ch == "{":
+                depth = depth + 1
+            if ch == ")" or ch == "]" or ch == "}":
+                depth = depth - 1
+            if ch == "=" and depth == 0:
+                let prev_ok = true
+                if i > 0:
+                    let prev = char_at(spec, i - 1)
+                    if prev == "=" or prev == ">" or prev == "<" or prev == "!":
+                        prev_ok = false
+                let next_ok = true
+                if i + 1 < n and char_at(spec, i + 1) == "=":
+                    next_ok = false
+                if prev_ok and next_ok:
+                    return i
+        i = i + 1
+    return 0 - 1
+
+export fn seed_lowering_parse_params(text):
+    # Parameter specs -> {params: [names], defaults: [expr|none]}.
+    # Annotations ("name: text") are stripped to the bare name (the
+    # seed slice does not typecheck guest code; binding the raw spec
+    # text made every annotated parameter unknown_local). A default
+    # ("name: text = \"World\"", "height = 1") is parsed as an
+    # expression AST evaluated by the function prologue when the
+    # caller omits the argument (see seed_lowering_param_prologue).
+    let names = []
+    let defaults = []
+    for spec in seed_lowering_split_params(text):
+        let eq_pos = seed_lowering_param_default_pos(spec)
+        let head = spec
+        let default_expr = none
+        if eq_pos >= 0:
+            head = seed_lowering_strip(substring(spec, 0, eq_pos))
+            default_expr = seed_parse_expr(seed_lowering_strip(substring(spec, eq_pos + 1, len(spec))))
+        let colon_pos = seed_lowering_index_of(head, ":", 0)
+        if colon_pos >= 0:
+            head = seed_lowering_strip(substring(head, 0, colon_pos))
+        names = append(names, head)
+        defaults = append(defaults, default_expr)
+    return {"defaults": defaults, "params": names}
+
+export fn seed_lowering_min_argc(params, defaults):
+    # Smallest positional argc that binds every required parameter:
+    # one past the last parameter without a default.
+    let min_argc = 0
+    let i = 0
+    while true:
+        if i >= len(params):
+            break
+        if i >= len(defaults) or defaults[i] == none:
+            min_argc = i + 1
+        i = i + 1
+    return min_argc
+
+export fn seed_lowering_stmt_defaults(stmt):
+    if contains(json(stmt), "\"defaults\""):
+        return stmt["defaults"]
+    let defaults = []
+    for param in stmt["params"]:
+        defaults = append(defaults, none)
+    return defaults
+
+export fn seed_lowering_param_prologue(params, defaults, base):
+    # Instructions run at function entry: a parameter the caller
+    # omitted is bound to the missing-argument sentinel by the VM
+    # and both C backends; replace it with the default expression,
+    # evaluated here so it sees earlier parameters and captures,
+    # matching the reference evaluator. Passing the sentinel text
+    # explicitly also triggers the default (declared, negligible).
+    let instrs = []
+    let i = 0
+    while true:
+        if i >= len(params):
+            break
+        if i < len(defaults) and defaults[i] != none:
+            let check = [{"name": params[i], "op": "load"}, {"op": "const", "value": "__zepa_missing_arg__"}, {"op": "equal"}]
+            let assign = seed_compile_expr(defaults[i], base + len(instrs) + 4)
+            assign = append(assign, {"name": params[i], "op": "store"})
+            instrs = seed_lowering_concat(instrs, check)
+            instrs = append(instrs, {"op": "jump_if_false", "target": base + len(instrs) + 1 + len(assign)})
+            instrs = seed_lowering_concat(instrs, assign)
+        i = i + 1
+    return instrs
 
 export fn seed_lowering_is_identifier(name):
     if len(name) == 0:
@@ -2050,6 +2174,38 @@ export fn seed_lowering_strip_visibility(text):
         return seed_lowering_strip(substring(text, 10, len(text)))
     return text
 
+export fn seed_lowering_matching_close(text, open_pos):
+    # Index of the ")" matching the "(" at open_pos (string aware),
+    # so a default containing ")" or a return annotation after the
+    # parameter list cannot truncate/extend the specs. Falls back
+    # to the last ")" for malformed headers (diagnostics report
+    # those before compile).
+    let n = len(text)
+    let i = open_pos
+    let depth = 0
+    let in_string = false
+    while true:
+        if i >= n:
+            break
+        let ch = char_at(text, i)
+        if in_string:
+            if ch == "\\":
+                i = i + 1
+            else:
+                if ch == "\"":
+                    in_string = false
+        else:
+            if ch == "\"":
+                in_string = true
+            if ch == "(":
+                depth = depth + 1
+            if ch == ")":
+                depth = depth - 1
+                if depth == 0:
+                    return i
+        i = i + 1
+    return seed_lowering_rindex_of(text, ")")
+
 export fn seed_parse_fn_header(text, prefix_len):
     let header = text
     if ends_with(text, ":"):
@@ -2057,9 +2213,9 @@ export fn seed_parse_fn_header(text, prefix_len):
     let fn_rest = seed_lowering_strip(substring(header, prefix_len, len(header)))
     let fn_open = seed_lowering_index_of(fn_rest, "(", 0)
     let fn_name = seed_lowering_strip(substring(fn_rest, 0, fn_open))
-    let fn_close = seed_lowering_rindex_of(fn_rest, ")")
-    let fn_params = seed_lowering_split_params(substring(fn_rest, fn_open + 1, fn_close))
-    return {"name": fn_name, "params": fn_params}
+    let fn_close = seed_lowering_matching_close(fn_rest, fn_open)
+    let parsed_params = seed_lowering_parse_params(substring(fn_rest, fn_open + 1, fn_close))
+    return {"defaults": parsed_params["defaults"], "name": fn_name, "params": parsed_params["params"]}
 
 export fn seed_lowering_class_header(text):
     let header = text
@@ -2076,13 +2232,16 @@ export fn seed_lowering_class_header(text):
         rest = substring(rest, 0, space_pos)
     return {"base": none, "name": rest}
 
-export fn seed_lowering_method_params(params):
+export fn seed_lowering_method_params(params, defaults):
     if len(params) > 0 and params[0] == "self":
-        return params
+        return {"defaults": defaults, "params": params}
     let result = ["self"]
     for param in params:
         result = append(result, param)
-    return result
+    let result_defaults = [none]
+    for default_expr in defaults:
+        result_defaults = append(result_defaults, default_expr)
+    return {"defaults": result_defaults, "params": result}
 
 export fn seed_lowering_name_seen(names, name):
     for existing in names:
@@ -2495,9 +2654,12 @@ export fn seed_lower_stmt_ctx(stmt, base, ctx):
     if kind == "export_name":
         return [{"op": "const", "value": stmt["name"]}, {"name": stmt["name"], "op": "load"}, {"op": "export_value"}]
     if kind == "function":
-        let closure_body = seed_lower_stmts_ctx(stmt["body"], base + 1, 0 - 1)
+        let closure_defaults = seed_lowering_stmt_defaults(stmt)
+        let closure_prologue = seed_lowering_param_prologue(stmt["params"], closure_defaults, base + 1)
+        let closure_body = seed_lower_stmts_ctx(stmt["body"], base + 1 + len(closure_prologue), 0 - 1)
+        closure_body = seed_lowering_concat(closure_prologue, closure_body)
         closure_body = append(closure_body, {"op": "return_none"})
-        let closure_def = {"binding": stmt["name"], "captures": seed_lowering_closure_captures(stmt), "end": base + 1 + len(closure_body), "entry": base + 1, "name": stmt["name"] + "__zepa_closure_" + str(base), "op": "function_def", "params": stmt["params"]}
+        let closure_def = {"binding": stmt["name"], "captures": seed_lowering_closure_captures(stmt), "end": base + 1 + len(closure_body), "entry": base + 1, "min_argc": seed_lowering_min_argc(stmt["params"], closure_defaults), "name": stmt["name"] + "__zepa_closure_" + str(base), "op": "function_def", "params": stmt["params"]}
         return seed_lowering_concat([closure_def], closure_body)
     if kind == "set_index":
         let set_index_instrs = [{"name": stmt["name"], "op": "load"}]
@@ -2662,7 +2824,8 @@ export fn seed_parse_stmt(lines, idx, indent):
                     if class_i + 1 < len(lines) and lines[class_i + 1]["indent"] > class_body_indent:
                         let member_body_indent = lines[class_i + 1]["indent"]
                         member_body = seed_parse_block(lines, class_i + 1, member_body_indent)
-                    class_methods = append(class_methods, {"body": member_body["stmts"], "kind": "method", "name": member_name, "params": seed_lowering_method_params(member_header["params"])})
+                    let member_params = seed_lowering_method_params(member_header["params"], member_header["defaults"])
+                    class_methods = append(class_methods, {"body": member_body["stmts"], "defaults": member_params["defaults"], "kind": "method", "name": member_name, "params": member_params["params"]})
                     class_i = member_body["idx"]
                 else:
                     if starts_with(member_text, "let "):
@@ -2689,12 +2852,12 @@ export fn seed_parse_stmt(lines, idx, indent):
         let export_fn_header = seed_parse_fn_header(text, 10)
         let export_fn_body_indent = lines[idx + 1]["indent"]
         let export_fn_body_parsed = seed_parse_block(lines, idx + 1, export_fn_body_indent)
-        return {"idx": export_fn_body_parsed["idx"], "stmt": {"body": export_fn_body_parsed["stmts"], "exported": true, "kind": "function", "name": export_fn_header["name"], "params": export_fn_header["params"]}}
+        return {"idx": export_fn_body_parsed["idx"], "stmt": {"body": export_fn_body_parsed["stmts"], "defaults": export_fn_header["defaults"], "exported": true, "kind": "function", "name": export_fn_header["name"], "params": export_fn_header["params"]}}
     if starts_with(text, "fn "):
         let fn_header = seed_parse_fn_header(text, 3)
         let fn_body_indent = lines[idx + 1]["indent"]
         let fn_body_parsed = seed_parse_block(lines, idx + 1, fn_body_indent)
-        return {"idx": fn_body_parsed["idx"], "stmt": {"body": fn_body_parsed["stmts"], "kind": "function", "name": fn_header["name"], "params": fn_header["params"]}}
+        return {"idx": fn_body_parsed["idx"], "stmt": {"body": fn_body_parsed["stmts"], "defaults": fn_header["defaults"], "kind": "function", "name": fn_header["name"], "params": fn_header["params"]}}
     if starts_with(text, "if "):
         let if_cond_text = seed_lowering_strip(seed_lowering_rstrip_colons(substring(text, 3, len(text))))
         let if_cond = seed_parse_expr(if_cond_text)
@@ -2842,7 +3005,7 @@ export fn seed_compile_program(source):
                 method_index = method_index + 1
             let class_methods = fn["methods"]
             if len(field_stmts) > 0 and not has_init:
-                class_methods = seed_lowering_concat([{"body": field_stmts, "kind": "method", "name": "__init__", "params": ["self"]}], class_methods)
+                class_methods = seed_lowering_concat([{"body": field_stmts, "defaults": [none], "kind": "method", "name": "__init__", "params": ["self"]}], class_methods)
             let class_block = []
             let class_method_index = 0
             while true:
@@ -2853,12 +3016,15 @@ export fn seed_compile_program(source):
                 if method["name"] == "__init__" and has_init:
                     method_stmts = seed_lowering_concat_copy(field_stmts, method_stmts)
                 let mdef_index = class_index + 1 + len(class_block)
-                let method_body = seed_lower_stmts(method_stmts, mdef_index + 1)
+                let method_defaults = seed_lowering_stmt_defaults(method)
+                let method_prologue = seed_lowering_param_prologue(method["params"], method_defaults, mdef_index + 1)
+                let method_body = seed_lower_stmts(method_stmts, mdef_index + 1 + len(method_prologue))
+                method_body = seed_lowering_concat(method_prologue, method_body)
                 if method["name"] == "__init__":
                     method_body = seed_lowering_concat(method_body, [{"name": "self", "op": "load"}, {"op": "return_value"}])
                 else:
                     method_body = append(method_body, {"op": "return_none"})
-                class_block = append(class_block, {"end": mdef_index + 1 + len(method_body), "entry": mdef_index + 1, "name": method["name"], "op": "function_def", "owner": fn["name"], "params": method["params"]})
+                class_block = append(class_block, {"end": mdef_index + 1 + len(method_body), "entry": mdef_index + 1, "min_argc": seed_lowering_min_argc(method["params"], method_defaults), "name": method["name"], "op": "function_def", "owner": fn["name"], "params": method["params"]})
                 class_block = seed_lowering_concat(class_block, method_body)
                 class_method_index = class_method_index + 1
             let class_parents = []
@@ -2868,7 +3034,10 @@ export fn seed_compile_program(source):
             program = seed_lowering_concat(program, class_block)
         else:
             let fdef_index = len(program)
-            let fn_body = seed_lower_stmts(fn["body"], fdef_index + 1)
+            let fn_defaults = seed_lowering_stmt_defaults(fn)
+            let fn_prologue = seed_lowering_param_prologue(fn["params"], fn_defaults, fdef_index + 1)
+            let fn_body = seed_lower_stmts(fn["body"], fdef_index + 1 + len(fn_prologue))
+            fn_body = seed_lowering_concat(fn_prologue, fn_body)
             # Fall-off epilogue (M5 lowering-gap fix, mirrors
             # compile.py compile_program): plain fns previously fell
             # through into the next definition/main/call site.
@@ -2877,7 +3046,7 @@ export fn seed_compile_program(source):
             # goldens for return-terminated bodies.
             if len(fn["body"]) == 0 or fn["body"][len(fn["body"]) - 1]["kind"] != "return":
                 fn_body = append(fn_body, {"op": "return_none"})
-            program = append(program, {"end": fdef_index + 1 + len(fn_body), "entry": fdef_index + 1, "name": fn["name"], "op": "function_def", "params": fn["params"]})
+            program = append(program, {"end": fdef_index + 1 + len(fn_body), "entry": fdef_index + 1, "min_argc": seed_lowering_min_argc(fn["params"], fn_defaults), "name": fn["name"], "op": "function_def", "params": fn["params"]})
             program = seed_lowering_concat(program, fn_body)
     for main_stmt in main:
         program = seed_lowering_concat(program, seed_lower_stmt(main_stmt, len(program)))

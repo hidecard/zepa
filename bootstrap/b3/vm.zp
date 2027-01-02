@@ -145,8 +145,22 @@ export fn vm_pop_arguments(state, remaining, values):
 export fn vm_bind_arguments(state, params, values, index):
     if index >= len(params):
         return state
-    let bound = vm_store(state, params[index], values[index])
+    let value = "__zepa_missing_arg__"
+    if index < len(values):
+        value = values[index]
+    let bound = vm_store(state, params[index], value)
     return vm_bind_arguments(bound, params, values, index + 1)
+
+export fn vm_definition_min_argc(definition):
+    # function_def min_argc (seed lowering, default parameters):
+    # smallest argc binding every required parameter. Definitions
+    # without it (older bytecode, AST driver path) stay exact-arity.
+    if contains(json(definition), "\"min_argc\""):
+        return definition["min_argc"]
+    return len(definition["params"])
+
+export fn vm_definition_arity_ok(definition, argc):
+    return argc >= vm_definition_min_argc(definition) and argc <= len(definition["params"])
 
 export fn vm_capture_values(state, names, index, result):
     if index >= len(names):
@@ -555,12 +569,27 @@ export fn vm_find_function(functions, name, index):
         return functions[index]
     return vm_find_function(functions, name, index + 1)
 
-export fn vm_find_function_arity(functions, name, argc, index):
+export fn vm_find_function_arity_exact(functions, name, argc, index):
     if index >= len(functions):
         return none
     if functions[index]["op"] == "function_def" and functions[index]["name"] == name and len(functions[index]["params"]) == argc:
         return functions[index]
-    return vm_find_function_arity(functions, name, argc, index + 1)
+    return vm_find_function_arity_exact(functions, name, argc, index + 1)
+
+export fn vm_find_function_arity_range(functions, name, argc, index):
+    if index >= len(functions):
+        return none
+    if functions[index]["op"] == "function_def" and functions[index]["name"] == name and vm_definition_arity_ok(functions[index], argc):
+        return functions[index]
+    return vm_find_function_arity_range(functions, name, argc, index + 1)
+
+export fn vm_find_function_arity(functions, name, argc, index):
+    # Exact-arity definitions win over default-range matches so
+    # existing overloads keep resolving as before.
+    let exact = vm_find_function_arity_exact(functions, name, argc, index)
+    if exact != none:
+        return exact
+    return vm_find_function_arity_range(functions, name, argc, index)
 
 export fn vm_find_class(functions, name, index):
     if index >= len(functions):
@@ -813,13 +842,27 @@ export fn vm_find_method_direct(functions, owner, name, index):
             return functions[index]
     return vm_find_method_direct(functions, owner, name, index + 1)
 
-export fn vm_find_method_direct_arity(functions, owner, name, argc, index):
+export fn vm_find_method_direct_arity_exact(functions, owner, name, argc, index):
     if index >= len(functions):
         return none
     if functions[index]["op"] == "function_def" and functions[index]["owner"] == owner and functions[index]["name"] == name and len(functions[index]["params"]) == argc:
         if not contains(json(functions[index]), "\"required\":true"):
             return functions[index]
-    return vm_find_method_direct_arity(functions, owner, name, argc, index + 1)
+    return vm_find_method_direct_arity_exact(functions, owner, name, argc, index + 1)
+
+export fn vm_find_method_direct_arity_range(functions, owner, name, argc, index):
+    if index >= len(functions):
+        return none
+    if functions[index]["op"] == "function_def" and functions[index]["owner"] == owner and functions[index]["name"] == name and vm_definition_arity_ok(functions[index], argc):
+        if not contains(json(functions[index]), "\"required\":true"):
+            return functions[index]
+    return vm_find_method_direct_arity_range(functions, owner, name, argc, index + 1)
+
+export fn vm_find_method_direct_arity(functions, owner, name, argc, index):
+    let exact = vm_find_method_direct_arity_exact(functions, owner, name, argc, index)
+    if exact != none:
+        return exact
+    return vm_find_method_direct_arity_range(functions, owner, name, argc, index)
 
 export fn vm_collect_functions(program, index, result):
     if index >= len(program):
@@ -856,6 +899,192 @@ export fn vm_return_value(state, value):
     if frame["function"] == "__init__" and len(state["frames"]) > 0:
         restored_locals = append(restored_locals, {"name": "self", "value": returned_value})
     return vm_state_with(none, false, frame["handlers"], frame["return_ip"], restored_locals, state["output"], append(frame["stack"], returned_value), vm_array_without_last(state["frames"]), state["functions"], state["registries"])
+
+
+export fn vm_text_index_of(text, needle, start):
+    let i = start
+    let n = len(text)
+    let m = len(needle)
+    while true:
+        if i + m > n:
+            break
+        if substring(text, i, i + m) == needle:
+            return i
+        i = i + 1
+    return 0 - 1
+
+export fn vm_text_rindex_of(text, needle):
+    let found = 0 - 1
+    let i = 0
+    while true:
+        if i + len(needle) > len(text):
+            break
+        if substring(text, i, i + len(needle)) == needle:
+            found = i
+        i = i + 1
+    return found
+
+export fn vm_text_lower(text):
+    let out = ""
+    let i = 0
+    while true:
+        if i >= len(text):
+            break
+        let ch = char_at(text, i)
+        let upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        let pos = vm_text_index_of(upper, ch, 0)
+        if pos >= 0:
+            ch = char_at("abcdefghijklmnopqrstuvwxyz", pos)
+        out = out + ch
+        i = i + 1
+    return out
+
+export fn vm_url_scheme_valid(scheme):
+    if len(scheme) == 0:
+        return false
+    let i = 0
+    while true:
+        if i >= len(scheme):
+            break
+        let ch = char_at(scheme, i)
+        let ok = contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-.", ch)
+        if not ok:
+            return false
+        i = i + 1
+    return true
+
+export fn vm_url_port_value(text):
+    # {error, value}: digits only, 0..65535, mirroring the
+    # reference parser (overflow of a huge digit run is invalid).
+    if len(text) == 0 or len(text) > 5:
+        return {"error": "url_parse found an invalid port", "value": none}
+    let i = 0
+    while true:
+        if i >= len(text):
+            break
+        if not contains("0123456789", char_at(text, i)):
+            return {"error": "url_parse found an invalid port", "value": none}
+        i = i + 1
+    let value = int(text)
+    if value < 0 or value > 65535:
+        return {"error": "url_parse found an invalid port", "value": none}
+    return {"error": none, "value": value}
+
+export fn vm_url_parse(value):
+    # Guest url_parse, mirroring the reference evaluator exactly:
+    # bounded absolute URL -> map {scheme (lowercase), host, path
+    # ("/" when empty), query, fragment, port (some(n)|none)} with
+    # the same error texts. Pure text work, so no new host
+    # primitive is needed in the VM; both C backends implement the
+    # same contract for native-compiled guest programs.
+    if len(value) > 8192:
+        return {"error": "url_parse input exceeds the 8192 byte limit", "value": none}
+    let scheme_end = vm_text_index_of(value, "://", 0)
+    if scheme_end < 0:
+        return {"error": "url_parse expects an absolute URL with a scheme", "value": none}
+    let scheme = substring(value, 0, scheme_end)
+    if not vm_url_scheme_valid(scheme):
+        return {"error": "url_parse found an invalid scheme", "value": none}
+    let rest = substring(value, scheme_end + 3, len(value))
+    let authority_end = len(rest)
+    for mark in ["/", "?", "#"]:
+        let mark_pos = vm_text_index_of(rest, mark, 0)
+        if mark_pos >= 0 and mark_pos < authority_end:
+            authority_end = mark_pos
+    let authority = substring(rest, 0, authority_end)
+    if len(authority) == 0:
+        return {"error": "url_parse requires a host", "value": none}
+    let host = authority
+    let port = none
+    if starts_with(authority, "["):
+        let close = vm_text_index_of(authority, "]", 0)
+        if close < 0:
+            return {"error": "url_parse found an invalid IPv6 host", "value": none}
+        host = substring(authority, 0, close + 1)
+        if close + 1 < len(authority):
+            if char_at(authority, close + 1) != ":":
+                return {"error": "url_parse found an invalid port", "value": none}
+            let parsed_port = vm_url_port_value(substring(authority, close + 2, len(authority)))
+            if parsed_port["error"] != none:
+                return parsed_port
+            port = some(parsed_port["value"])
+    else:
+        let colon = vm_text_rindex_of(authority, ":")
+        if colon >= 0:
+            let parsed_port = vm_url_port_value(substring(authority, colon + 1, len(authority)))
+            if parsed_port["error"] != none:
+                return parsed_port
+            host = substring(authority, 0, colon)
+            port = some(parsed_port["value"])
+    if len(host) == 0:
+        return {"error": "url_parse requires a host", "value": none}
+    let suffix = substring(rest, authority_end, len(rest))
+    let fragment = ""
+    let hash_pos = vm_text_index_of(suffix, "#", 0)
+    if hash_pos >= 0:
+        fragment = substring(suffix, hash_pos + 1, len(suffix))
+        suffix = substring(suffix, 0, hash_pos)
+    let path = suffix
+    let query = ""
+    let query_pos = vm_text_index_of(suffix, "?", 0)
+    if query_pos >= 0:
+        path = substring(suffix, 0, query_pos)
+        query = substring(suffix, query_pos + 1, len(suffix))
+    if len(path) == 0:
+        path = "/"
+    let result = {"entries": [], "vm_map": true}
+    result = vm_map_set(result, "scheme", vm_text_lower(scheme))
+    result = vm_map_set(result, "host", host)
+    result = vm_map_set(result, "path", path)
+    result = vm_map_set(result, "query", query)
+    result = vm_map_set(result, "fragment", fragment)
+    result = vm_map_set(result, "port", port)
+    return {"error": none, "value": result}
+
+export fn vm_config_dir():
+    # Mirrors the reference configuration_directory(): Windows
+    # APPDATA then LOCALAPPDATA, macOS ~/Library/Application
+    # Support, otherwise XDG_CONFIG_HOME then ~/.config, else ".".
+    # env_get with an empty fallback doubles as the presence probe;
+    # an empty value falls through like an unset one here (the
+    # reference would return the empty string; declared edge).
+    let platform_name = ""
+    try:
+        platform_name = platform()
+    catch host_error:
+        platform_name = ""
+    if platform_name == "windows":
+        let appdata = env_get("APPDATA", "")
+        if appdata != "":
+            return appdata
+        let local_appdata = env_get("LOCALAPPDATA", "")
+        if local_appdata != "":
+            return local_appdata
+        return "."
+    if platform_name == "macos":
+        let mac_home = env_get("HOME", "")
+        if mac_home != "":
+            return mac_home + "/Library/Application Support"
+        return "."
+    let xdg = env_get("XDG_CONFIG_HOME", "")
+    if xdg != "":
+        return xdg
+    let home = env_get("HOME", "")
+    if home != "":
+        return home + "/.config"
+    return "."
+
+export fn vm_config_path(name):
+    if len(name) == 0 or contains(name, "/") or contains(name, "\\") or name == "." or name == "..":
+        return {"error": "config_path expects a single relative file name", "value": none}
+    let platform_name = ""
+    try:
+        platform_name = platform()
+    catch host_error:
+        platform_name = ""
+    if platform_name == "windows":
+        return {"error": none, "value": vm_config_dir() + "\\" + name}
+    return {"error": none, "value": vm_config_dir() + "/" + name}
 
 export fn vm_step(state, instruction):
     let op = instruction["op"]
@@ -1830,6 +2059,28 @@ export fn vm_step(state, instruction):
             catch host_error:
                 return vm_fail(arguments["state"], host_error)
             return vm_push(arguments["state"], env_get_value)
+        if name == "url_parse":
+            if instruction["argc"] != 1:
+                return vm_fail(arguments["state"], "arity_error:url_parse")
+            if type(arguments["values"][0]) != "text":
+                return vm_fail(arguments["state"], "url_parse expects a text URL")
+            let url_result = vm_url_parse(arguments["values"][0])
+            if url_result["error"] != none:
+                return vm_fail(arguments["state"], url_result["error"])
+            return vm_push(arguments["state"], url_result["value"])
+        if name == "config_dir":
+            if instruction["argc"] != 0:
+                return vm_fail(arguments["state"], "arity_error:config_dir")
+            return vm_push(arguments["state"], vm_config_dir())
+        if name == "config_path":
+            if instruction["argc"] != 1:
+                return vm_fail(arguments["state"], "arity_error:config_path")
+            if type(arguments["values"][0]) != "text":
+                return vm_fail(arguments["state"], "config_path expects a text file name")
+            let config_result = vm_config_path(arguments["values"][0])
+            if config_result["error"] != none:
+                return vm_fail(arguments["state"], config_result["error"])
+            return vm_push(arguments["state"], config_result["value"])
         if name == "stderr_write":
             if instruction["argc"] != 1:
                 return vm_fail(arguments["state"], "arity_error:stderr_write")
@@ -2145,7 +2396,7 @@ export fn vm_step(state, instruction):
                 let with_instance = vm_push_values(vm_push(constructor_state, instance), arguments["values"], 0)
                 return vm_step(with_instance, {"argc": instruction["argc"] + 1, "name": "__init__", "op": "call", "owner": definition_name, "constructor": true, "instance": instance})
             return vm_fail(advanced, "unknown_call:" + name)
-        if len(definition["params"]) != instruction["argc"]:
+        if not vm_definition_arity_ok(definition, instruction["argc"]):
             return vm_fail(advanced, "arity_error:" + name)
         let closure_name = none
         let capture_names = []

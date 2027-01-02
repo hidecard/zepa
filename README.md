@@ -36,11 +36,11 @@ Zepa was formerly named **Zap**. Source files still use the `.zp` extension, and
 | Project files | `zepa.toml`, `zepa.lock` (legacy `zap.toml` / `zap.lock` still readable) |
 | Runtime | Standalone native CLI/runtime; no Python, Node.js, or Rust runtime is required to run Zepa programs |
 | Release platforms | Linux x86_64, Windows x86_64 (macOS ARM64 asset pending) |
-| Bootstrap stage | B4 partial (Linux+Windows, CI #1459 green on master `56d4ad1`), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false` |
+| Bootstrap stage | B4 partial (Linux+Windows, CI #1466 green 22/22 on tag `f38ffa2` (2027-01-02)), macOS pending — not full 3-platform B4 / not full green; last full 3-platform evidence CI #1303 on `6a471fa`; `self_hosted=false` |
 | Reference implementation | Rust native CLI/runtime remains the owner of complete semantics (`self_hosted=false`) |
 | License | MIT |
 
-**Honest boundary:** B4 evidence for this tree is partial (Linux+Windows, CI #1459 green on master `56d4ad1`; macOS pending; last full 3-platform evidence CI #1303 on `6a471fa`) and covers the acceptance contract only. It does not mean the Zepa-written implementation owns all language semantics yet; the Rust reference implementation still does (`self_hosted=false`).
+**Honest boundary:** B4 evidence for this tree is partial (Linux+Windows, CI #1466 green 22/22 on tag `f38ffa2` (2027-01-02); macOS pending; last full 3-platform evidence CI #1303 on `6a471fa`) and covers the acceptance contract only. It does not mean the Zepa-written implementation owns all language semantics yet; the Rust reference implementation still does (`self_hosted=false`).
 
 Canonical status, kept in sync in English and Burmese: [docs/CURRENT_STATUS_EN.md](docs/CURRENT_STATUS_EN.md) · [docs/CURRENT_STATUS_MM.md](docs/CURRENT_STATUS_MM.md). Release history: [CHANGELOG.md](CHANGELOG.md).
 

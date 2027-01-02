@@ -6,7 +6,7 @@ applications, built and deployed as native binaries.
 
 ## Current status (read this first)
 
-- Latest release: **v2.15.0** (prepared 2027-01-01, master `56d4ad1`; tag/assets pending, v2.14.0 still Latest downloadable; `zepa`
+- Latest release: **v2.15.0** (released 2027-01-02, tag `f38ffa2`; Linux+Windows archives only, macOS archive/signatures/manifest pending; `zepa`
   binary; legacy `zap.toml`/`ZAP_*` fallbacks). B4 acceptance-contract
   certification was earned under the former Zap name (v2.11.19,
   Zap-named assets/binary); genuine seed evidence passed on Linux,
@@ -16,7 +16,7 @@ applications, built and deployed as native binaries.
   or 0-failed with cancelled/skipped jobs, is still not B4 proof —
   after mega-9/mega-10 changes, B4 must be re-run before it is
   claimed for the new master. Current evidence is partial:
-  Linux+Windows CI #1459 green, macOS pending — not full
+  Linux+Windows CI #1466 green 22/22 (2027-01-02), macOS pending — not full
   3-platform B4, not full green; last full 3-platform evidence
   CI #1303 on `6a471fa`.
 - Honesty boundary: the **shipped CLI is still the Rust reference**

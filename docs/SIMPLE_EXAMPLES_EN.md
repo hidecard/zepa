@@ -5,12 +5,12 @@ This guide teaches one idea at a time: a short explanation, simple
 code, and the expected output. Copy each example, run it, then change
 one thing and run it again. That is how you learn.
 
-**Honest status (read first):** latest release line is **v2.15.0**
-(prepared 2027-01-01, master `56d4ad1`; tag/assets pending,
-v2.14.0 still Latest downloadable). The CLI is a Rust
+**Honest status (read first):** latest release is **v2.15.0**
+(released 2027-01-02, tag `f38ffa2`; Linux+Windows archives
+only, macOS archive/signatures/manifest pending). The CLI is a Rust
 reference implementation (`self_hosted=false` — Zepa does not
 compile itself yet). B4 evidence is **partial: Linux + Windows
-(CI #1459 green), macOS pending** — not full 3-platform B4, not
+(CI #1466 green 22/22), macOS pending** — not full 3-platform B4, not
 full green; the last full 3-platform evidence is CI #1303 on
 `6a471fa`. The package registry has **79 packages** live. Most
 examples below were run against the real `zepa 2.13.0` binary

@@ -62,7 +62,7 @@ of what the flag means (owner decision, recorded in
 ## Flip audit (2027-01-01, v2.15.0 prep) — not ready
 
 `self_hosted=false` stands. Claim 1 evidence is strong; claim 2
-is not met. Remaining, in order: (a) read the CI #1459 fixpoint
+is not met. Update 2027-01-02: v2.15.0 released (tag `f38ffa2`, CI #1466 green 22/22 Linux+Windows) with the Rust reference as shipped CLI; `self_hosted=false` stands. Remaining, in order: (a) read the current-master CI fixpoint
 `evidence.json` per platform and confirm seed2==seed3 status on
 both Linux and Windows (a green run whose fixpoint job was
 skipped/cancelled is not evidence); (b) repo gates against seed2

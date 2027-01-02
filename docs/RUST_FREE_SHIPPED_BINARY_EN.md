@@ -73,6 +73,13 @@ Release flow after this change:
 
 Measured first run (Linux, 2027-01-02, this implementation):
 **73 cases — 39 exact match, 34 declared divergence, 0 failed.**
+The default-parameter and `url_parse`/`config_dir`/`config_path`
+language-feature breaks below were then fixed in the seed
+lowering/VM and both C backends (builtin manifest 89), deleting
+the `run-greet` and `run-builtins` rows: **41 exact match, 32
+declared, 0 failed** is the expected gate result on that batch
+(Linux-verified in the batch evidence; Windows CI is the proof
+for the Windows leg).
 Exact matches include version, run/check/fmt/lint basics,
 new/init/lock/update/install/clean, project build, remove,
 offline search/info, publish dry-run errors, async-check,
@@ -80,12 +87,11 @@ bootstrap ast/diagnostics/status, driver status, conformance,
 explain route, web/db check/plan/inspect. The TSV is the source
 of truth; classes present:
 
-- **language-feature** (real breaks, fix before or accept
-  explicitly at release): default parameter values are not
-  applied by the seed VM (`greet()` → `arity_error:greet`;
-  `examples/default_parameters.zp` fails on the seed binary),
-  and `url_parse`/`config_dir`/`config_path` guest builtins are
-  missing (`scripts/p3_smoke.zp` fails).
+- **language-feature**: none declared after the fix above —
+  default parameter values apply in the seed VM and both C
+  backends (`examples/default_parameters.zp` runs on the seed
+  binary), and `url_parse`/`config_dir`/`config_path` guest
+  builtins exist (`scripts/p3_smoke.zp` passes).
 - **typecheck-scope**: seed `check <file>` is frontend-only and
   accepts a type error Rust rejects (seed `driver check` does
   typecheck).

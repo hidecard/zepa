@@ -512,6 +512,98 @@ export fn c_backend_emit_header():
     lines = append(lines, "static zepa_value zepa_env_builtin(zepa_value name) { if (!zepa_is_string(name)) zepa_fail(\"env expects a text key\"); const char *value = getenv(zepa_string_get(name)); return zepa_string_new(value ? value : \"\"); }")
     lines = append(lines, "static zepa_value zepa_has_env_builtin(zepa_value name) { if (!zepa_is_string(name)) zepa_fail(\"has_env expects a text key\"); return zepa_bool(getenv(zepa_string_get(name)) != NULL); }")
     lines = append(lines, "static zepa_value zepa_env_get_builtin(zepa_value name, zepa_value fallback) { if (!zepa_is_string(name) || !zepa_is_string(fallback)) zepa_fail(\"env_get expects two text arguments\"); const char *value = getenv(zepa_string_get(name)); return zepa_string_new(value ? value : zepa_string_get(fallback)); }")
+    # url_parse/config_dir/config_path guest builtins (manifest
+    # 89): same contract and error texts as the reference
+    # evaluator and the seed VM implementation.
+    lines = append(lines, "static int zepa_url_port_parse(const char *text, size_t len, int64_t *out) { if (len == 0 || len > 5) return 0; int64_t value = 0; size_t i; for (i = 0; i < len; ++i) { if (text[i] < '0' || text[i] > '9') return 0; value = value * 10 + (text[i] - '0'); } if (value > 65535) return 0; *out = value; return 1; }")
+    lines = append(lines, "static zepa_value zepa_url_parse_builtin(zepa_value input) {")
+    lines = append(lines, "  if (!zepa_is_string(input)) zepa_fail(\"url_parse expects a text URL\");")
+    lines = append(lines, "  const char *url = zepa_string_get(input); size_t len = strlen(url);")
+    lines = append(lines, "  if (len > 8192) zepa_fail(\"url_parse input exceeds the 8192 byte limit\");")
+    lines = append(lines, "  const char *sep = strstr(url, \"://\");")
+    lines = append(lines, "  if (sep == NULL) zepa_fail(\"url_parse expects an absolute URL with a scheme\");")
+    lines = append(lines, "  size_t scheme_len = (size_t)(sep - url); size_t i;")
+    lines = append(lines, "  if (scheme_len == 0) zepa_fail(\"url_parse found an invalid scheme\");")
+    lines = append(lines, "  for (i = 0; i < scheme_len; ++i) { char c = url[i]; int ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.'; if (!ok) zepa_fail(\"url_parse found an invalid scheme\"); }")
+    lines = append(lines, "  const char *rest = sep + 3; size_t rest_len = len - scheme_len - 3;")
+    lines = append(lines, "  size_t authority_end = rest_len;")
+    lines = append(lines, "  for (i = 0; i < rest_len; ++i) { if (rest[i] == '/' || rest[i] == '?' || rest[i] == '#') { authority_end = i; break; } }")
+    lines = append(lines, "  if (authority_end == 0) zepa_fail(\"url_parse requires a host\");")
+    lines = append(lines, "  const char *host = rest; size_t host_len = authority_end;")
+    lines = append(lines, "  zepa_value port = ZEPA_NONE;")
+    lines = append(lines, "  if (rest[0] == '[') {")
+    lines = append(lines, "    const char *close = memchr(rest, ']', authority_end);")
+    lines = append(lines, "    if (close == NULL) zepa_fail(\"url_parse found an invalid IPv6 host\");")
+    lines = append(lines, "    host_len = (size_t)(close - rest) + 1;")
+    lines = append(lines, "    if (host_len < authority_end) {")
+    lines = append(lines, "      if (rest[host_len] != ':') zepa_fail(\"url_parse found an invalid port\");")
+    lines = append(lines, "      int64_t parsed = 0;")
+    lines = append(lines, "      if (!zepa_url_port_parse(rest + host_len + 1, authority_end - host_len - 1, &parsed)) zepa_fail(\"url_parse found an invalid port\");")
+    lines = append(lines, "      port = zepa_option_new(zepa_number(parsed), 1);")
+    lines = append(lines, "    }")
+    lines = append(lines, "  } else {")
+    lines = append(lines, "    size_t colon = authority_end; int found = 0;")
+    lines = append(lines, "    for (i = authority_end; i > 0; --i) { if (rest[i - 1] == ':') { colon = i - 1; found = 1; break; } }")
+    lines = append(lines, "    if (found) {")
+    lines = append(lines, "      int64_t parsed = 0;")
+    lines = append(lines, "      if (!zepa_url_port_parse(rest + colon + 1, authority_end - colon - 1, &parsed)) zepa_fail(\"url_parse found an invalid port\");")
+    lines = append(lines, "      host_len = colon;")
+    lines = append(lines, "      port = zepa_option_new(zepa_number(parsed), 1);")
+    lines = append(lines, "    }")
+    lines = append(lines, "  }")
+    lines = append(lines, "  if (host_len == 0) zepa_fail(\"url_parse requires a host\");")
+    lines = append(lines, "  const char *suffix = rest + authority_end; size_t suffix_len = rest_len - authority_end;")
+    lines = append(lines, "  const char *fragment = \"\"; size_t fragment_len = 0;")
+    lines = append(lines, "  const char *hash = memchr(suffix, '#', suffix_len);")
+    lines = append(lines, "  if (hash != NULL) { fragment = hash + 1; fragment_len = suffix_len - (size_t)(hash - suffix) - 1; suffix_len = (size_t)(hash - suffix); }")
+    lines = append(lines, "  const char *path = suffix; size_t path_len = suffix_len;")
+    lines = append(lines, "  const char *query = \"\"; size_t query_len = 0;")
+    lines = append(lines, "  const char *qmark = memchr(suffix, '?', suffix_len);")
+    lines = append(lines, "  if (qmark != NULL) { path_len = (size_t)(qmark - suffix); query = qmark + 1; query_len = suffix_len - path_len - 1; }")
+    lines = append(lines, "  if (path_len == 0) { path = \"/\"; path_len = 1; }")
+    lines = append(lines, "  zepa_buf scheme_buf = {NULL, 0, 0};")
+    lines = append(lines, "  for (i = 0; i < scheme_len; ++i) { char c = url[i]; if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a'); zepa_buf_add_len(&scheme_buf, &c, 1); }")
+    lines = append(lines, "  zepa_value out = zepa_map_new();")
+    lines = append(lines, "  zepa_map_set(out, zepa_string_new(\"scheme\"), zepa_buf_finish(&scheme_buf));")
+    lines = append(lines, "  zepa_map_set(out, zepa_string_new(\"host\"), zepa_string_new_len(host, host_len));")
+    lines = append(lines, "  zepa_map_set(out, zepa_string_new(\"path\"), zepa_string_new_len(path, path_len));")
+    lines = append(lines, "  zepa_map_set(out, zepa_string_new(\"query\"), zepa_string_new_len(query, query_len));")
+    lines = append(lines, "  zepa_map_set(out, zepa_string_new(\"fragment\"), zepa_string_new_len(fragment, fragment_len));")
+    lines = append(lines, "  zepa_map_set(out, zepa_string_new(\"port\"), port);")
+    lines = append(lines, "  return out;")
+    lines = append(lines, "}")
+    lines = append(lines, "static zepa_value zepa_config_dir_builtin(void) {")
+    lines = append(lines, "#if defined(_WIN32)")
+    lines = append(lines, "  const char *appdata = getenv(\"APPDATA\");")
+    lines = append(lines, "  if (appdata != NULL && appdata[0] != 0) return zepa_string_new(appdata);")
+    lines = append(lines, "  const char *local = getenv(\"LOCALAPPDATA\");")
+    lines = append(lines, "  if (local != NULL && local[0] != 0) return zepa_string_new(local);")
+    lines = append(lines, "  return zepa_string_new(\".\");")
+    lines = append(lines, "#elif defined(__APPLE__)")
+    lines = append(lines, "  const char *home = getenv(\"HOME\");")
+    lines = append(lines, "  if (home == NULL || home[0] == 0) return zepa_string_new(\".\");")
+    lines = append(lines, "  zepa_buf buf = {NULL, 0, 0}; zepa_buf_add(&buf, home); zepa_buf_add(&buf, \"/Library/Application Support\"); return zepa_buf_finish(&buf);")
+    lines = append(lines, "#else")
+    lines = append(lines, "  const char *xdg = getenv(\"XDG_CONFIG_HOME\");")
+    lines = append(lines, "  if (xdg != NULL && xdg[0] != 0) return zepa_string_new(xdg);")
+    lines = append(lines, "  const char *home = getenv(\"HOME\");")
+    lines = append(lines, "  if (home == NULL || home[0] == 0) return zepa_string_new(\".\");")
+    lines = append(lines, "  zepa_buf buf = {NULL, 0, 0}; zepa_buf_add(&buf, home); zepa_buf_add(&buf, \"/.config\"); return zepa_buf_finish(&buf);")
+    lines = append(lines, "#endif")
+    lines = append(lines, "}")
+    lines = append(lines, "static zepa_value zepa_config_path_builtin(zepa_value name) {")
+    lines = append(lines, "  if (!zepa_is_string(name)) zepa_fail(\"config_path expects a text file name\");")
+    lines = append(lines, "  const char *text = zepa_string_get(name);")
+    lines = append(lines, "  if (text[0] == 0 || strchr(text, '/') != NULL || strchr(text, '\\\\') != NULL || strcmp(text, \".\") == 0 || strcmp(text, \"..\") == 0) zepa_fail(\"config_path expects a single relative file name\");")
+    lines = append(lines, "  zepa_value dir = zepa_config_dir_builtin();")
+    lines = append(lines, "  zepa_buf buf = {NULL, 0, 0}; zepa_buf_add(&buf, zepa_string_get(dir));")
+    lines = append(lines, "#if defined(_WIN32)")
+    lines = append(lines, "  zepa_buf_add(&buf, \"\\\\\");")
+    lines = append(lines, "#else")
+    lines = append(lines, "  zepa_buf_add(&buf, \"/\");")
+    lines = append(lines, "#endif")
+    lines = append(lines, "  zepa_buf_add(&buf, text); return zepa_buf_finish(&buf);")
+    lines = append(lines, "}")
     lines = append(lines, "static zepa_value zepa_stderr_write(zepa_value value) { if (!zepa_is_string(value)) zepa_fail(\"stderr_write expects text\"); const char *text = zepa_string_get(value); size_t len = strlen(text); if (len > 8388608) zepa_fail(\"stderr_write exceeds the 8388608 byte limit\"); if (len > 0 && fwrite(text, 1, len, stderr) != len) zepa_fail(\"stderr_write failed\"); fflush(stderr); return zepa_number((int64_t)len); }")
     # Batch5 primitives (LSP/tooling): codepoints + stdio. Semantics
     # mirror the Rust evaluator: stdin_read_line strips LF/CRLF and
@@ -1702,11 +1794,16 @@ export fn c_backend_emit_process_header():
     lines = append(lines, "}")
     return lines
 
+export fn c_backend_definition_min_argc(definition):
+    if contains(json(definition), "\"min_argc\""):
+        return definition["min_argc"]
+    return len(definition["params"])
+
 export fn c_backend_builtin_manifest():
-    return ["abs", "argc", "assert", "argv", "async", "await", "char_at", "contains", "diagnostic", "ends_with", "equal", "error", "exit", "error_message", "exists", "from_json", "has_key", "identity", "is_error", "is_none", "is_some", "join", "json", "keys", "len", "len_str", "list_dir", "map_get", "map_set", "none", "option_is_none", "option_is_some", "option_unwrap_or", "push", "range", "read_file", "read_text", "replace", "reverse", "some", "sort", "split", "starts_with", "str", "int", "substring", "trim", "type", "unwrap", "values", "write_file", "write_text", "sha256", "hmac_sha256", "hmac_sha256_base64url", "base64url_encode", "base64url_decode", "constant_time_equals", "db_open", "db_exec", "db_query", "db_close", "process_run", "env", "has_env", "env_get", "stderr_write", "platform", "exe_suffix", "read_bytes", "write_bytes", "sha256_bytes", "sha256_file", "make_dir", "remove_file", "remove_dir", "rename_path", "codepoints", "stdin_read_line", "stdin_read_exact", "stdout_write", "stdout_flush", "http_listen", "http_accept_request", "http_respond", "http_close"]
+    return ["abs", "argc", "assert", "argv", "async", "await", "char_at", "contains", "diagnostic", "ends_with", "equal", "error", "exit", "error_message", "exists", "from_json", "has_key", "identity", "is_error", "is_none", "is_some", "join", "json", "keys", "len", "len_str", "list_dir", "map_get", "map_set", "none", "option_is_none", "option_is_some", "option_unwrap_or", "push", "range", "read_file", "read_text", "replace", "reverse", "some", "sort", "split", "starts_with", "str", "int", "substring", "trim", "type", "unwrap", "values", "write_file", "write_text", "sha256", "hmac_sha256", "hmac_sha256_base64url", "base64url_encode", "base64url_decode", "constant_time_equals", "db_open", "db_exec", "db_query", "db_close", "process_run", "env", "has_env", "env_get", "stderr_write", "platform", "exe_suffix", "read_bytes", "write_bytes", "sha256_bytes", "sha256_file", "make_dir", "remove_file", "remove_dir", "rename_path", "codepoints", "stdin_read_line", "stdin_read_exact", "stdout_write", "stdout_flush", "http_listen", "http_accept_request", "http_respond", "http_close", "url_parse", "config_dir", "config_path"]
 
 export fn c_backend_builtin_arity(name):
-    if name == "argc" or name == "argv" or name == "none" or name == "platform" or name == "exe_suffix" or name == "stdin_read_line" or name == "stdout_flush":
+    if name == "argc" or name == "argv" or name == "none" or name == "platform" or name == "exe_suffix" or name == "stdin_read_line" or name == "stdout_flush" or name == "config_dir":
         return 0
     if name == "replace" or name == "substring" or name == "map_set" or name == "db_exec" or name == "db_query":
         return 3
@@ -1716,7 +1813,7 @@ export fn c_backend_builtin_arity(name):
         return 1
     if name == "char_at" or name == "contains" or name == "ends_with" or name == "equal" or name == "has_key" or name == "join" or name == "option_unwrap_or" or name == "push" or name == "range" or name == "split" or name == "starts_with" or name == "write_file" or name == "write_text" or name == "diagnostic" or name == "map_get" or name == "process_run" or name == "env_get" or name == "write_bytes" or name == "rename_path" or name == "http_respond":
         return 2
-    if name == "async" or name == "await" or name == "error" or name == "error_message" or name == "is_error" or name == "is_none" or name == "is_some" or name == "keys" or name == "len_str" or name == "option_is_none" or name == "option_is_some" or name == "reverse" or name == "some" or name == "str" or name == "int" or name == "unwrap" or name == "values" or name == "json" or name == "read_file" or name == "read_text" or name == "exists" or name == "list_dir" or name == "exit" or name == "from_json" or name == "sort" or name == "trim" or name == "type" or name == "abs" or name == "identity" or name == "len" or name == "db_open" or name == "db_close" or name == "env" or name == "has_env" or name == "stderr_write" or name == "read_bytes" or name == "sha256_bytes" or name == "sha256_file" or name == "make_dir" or name == "remove_file" or name == "remove_dir" or name == "codepoints" or name == "stdin_read_exact" or name == "stdout_write" or name == "http_listen" or name == "http_accept_request" or name == "http_close":
+    if name == "async" or name == "await" or name == "error" or name == "error_message" or name == "is_error" or name == "is_none" or name == "is_some" or name == "keys" or name == "len_str" or name == "option_is_none" or name == "option_is_some" or name == "reverse" or name == "some" or name == "str" or name == "int" or name == "unwrap" or name == "values" or name == "json" or name == "read_file" or name == "read_text" or name == "exists" or name == "list_dir" or name == "exit" or name == "from_json" or name == "sort" or name == "trim" or name == "type" or name == "abs" or name == "identity" or name == "len" or name == "db_open" or name == "db_close" or name == "env" or name == "has_env" or name == "stderr_write" or name == "read_bytes" or name == "sha256_bytes" or name == "sha256_file" or name == "make_dir" or name == "remove_file" or name == "remove_dir" or name == "codepoints" or name == "stdin_read_exact" or name == "stdout_write" or name == "http_listen" or name == "http_accept_request" or name == "http_close" or name == "url_parse" or name == "config_path":
         return 1
     return 0 - 1
 
@@ -1865,6 +1962,12 @@ export fn c_backend_emit_builtin_call(name, argc):
         return ["zepa_push(zepa_has_env_builtin(zepa_pop()));"]
     if name == "env_get":
         return ["{ zepa_value fallback = zepa_pop(); zepa_value key = zepa_pop(); zepa_push(zepa_env_get_builtin(key, fallback)); }"]
+    if name == "url_parse":
+        return ["zepa_push(zepa_url_parse_builtin(zepa_pop()));"]
+    if name == "config_dir":
+        return ["zepa_push(zepa_config_dir_builtin());"]
+    if name == "config_path":
+        return ["zepa_push(zepa_config_path_builtin(zepa_pop()));"]
     if name == "stderr_write":
         return ["zepa_push(zepa_stderr_write(zepa_pop()));"]
     if name == "platform":
@@ -2256,10 +2359,10 @@ export fn c_backend_emit(bytecode):
                         lines = append(lines, "  zepa_fail(" + json("arity_error:" + constructor_class) + ");")
             if definition == none and constructor_class == none:
                 return {"error": "unknown_function:" + instruction["name"], "lines": [], "ownership": "zepa", "reference_owner": "zepa", "status": "rejected"}
-            if definition != none and constructor_class != none and argc + 1 != len(definition["params"]):
+            if definition != none and constructor_class != none and (argc + 1 < c_backend_definition_min_argc(definition) or argc + 1 > len(definition["params"])):
                 lines = append(lines, "  zepa_fail(\"arity_error:__init__\");")
                 definition = none
-            if definition != none and constructor_class == none and argc != len(definition["params"]):
+            if definition != none and constructor_class == none and (argc < c_backend_definition_min_argc(definition) or argc > len(definition["params"])):
                 return {"error": "arity_mismatch:" + instruction["name"], "lines": [], "ownership": "zepa", "reference_owner": "zepa", "status": "rejected"}
             if definition != none:
                 let call_args_size = argc
@@ -2278,7 +2381,10 @@ export fn c_backend_emit(bytecode):
                         let arg_index = parameter_index
                         if constructor_class != none:
                             arg_index = parameter_index - 1
-                        lines = append(lines, "    zepa_store(" + json(parameter) + ", zepa_call_args[" + str(arg_index) + "]); ")
+                        if arg_index < argc:
+                            lines = append(lines, "    zepa_store(" + json(parameter) + ", zepa_call_args[" + str(arg_index) + "]); ")
+                        else:
+                            lines = append(lines, "    zepa_store(" + json(parameter) + ", zepa_string_new(\"__zepa_missing_arg__\")); ")
                     parameter_index = parameter_index + 1
                 if contains(json(definition), "\"binding\":") and contains(json(definition), "\"captures\":"):
                     let capture_index = 0
@@ -2314,7 +2420,7 @@ export fn c_backend_emit(bytecode):
                 let method_def = c_backend_resolve_method(method_owners, method_names, method_defs, class_names, class_defs, dispatch_class, method_name, after_owner)
                 if method_def != none:
                     lines = append(lines, "    if (strcmp(zepa_object_class_name(zepa_receiver), " + json(dispatch_class) + ") == 0) {")
-                    if method_argc + 1 != len(method_def["params"]):
+                    if method_argc + 1 < c_backend_definition_min_argc(method_def) or method_argc + 1 > len(method_def["params"]):
                         lines = append(lines, "      zepa_fail(" + json("arity_error:" + method_name) + ");")
                     else:
                         lines = append(lines, "      zepa_frames_ensure(zepa_frame_depth + 2);")
@@ -2324,7 +2430,10 @@ export fn c_backend_emit(bytecode):
                             if method_param_index == 0:
                                 lines = append(lines, "      zepa_store(" + json(method_parameter) + ", zepa_receiver); ")
                             else:
-                                lines = append(lines, "      zepa_store(" + json(method_parameter) + ", zepa_call_args[" + str(method_param_index - 1) + "]); ")
+                                if method_param_index - 1 < method_argc:
+                                    lines = append(lines, "      zepa_store(" + json(method_parameter) + ", zepa_call_args[" + str(method_param_index - 1) + "]); ")
+                                else:
+                                    lines = append(lines, "      zepa_store(" + json(method_parameter) + ", zepa_string_new(\"__zepa_missing_arg__\")); ")
                             method_param_index = method_param_index + 1
                         lines = append(lines, "      goto zepa_label_" + str(method_def["entry"]) + ";")
                     lines = append(lines, "    }")

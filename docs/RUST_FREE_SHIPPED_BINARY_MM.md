@@ -74,15 +74,22 @@ Release flow —
 
 ပထမဆုံး တိုင်းတာမှု (Linux, 2027-01-02, ဒီ implementation) —
 **case 73 ခု — 39 ခု exact match, 34 ခု declared divergence,
-0 failed။** TSV က source of truth ဖြစ်သည်။ Class များ —
+0 failed။** အောက်ပါ default-parameter နှင့်
+`url_parse`/`config_dir`/`config_path` language-feature break
+များကို seed lowering/VM နှင့် C backend နှစ်ခုလုံးတွင် fix
+လုပ်ပြီး (builtin manifest 89) `run-greet` နှင့် `run-builtins`
+row များ ဖျက်လိုက်သဖြင့် ထို batch တွင် **41 ခု exact match,
+32 ခု declared, 0 failed** ဖြစ်ရမည် (Linux တွင် batch
+evidence ဖြင့် verify လုပ်ပြီး၊ Windows leg အတွက် Windows CI
+က proof ဖြစ်သည်)။ TSV က source of truth ဖြစ်သည်။ Class
+များ —
 
-- **language-feature** (အမှန်တကယ် break များ — release မတိုင်မီ
-  fix လုပ်ရမည် သို့မဟုတ် explicit accept လုပ်ရမည်): seed VM က
-  default parameter value များ မသုံးပါ (`greet()` →
-  `arity_error:greet`၊ `examples/default_parameters.zp` seed
-  binary တွင် fail ဖြစ်သည်)၊ `url_parse`/`config_dir`/
-  `config_path` guest builtin များ မရှိပါ
-  (`scripts/p3_smoke.zp` fail ဖြစ်သည်)။
+- **language-feature**: အထက်ပါ fix ပြီးနောက် declared မရှိတော့ပါ
+  — default parameter value များ seed VM နှင့် C backend
+  နှစ်ခုလုံးတွင် အလုပ်လုပ်သည် (`examples/default_parameters.zp`
+  seed binary တွင် run နိုင်သည်)၊ `url_parse`/`config_dir`/
+  `config_path` guest builtin များ ရှိလာပြီး
+  (`scripts/p3_smoke.zp` pass ဖြစ်သည်)။
 - **typecheck-scope**: seed `check <file>` သည် frontend-only
   ဖြစ်ပြီး Rust ငြင်းသော type error ကို လက်ခံသည် (seed
   `driver check` ကတော့ typecheck လုပ်သည်)။

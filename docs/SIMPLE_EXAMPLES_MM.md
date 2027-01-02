@@ -7,10 +7,11 @@ Zepa (ဇီပါ) သည် programming language အသစ်တစ်ခု�
 ပြောင်းပြီး ထပ် run ကြည့်ပါ။ ဒါဟာ လေ့လာနည်းအမှန်ပါ။
 
 **အခြေအနေမှန် (အရင်ဖတ်ပါ):** နောက်ဆုံး release က **v2.15.0** ပါ
-(2027-01-01 ပြင်ဆင်ပြီး, master `56d4ad1`; tag/assets ကျန်သေး, v2.14.0 က Latest downloadable ဆက်ရှိ)။ CLI က Rust reference
+(2027-01-02 ထုတ်ပြီး, tag `f38ffa2`; Linux+Windows archive
+များသာ, macOS archive/signature/manifest ကျန်သေး)။ CLI က Rust reference
 implementation ပါ (`self_hosted=false` — Zepa က သူ့ကိုယ်သူ
 compile မလုပ်နိုင်သေးပါ)။ B4 အထောက်အထားက **partial:
-Linux + Windows (CI #1459 green), macOS ကျန်သေး** — full
+Linux + Windows (CI #1466 green 22/22), macOS ကျန်သေး** — full
 3-platform B4 မဟုတ်၊ full green မဟုတ်; နောက်ဆုံး full
 3-platform အထောက်အထားက CI #1303 (`6a471fa`) ပါ။ Package
 registry မှာ **package 79 ခု** live ရှိတယ်။ အောက်က

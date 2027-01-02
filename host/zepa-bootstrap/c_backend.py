@@ -210,6 +210,12 @@ _BUILTIN_SPECS = {
     "http_accept_request": (1, "zepa_http_accept_request(bi_args[0])"),
     "http_respond": (2, "zepa_http_respond(bi_args[0], bi_args[1])"),
     "http_close": (1, "zepa_http_close(bi_args[0])"),
+    # url_parse/config_dir/config_path guest builtins; manifest
+    # parity 89. Same contract/error texts as the Rust evaluator,
+    # the seed VM (vm.zp), and the owned C backend.
+    "url_parse": (1, "url_parse_builtin(bi_args[0])"),
+    "config_dir": (0, "config_dir_builtin()"),
+    "config_path": (1, "config_path_builtin(bi_args[0])"),
 }
 
 def _is_windows_host():
@@ -2609,6 +2615,107 @@ def emit_c(program, out_path):
     lines.append("static value *env_builtin(value *name) { if (name->kind != VK_STR) zepa_fail(\"env expects a text key\"); const char *v = getenv(name->str ? name->str : \"\"); return vstr(v ? v : \"\"); }")
     lines.append("static value *has_env_builtin(value *name) { if (name->kind != VK_STR) zepa_fail(\"has_env expects a text key\"); return vbool(getenv(name->str ? name->str : \"\") != NULL); }")
     lines.append("static value *env_get_builtin(value *name, value *fallback) { if (name->kind != VK_STR || fallback->kind != VK_STR) zepa_fail(\"env_get expects two text arguments\"); const char *v = getenv(name->str ? name->str : \"\"); return vstr(v ? v : (fallback->str ? fallback->str : \"\")); }")
+    # url_parse/config_dir/config_path: see _BUILTIN_SPECS note.
+    lines.append('static value *vstr_len(const char *text, size_t len) { char *copy = (char *)malloc(len + 1); if (copy == NULL) zepa_fail("out of memory"); memcpy(copy, text, len); copy[len] = 0; value *out = vstr(copy); free(copy); return out; }')
+    lines.append("static int url_port_parse(const char *text, size_t len, int32_t *out) { if (len == 0 || len > 5) return 0; int32_t value = 0; size_t i; for (i = 0; i < len; ++i) { if (text[i] < '0' || text[i] > '9') return 0; value = value * 10 + (text[i] - '0'); } if (value > 65535) return 0; *out = value; return 1; }")
+    lines.append('static value *url_parse_builtin(value *input) {')
+    lines.append('  if (input->kind != VK_STR) zepa_fail("url_parse expects a text URL");')
+    lines.append('  const char *url = input->str ? input->str : ""; size_t len = strlen(url);')
+    lines.append('  if (len > 8192) zepa_fail("url_parse input exceeds the 8192 byte limit");')
+    lines.append('  const char *sep = strstr(url, "://");')
+    lines.append('  if (sep == NULL) zepa_fail("url_parse expects an absolute URL with a scheme");')
+    lines.append('  size_t scheme_len = (size_t)(sep - url); size_t i;')
+    lines.append('  if (scheme_len == 0) zepa_fail("url_parse found an invalid scheme");')
+    lines.append('  for (i = 0; i < scheme_len; ++i) { char c = url[i]; int ok = (c >= \'a\' && c <= \'z\') || (c >= \'A\' && c <= \'Z\') || (c >= \'0\' && c <= \'9\') || c == \'+\' || c == \'-\' || c == \'.\'; if (!ok) zepa_fail("url_parse found an invalid scheme"); }')
+    lines.append('  const char *rest = sep + 3; size_t rest_len = len - scheme_len - 3;')
+    lines.append('  size_t authority_end = rest_len;')
+    lines.append("  for (i = 0; i < rest_len; ++i) { if (rest[i] == '/' || rest[i] == '?' || rest[i] == '#') { authority_end = i; break; } }")
+    lines.append('  if (authority_end == 0) zepa_fail("url_parse requires a host");')
+    lines.append('  size_t host_len = authority_end;')
+    lines.append('  value *port = vnone();')
+    lines.append("  if (rest[0] == '[') {")
+    lines.append("    const char *close = memchr(rest, ']', authority_end);")
+    lines.append('    if (close == NULL) zepa_fail("url_parse found an invalid IPv6 host");')
+    lines.append('    host_len = (size_t)(close - rest) + 1;')
+    lines.append('    if (host_len < authority_end) {')
+    lines.append('      if (rest[host_len] != \':\') zepa_fail("url_parse found an invalid port");')
+    lines.append('      int32_t parsed = 0;')
+    lines.append('      if (!url_port_parse(rest + host_len + 1, authority_end - host_len - 1, &parsed)) zepa_fail("url_parse found an invalid port");')
+    lines.append('      port = vsome(vnum(from_int(parsed)));')
+    lines.append('    }')
+    lines.append('  } else {')
+    lines.append('    size_t colon = authority_end; int found = 0;')
+    lines.append("    for (i = authority_end; i > 0; --i) { if (rest[i - 1] == ':') { colon = i - 1; found = 1; break; } }")
+    lines.append('    if (found) {')
+    lines.append('      int32_t parsed = 0;')
+    lines.append('      if (!url_port_parse(rest + colon + 1, authority_end - colon - 1, &parsed)) zepa_fail("url_parse found an invalid port");')
+    lines.append('      host_len = colon;')
+    lines.append('      port = vsome(vnum(from_int(parsed)));')
+    lines.append('    }')
+    lines.append('  }')
+    lines.append('  if (host_len == 0) zepa_fail("url_parse requires a host");')
+    lines.append('  const char *suffix = rest + authority_end; size_t suffix_len = rest_len - authority_end;')
+    lines.append('  const char *fragment = ""; size_t fragment_len = 0;')
+    lines.append("  const char *hash = memchr(suffix, '#', suffix_len);")
+    lines.append('  if (hash != NULL) { fragment = hash + 1; fragment_len = suffix_len - (size_t)(hash - suffix) - 1; suffix_len = (size_t)(hash - suffix); }')
+    lines.append('  const char *path = suffix; size_t path_len = suffix_len;')
+    lines.append('  const char *query = ""; size_t query_len = 0;')
+    lines.append("  const char *qmark = memchr(suffix, '?', suffix_len);")
+    lines.append('  if (qmark != NULL) { path_len = (size_t)(qmark - suffix); query = qmark + 1; query_len = suffix_len - path_len - 1; }')
+    lines.append('  if (path_len == 0) { path = "/"; path_len = 1; }')
+    lines.append('  char *scheme = (char *)malloc(scheme_len + 1);')
+    lines.append('  if (scheme == NULL) zepa_fail("out of memory");')
+    lines.append("  for (i = 0; i < scheme_len; ++i) { char c = url[i]; scheme[i] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c; }")
+    lines.append('  scheme[scheme_len] = 0;')
+    lines.append('  value *out = vmap();')
+    lines.append('  map_set(out, "scheme", vstr(scheme)); free(scheme);')
+    lines.append('  map_set(out, "host", vstr_len(rest, host_len));')
+    lines.append('  map_set(out, "path", vstr_len(path, path_len));')
+    lines.append('  map_set(out, "query", vstr_len(query, query_len));')
+    lines.append('  map_set(out, "fragment", vstr_len(fragment, fragment_len));')
+    lines.append('  map_set(out, "port", port);')
+    lines.append('  return out;')
+    lines.append('}')
+    lines.append('static value *config_dir_builtin(void) {')
+    lines.append('#if defined(_WIN32)')
+    lines.append('  const char *appdata = getenv("APPDATA");')
+    lines.append('  if (appdata != NULL && appdata[0] != 0) return vstr(appdata);')
+    lines.append('  const char *local = getenv("LOCALAPPDATA");')
+    lines.append('  if (local != NULL && local[0] != 0) return vstr(local);')
+    lines.append('  return vstr(".");')
+    lines.append('#elif defined(__APPLE__)')
+    lines.append('  const char *home = getenv("HOME");')
+    lines.append('  if (home == NULL || home[0] == 0) return vstr(".");')
+    lines.append('  size_t n = strlen(home) + 32; char *buf = (char *)malloc(n);')
+    lines.append('  if (buf == NULL) zepa_fail("out of memory");')
+    lines.append('  snprintf(buf, n, "%s/Library/Application Support", home);')
+    lines.append('  value *out = vstr(buf); free(buf); return out;')
+    lines.append('#else')
+    lines.append('  const char *xdg = getenv("XDG_CONFIG_HOME");')
+    lines.append('  if (xdg != NULL && xdg[0] != 0) return vstr(xdg);')
+    lines.append('  const char *home = getenv("HOME");')
+    lines.append('  if (home == NULL || home[0] == 0) return vstr(".");')
+    lines.append('  size_t n = strlen(home) + 16; char *buf = (char *)malloc(n);')
+    lines.append('  if (buf == NULL) zepa_fail("out of memory");')
+    lines.append('  snprintf(buf, n, "%s/.config", home);')
+    lines.append('  value *out = vstr(buf); free(buf); return out;')
+    lines.append('#endif')
+    lines.append('}')
+    lines.append('static value *config_path_builtin(value *name) {')
+    lines.append('  if (name->kind != VK_STR) zepa_fail("config_path expects a text file name");')
+    lines.append('  const char *text = name->str ? name->str : "";')
+    lines.append('  if (text[0] == 0 || strchr(text, \'/\') != NULL || strchr(text, \'\\\\\') != NULL || strcmp(text, ".") == 0 || strcmp(text, "..") == 0) zepa_fail("config_path expects a single relative file name");')
+    lines.append('  value *dir = config_dir_builtin();')
+    lines.append('  const char *dir_text = dir->str ? dir->str : ".";')
+    lines.append('  size_t n = strlen(dir_text) + strlen(text) + 2; char *buf = (char *)malloc(n);')
+    lines.append('  if (buf == NULL) zepa_fail("out of memory");')
+    lines.append('#if defined(_WIN32)')
+    lines.append('  snprintf(buf, n, "%s\\\\%s", dir_text, text);')
+    lines.append('#else')
+    lines.append('  snprintf(buf, n, "%s/%s", dir_text, text);')
+    lines.append('#endif')
+    lines.append('  value *out = vstr(buf); free(buf); return out;')
+    lines.append('}')
     lines.append("static value *stderr_write_builtin(value *v) { if (v->kind != VK_STR) zepa_fail(\"stderr_write expects text\"); const char *text = v->str ? v->str : \"\"; size_t len = strlen(text); if (len > 8388608) zepa_fail(\"stderr_write exceeds the 8388608 byte limit\"); if (len > 0 && fwrite(text, 1, len, stderr) != len) zepa_fail(\"stderr_write failed\"); fflush(stderr); return vnum(from_int((int32_t)len)); }")
     lines.append("static value *codepoints_builtin(value *v) { if (v->kind != VK_STR) zepa_fail(\"codepoints expects text\"); const unsigned char *s = (const unsigned char *)(v->str ? v->str : \"\"); value *out = vlist(); size_t i = 0; while (s[i] != 0) { unsigned long cp; size_t n; if (s[i] < 0x80) { cp = s[i]; n = 1; } else if ((s[i] & 0xE0) == 0xC0 && (s[i + 1] & 0xC0) == 0x80) { cp = ((unsigned long)(s[i] & 0x1F) << 6) | (unsigned long)(s[i + 1] & 0x3F); n = 2; } else if ((s[i] & 0xF0) == 0xE0 && (s[i + 1] & 0xC0) == 0x80 && (s[i + 2] & 0xC0) == 0x80) { cp = ((unsigned long)(s[i] & 0x0F) << 12) | ((unsigned long)(s[i + 1] & 0x3F) << 6) | (unsigned long)(s[i + 2] & 0x3F); n = 3; } else if ((s[i] & 0xF8) == 0xF0 && (s[i + 1] & 0xC0) == 0x80 && (s[i + 2] & 0xC0) == 0x80 && (s[i + 3] & 0xC0) == 0x80) { cp = ((unsigned long)(s[i] & 0x07) << 18) | ((unsigned long)(s[i + 1] & 0x3F) << 12) | ((unsigned long)(s[i + 2] & 0x3F) << 6) | (unsigned long)(s[i + 3] & 0x3F); n = 4; } else { cp = s[i]; n = 1; } list_append_value(out, vnum(from_int((int32_t)cp))); i += n; } return out; }")
     lines.append("static void stdio_binary(void) {")
@@ -2946,6 +3053,7 @@ def emit_c(program, out_path):
             info = {
                 "entry": instr["entry"],
                 "params": instr.get("params", []),
+                "min_argc": instr.get("min_argc", len(instr.get("params", []))),
                 "owner": instr.get("owner"),
                 "name": instr["name"],
                 "end": instr.get("end", instr["entry"]),
@@ -3478,14 +3586,20 @@ def emit_c(program, out_path):
                 lines.append(
                     f"  if (strcmp(a->str ? a->str : \"\", "
                     f"{json.dumps(class_name)}) == 0) {{")
-                if argc + 1 != len(info["params"]):
+                if argc + 1 < info["min_argc"] or argc + 1 > len(info["params"]):
                     lines.append(
                         f'    zepa_fail("arity_error:{method}");')
                 else:
+                    # Default parameters: pad omitted trailing
+                    # params with the missing-argument sentinel the
+                    # lowering prologue replaces with the default.
+                    for _pad in range(len(info["params"]) - 1 - argc):
+                        lines.append(
+                            '    push(&st, vstr("__zepa_missing_arg__"));')
                     lines.append(
-                        f"    push_below(&st, a, {argc});")
+                        f"    push_below(&st, a, {len(info['params']) - 1});")
                     lines.append(
-                        f"    call_push(&st, {site}, {argc + 1});")
+                        f"    call_push(&st, {site}, {len(info['params'])});")
                     lines.append(f"    goto label_{info['entry']};")
                 lines.append("  }")
             lines.append(f'  zepa_fail("unknown_call:{method}");')
@@ -3506,12 +3620,15 @@ def emit_c(program, out_path):
                     else:
                         lines.append(
                             f'  zepa_fail("arity_error:{name}");')
-                elif argc + 1 != len(init["params"]):
+                elif argc + 1 < init["min_argc"] or argc + 1 > len(init["params"]):
                     lines.append('  zepa_fail("arity_error:__init__");')
                 else:
+                    for _pad in range(len(init["params"]) - 1 - argc):
+                        lines.append(
+                            '  push(&st, vstr("__zepa_missing_arg__"));')
                     lines.append(
-                        f"  push_below(&st, vobject({json.dumps(name)}), {argc});")
-                    lines.append(f"  call_push(&st, {site}, {argc + 1});")
+                        f"  push_below(&st, vobject({json.dumps(name)}), {len(init['params']) - 1});")
+                    lines.append(f"  call_push(&st, {site}, {len(init['params'])});")
                     lines.append(f"  target = {init['entry']};")
                     lines.append(f"  goto label_{init['entry']};")
             elif fn_info is None and builtin is None:
@@ -3546,10 +3663,13 @@ def emit_c(program, out_path):
                     lines.append(f"    push(&st, {body});")
                     lines.append("  }")
             else:
-                if argc != len(fn_info["params"]):
+                if argc < fn_info["min_argc"] or argc > len(fn_info["params"]):
                     lines.append(f"  fprintf(stderr, \"arity mismatch calling {name}\\n\");")
                     lines.append("  exit(1);")
-                lines.append(f"  call_push(&st, {site}, {argc});")
+                for _pad in range(len(fn_info["params"]) - argc):
+                    lines.append(
+                        '  push(&st, vstr("__zepa_missing_arg__"));')
+                lines.append(f"  call_push(&st, {site}, {len(fn_info['params'])});")
                 lines.append(f"  target = {fn_info['entry']};")
                 lines.append(f"  goto label_{fn_info['entry']};")
         elif op == "halt":

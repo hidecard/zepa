@@ -4,13 +4,16 @@
 
 ## [Unreleased]
 
-## [2.15.0] - 2027-01-01
+- Seed default parameter values: parameter specs parse name/annotation/default in seed lowering (and the Python bootstrap mirror), omitted trailing arguments bind a missing-argument sentinel that the function prologue replaces with the default expression (evaluated in the callee, so defaults may reference earlier parameters); arity is a range (`min_argc`) in the seed VM and both C backends for functions, methods, constructors, and closures. Annotated parameters also bind correctly on the seed binary now. `examples/default_parameters.zp` runs on the seed binary; parity row `run-greet` deleted.
+- Seed `url_parse`/`config_dir`/`config_path` guest builtins in the seed VM and both C backends (builtin manifest 86 → 89), mirroring the reference contract and error texts (bounded absolute URL map with `port` as `some(n)`/`none`; platform config directory; single-file-name config path). `scripts/p3_smoke.zp` passes on the seed binary; parity row `run-builtins` deleted (32 declared divergences remain).
+
+## [2.15.0] - 2027-01-02
 
 ### Release summary
 - `http_serve`/`http_serve_options` ship (handler-form, network capability, dev server — sequential, no TLS); argon2id `password_hash`/`password_verify`/`password_needs_rehash` + `random_bytes` (crypto capability + `crypto` publish permission); `tcp_exchange`/`tcp_exchange_b64` + TCP connection handles; binary SCRAM crypto helpers — see `docs/RELEASE_2.15.0_EN.md`.
 - Self-host batches 2–6 (project/registry/tooling/web-db in seed, manifest 86, seed CLI surface gaps 0 rows) + tagged values (4-bit tag + 60-bit payload) + native parser/typecheck/driver rewire; local fixpoint seed2.c == seed3.c byte-identical. Shipped CLI remains the Rust reference; `self_hosted=false` (flip audit: not ready).
 - Registry: **79 packages live** (signing pending, checksum-only; `web` 0.2.0).
-- B4 evidence is **partial (Linux+Windows, CI #1459 green on master `56d4ad1`); macOS pending** — not full 3-platform B4, not full green. The macOS arm64 release asset is pending and not yet downloadable; no code signatures/release manifest yet.
+- B4 evidence is **partial (Linux+Windows, CI #1466 green 22/22 on tag `f38ffa2`, 2027-01-02); macOS pending** — not full 3-platform B4, not full green. Released with Linux+Windows archives only; the macOS arm64 release asset is pending and not yet downloadable; no code signatures/release manifest yet.
 - VS Code extension versions separately (Marketplace **v0.3.1** live); Zepa Studio WASM remains pinned to v2.14.0.
 
 - Binary auth crypto helpers `sha256_b64`/`hmac_sha256_b64`/`pbkdf2_hmac_sha256_b64` (dkLen fixed 32, iterations 1..=1000000)/`xor_bytes_b64` + legacy-only `sha1_b64` (MySQL `mysql_native_password`; MongoDB SCRAM-SHA-1 not supported, require SCRAM-SHA-256), canonical base64 in/out, crypto-access capability, RFC 3174/4231/7914/7677 vectors. Zero new crates. Drivers still not live: packages + real-server CI + DB TLS owed.
