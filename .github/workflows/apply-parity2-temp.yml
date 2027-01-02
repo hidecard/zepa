@@ -1,0 +1,25 @@
+name: Apply parity fix2 patch (temp)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+      - name: Apply patch and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git apply zepa-parity-fix2.patch
+          git checkout HEAD -- .github/workflows/ci.yml .github/workflows/release.yml
+          rm -f zepa-parity-fix2.patch .github/workflows/apply-parity2-temp.yml
+          git add -A
+          git status --short
+          git diff --cached --stat
+          git commit -m "fix(ci): absolutize parity paths and self-test in temp dir (CI #1473)"
+          git push origin master
