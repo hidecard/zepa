@@ -60,6 +60,24 @@ OUT="${ZEPA_PARITY_OUT:-}"
 [ -n "$OUT" ] || OUT=$(mktemp -d "${TMPDIR:-/tmp}/zepa-seed-parity.XXXXXX") || exit 3
 case "$OUT" in [A-Za-z]:[\\/]*) OUT=${OUT//\\//} ;; esac
 mkdir -p "$OUT/cases" || exit 3
+# Canonicalize OUT to an absolute path before anything derives
+# from it (FIX/DECLARED/SEEN/RESULTS/case dirs). CI passes a
+# RELATIVE ZEPA_PARITY_OUT (ci.yml target/seed-parity-<target>,
+# release.yml parity-out); run_one cd's into the sandbox work dir
+# and then redirects to "$dir/stdout", which resolved relative to
+# the work dir, so the redirect failed, NEITHER binary ran, both
+# sides compared empty with rc=1, every case "matched", and the
+# gate reported 39 match / 0 declared / 34 failed (all declared
+# rows stale) despite loading 34 declared rows (CI #1473). A
+# local absolute ZEPA_PARITY_OUT masked it. pwd in Git Bash gives
+# the POSIX form (/d/a/...), which bash redirects handle; the
+# Windows drive-letter spellings a binary may print are folded
+# back in normalize() below.
+OUT=$(cd "$OUT" && pwd) || { echo "BLOCKED: cannot resolve ZEPA_PARITY_OUT to an absolute path"; exit 3; }
+case "$OUT" in
+    /*|[A-Za-z]:/*) ;;
+    *) echo "BLOCKED: ZEPA_PARITY_OUT did not resolve to an absolute path: $OUT"; exit 3 ;;
+esac
 
 # ---- fixture tree (copied fresh per case per binary) -------------
 FIX="$OUT/fixture"
@@ -116,15 +134,33 @@ normalize() { # $1 file, $2 sandbox, $3 binary
     esc_sandbox=$(printf '%s' "$2" | sed 's/[][\.*^$/|]/\\&/g')
     esc_sandbox_bs=$(printf '%s' "$2" | tr '/' '\\' | sed 's/[][\.*^$/|]/\\&/g')
     esc_bin=$(printf '%s' "$3" | sed 's/[][\.*^$/|]/\\&/g')
-    tr -d '\r' < "$1" | sed \
-        -e "s|$esc_sandbox|<sandbox>|g" \
-        -e "s|$esc_sandbox_bs|<sandbox>|g" \
-        -e "s|$esc_bin|<zepa>|g" \
-        -e 's|zepa \([0-9][0-9.]*\) (native)|zepa \1|g' \
-        -e 's|zepa \([0-9][0-9.]*\) (seed)|zepa \1|g' \
-        -e 's|,"scope":"seed_frontend"||g' \
-        -e 's|"scope":"seed_frontend",||g' \
+    local sed_args=(
+        -e "s|$esc_sandbox|<sandbox>|g"
+        -e "s|$esc_sandbox_bs|<sandbox>|g"
+        -e "s|$esc_bin|<zepa>|g"
+        -e 's|zepa \([0-9][0-9.]*\) (native)|zepa \1|g'
+        -e 's|zepa \([0-9][0-9.]*\) (seed)|zepa \1|g'
+        -e 's|,"scope":"seed_frontend"||g'
+        -e 's|"scope":"seed_frontend",||g'
         -e 's| (seed frontend)||g'
+    )
+    # Git Bash pwd spells the sandbox /d/a/... while a Windows
+    # binary prints D:\a\... or D:/a/...; fold those identity
+    # spellings too (OUT is absolute since CI #1473).
+    case "$2" in
+        /[A-Za-z]/*)
+            # Drive letter may print upper or lower case.
+            local drive win_sandbox esc_win esc_win_bs
+            for drive in "$(printf '%s' "${2:1:1}" | tr '[:lower:]' '[:upper:]')" \
+                         "$(printf '%s' "${2:1:1}" | tr '[:upper:]' '[:lower:]')"; do
+                win_sandbox="$drive:/${2:3}"
+                esc_win=$(printf '%s' "$win_sandbox" | sed 's/[][\.*^$/|]/\\&/g')
+                esc_win_bs=$(printf '%s' "$win_sandbox" | tr '/' '\\' | sed 's/[][\.*^$/|]/\\&/g')
+                sed_args+=(-e "s|$esc_win|<sandbox>|g" -e "s|$esc_win_bs|<sandbox>|g")
+            done
+            ;;
+    esac
+    tr -d '\r' < "$1" | sed "${sed_args[@]}"
 }
 
 tree_manifest() { # $1 dir -> sorted "path sha256" lines (relative)
@@ -147,6 +183,15 @@ run_one() { # $1 label(ref|seed) $2 binary $3 case-dir; rest: args (stdin from $
         (cd "$dir/work" && timeout "$TIMEOUT_S" "$bin" "$@" > "$dir/stdout" 2> "$dir/stderr" < /dev/null) || rc=$?
     fi
     echo "$rc" > "$dir/rc"
+    # Fail closed: missing capture files mean the redirect (or
+    # the harness path setup) failed and the binary may never
+    # have run. Comparing two missing outputs reads as a match
+    # and silently zeroes the declared count (CI #1473: 34 rows
+    # loaded, 0 declared, 34 stale-declared failures).
+    if [ ! -f "$dir/stdout" ] || [ ! -f "$dir/stderr" ]; then
+        echo "BLOCKED: parity harness captured no $label output in $dir (stdout/stderr missing; binary may not have run)"
+        exit 3
+    fi
     normalize "$dir/stdout" "$dir/work" "$bin" > "$dir/stdout.norm"
     normalize "$dir/stderr" "$dir/work" "$bin" > "$dir/stderr.norm"
     tree_manifest "$dir/work" > "$dir/tree"
