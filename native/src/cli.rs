@@ -599,7 +599,7 @@ version = "0.1.0"
     )?;
     write_scaffold_file(
         dir,
-        "web.zp",
+        "web_app.zp",
         "# Zepa-native Web primitives for this project.\nexport fn web_app(name):\n    return {\"name\": name, \"serialization\": \"json\", \"error_mode\": \"centralized\"}\n\nexport fn web_route(method, path, handler, scope):\n    return {\"method\": method, \"path\": path, \"handler\": handler, \"scope\": scope}\n",
     )?;
     write_scaffold_file(
@@ -684,13 +684,13 @@ for (const task of payload.tasks) {
         dir,
         "main.zp",
         &format!(
-            "# Zepa-first Web project entrypoint.\nimport \"web\"\nimport \"routes/routes\"\nimport \"models/user\"\nimport \"functions/user_functions\"\nimport \"middleware/middleware\"\nimport \"admin/admin\"\nimport \"ui/ui\"\nlet app = web_app(\"{name}\")\nlet route_table = routes()\nlet model = user_model()\nlet middleware_table = middleware_stack()\nlet admin_table = admin_registry()\nlet ui = ui_manifest()\nsay json({{\"framework\": \"zepa-web\", \"app\": app, \"routes\": route_table, \"model\": model, \"middleware\": middleware_table, \"admin\": admin_table, \"ui\": ui}})\n"
+            "# Zepa-first Web project entrypoint.\nimport \"web_app\"\nimport \"routes/routes\"\nimport \"models/user\"\nimport \"functions/user_functions\"\nimport \"middleware/middleware\"\nimport \"admin/admin\"\nimport \"ui/ui\"\nlet app = web_app(\"{name}\")\nlet route_table = routes()\nlet model = user_model()\nlet middleware_table = middleware_stack()\nlet admin_table = admin_registry()\nlet ui = ui_manifest()\nsay json({{\"framework\": \"zepa-web\", \"app\": app, \"routes\": route_table, \"model\": model, \"middleware\": middleware_table, \"admin\": admin_table, \"ui\": ui}})\n"
         ),
     )?;
     write_scaffold_file(
         dir,
         "server.zp",
-        "# Zepa-native Web development server.\nimport \"web\"\nimport \"routes/routes\"\nimport \"functions/user_functions\"\nlet port = from_json(env_get(\"ZEPA_WEB_PORT\", \"3000\"))\nlet result = web_serve(routes(), port, 0)\nsay json(result)\n",
+        "# Zepa-native Web development server.\nimport \"web_app\"\nimport \"routes/routes\"\nimport \"functions/user_functions\"\nlet port = from_json(env_get(\"ZEPA_WEB_PORT\", \"3000\"))\nlet result = web_serve(routes(), port, 0)\nsay json(result)\n",
     )?;
     write_scaffold_file(
         dir,
